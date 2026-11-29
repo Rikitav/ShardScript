@@ -8,7 +8,7 @@ namespace shard
 	{
 		static_assert(std::is_base_of_v<SyntaxSymbol, T>, "bound symbol must derive from SyntaxSymbol");
 
-		T* symbol = m_arena.emplace<T>(std::forward<Args>(args)...);
+		T* symbol = m_arena.emplace_obj<T>(std::forward<Args>(args)...);
 		m_nodeToSymbolMap[node] = symbol;
 		m_symbolToNodeMap.try_emplace(symbol, node);
 		return symbol;
@@ -27,7 +27,7 @@ namespace shard
 	template<typename T, typename... Args>
 	SHARD_FORCE_INLINE T* SymbolTable::emplace(Args&&... args)
 	{
-		return m_arena.emplace<T>(std::forward<Args>(args)...);
+		return m_arena.emplace_obj<T>(std::forward<Args>(args)...);
 	}
 
 	template<typename T>

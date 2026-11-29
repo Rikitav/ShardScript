@@ -1,6 +1,8 @@
 #pragma once
 #include <shard/Definitions.hpp>
 
+#include <shard/runtime/ObjectHeader.hpp>
+
 #include <gmt/Containers.hpp>
 #include <gmt/Ref.hpp>
 
@@ -43,6 +45,7 @@ namespace shard
 			None = 0,
 			Reference = 1 << 0,
 			NullableElements = 1 << 1,	// an array whose element type is nullable
+			NativeLayout = 1 << 2,		// fields are packed as a native C struct
 		};
 
 		struct SlotInfo
@@ -50,6 +53,7 @@ namespace shard
 			TypeShape* fieldShape; // non-owning, owned by the creating TypeShapeCache
 			std::uint32_t offset;
 			bool isNullable = false;
+			bool isWeak = false;   // observes its target without keeping it alive
 		};
 
 	private:
@@ -92,7 +96,12 @@ namespace shard
 		SHARD_FORCE_INLINE const gmt::vector<StructSymbol*>& get_generic_arguments() const { return m_genericArguments; }
 
 		SHARD_FORCE_INLINE std::size_t get_size() const { return m_size; }
-		SHARD_FORCE_INLINE const TypeShape* get_element_shape() const { return m_elementShape; }
+
+		// bytes the runtime must reserve for one instance of this shape: the
+		// header every object carries plus the payload the accessors read
+		SHARD_FORCE_INLINE std::size_t get_object_bytes() const { return m_size + OBJECT_HEADER_BYTES; }
+
+		const TypeShape* get_element_shape() const { return m_elementShape; }
 
 		SHARD_FORCE_INLINE bool is_reference() const
 		{
@@ -111,6 +120,14 @@ namespace shard
 		SHARD_FORCE_INLINE bool has_nullable_elements() const
 		{
 			constexpr std::uint32_t mask = static_cast<std::uint32_t>(ShapeFlag::NullableElements) << ShapeFlagShift;
+			return (m_kindBits & mask) != 0;
+		}
+
+		// fields are packed inline as the native C declaration lays them out; the
+		// collector never scans such a payload
+		SHARD_FORCE_INLINE bool is_native_layout() const
+		{
+			constexpr std::uint32_t mask = static_cast<std::uint32_t>(ShapeFlag::NativeLayout) << ShapeFlagShift;
 			return (m_kindBits & mask) != 0;
 		}
 

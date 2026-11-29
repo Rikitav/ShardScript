@@ -1,0 +1,21 @@
+using stdio;
+
+// The literal vocabulary has hard edges worth pinning: a suffix is integer-only, a float
+// may not carry one, and a suffix that multiplies past int64 is an error rather than a
+// wrapped value.
+
+func Main() -> void
+{
+	// a suffix on a float
+	bad_float_suffix: float = 1.5KB;
+
+	// a width postfix is not part of the vocabulary: 'f' is consumed as a digit, so the
+	// token is rejected as a malformed float
+	bad_width_postfix: float = 1.5f;
+
+	// a digit outside the selected radix
+	bad_binary_digit: int = 0b102;
+
+	// 1e16 * 1024 does not fit
+	bad_multiplier: int = 10000000000000000KB;
+}

@@ -73,15 +73,17 @@ NamespaceSymbol* SymbolFactory::create_namespace(std::wstring_view qualifiedName
 	std::size_t start = 0;
 	while (true)
 	{
-		const std::size_t dot = qualifiedName.find(L'.', start);
-		if (dot == std::wstring_view::npos)
+		const std::size_t separator = qualifiedName.find(L"::", start);
+		if (separator == std::wstring_view::npos)
 		{
-			current = current->lookup_or_create(qualifiedName.substr(start), *m_table);
+			if (start < qualifiedName.size())
+				current = current->lookup_or_create(qualifiedName.substr(start), *m_table);
+
 			break;
 		}
 
-		current = current->lookup_or_create(qualifiedName.substr(start, dot - start), *m_table);
-		start = dot + 1;
+		current = current->lookup_or_create(qualifiedName.substr(start, separator - start), *m_table);
+		start = separator + 2;
 	}
 
 	return current;
@@ -135,6 +137,16 @@ FieldSymbol* SymbolFactory::create_field(const FieldDeclarationSyntax* node, Syn
 {
 	FieldSymbol* symbol = m_table->emplace<FieldSymbol>(node->get_identifier().get_lexeme(), parent);
 	symbol->set_accesibility(ACS_PRIVATE);
+
+	for (const SyntaxToken& modifier : node->get_modifiers())
+	{
+		if (modifier.get_type() == TokenType::WeakKeyword)
+		{
+			symbol->set_is_weak(true);
+			break;
+		}
+	}
+
 	apply_modifiers(node->get_modifiers(), *symbol);
 	return m_table->bind_symbol<FieldSymbol>(node, symbol);
 }
@@ -412,7 +424,6 @@ DelegateTypeSymbol* SymbolFactory::create_delegate(MethodSymbol* method, SyntaxS
 	DelegateTypeSymbol* symbol = m_table->emplace<DelegateTypeSymbol>(method->get_name(), parent);
 	symbol->set_accesibility(ACS_PUBLIC);
 	symbol->set_return_type(method->get_return_type());
-	symbol->set_parameters(method->get_parameters());
 	symbol->set_is_async(method->get_is_async());
 
 	for (ParameterSymbol* const& parameter : method->get_parameters())

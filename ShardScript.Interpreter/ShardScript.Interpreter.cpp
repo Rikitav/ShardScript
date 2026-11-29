@@ -84,12 +84,11 @@ namespace
 		return filesToCompile;
 	}
 
-	void load_libraries_from_directory(CompilationContext& context, const std::filesystem::path& path)
+	void collect_libraries_from_directory(const std::filesystem::path& path, gmt::vector<std::filesystem::path>& libraryPaths)
 	{
 		if (!std::filesystem::exists(path))
 			return;
 
-		gmt::vector<std::filesystem::path> libraryPaths;
 		for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator(path))
 		{
 			if (!entry.is_regular_file())
@@ -105,8 +104,6 @@ namespace
 
 			libraryPaths.push_back(entry.path());
 		}
-
-		context.add_libraries(libraryPaths);
 	}
 
 	// Prints pending diagnostics; returns false when errors were reported.
@@ -163,6 +160,8 @@ int main(int argc, char* argv[])
 	bool argShowDecompile = false;
 	bool argLintOnly = false;
 	bool argExcludeStd = false;
+	bool argStats = false;
+	bool argGcStress = false;
 	Flag_List_Mut argsLibraries{};
 
 	flag_c_bool_var(flagCtx, &argShowHelp, "help", false, "Show this help screen");
@@ -170,6 +169,10 @@ int main(int argc, char* argv[])
 
 	flag_c_bool_var(flagCtx, &argShowDecompile, "decompiled", false, "Instead of running program, print its bytecode");
 	flag_c_set_short_name_by_name(flagCtx, "decompiled", "d");
+
+	flag_c_bool_var(flagCtx, &argStats, "stats", false, "Print memory subsystem counters after the program finishes");
+
+	flag_c_bool_var(flagCtx, &argGcStress, "gc-stress", false, "Reconcile before every allocation, to expose a native that holds a fresh object across an allocating call");
 
 	flag_c_bool_var(flagCtx, &argLintOnly, "lint", false, "Check source files for errors without running them");
 
@@ -213,14 +216,24 @@ int main(int argc, char* argv[])
 		CompilationContext context;
 		DiagnosticsContext& diagnostics = context.get_diagnostics();
 
+		gmt::vector<std::filesystem::path> libraryPaths;
+
 		if (!argExcludeStd)
-		{
-			std::filesystem::path systemDirectory = std::filesystem::path(whereami::executable_dir()) / "system";
-			load_libraries_from_directory(context, systemDirectory);
-		}
+			collect_libraries_from_directory(std::filesystem::path(whereami::executable_dir()) / "system", libraryPaths);
 
 		for (std::size_t i = 0; i < argsLibraries.count; ++i)
-			context.add_lib(std::filesystem::path(argsLibraries.items[i]));
+		{
+			const std::filesystem::path libraryPath(argsLibraries.items[i]);
+			if (!std::filesystem::exists(libraryPath))
+			{
+				std::cerr << "Library not found: " << argsLibraries.items[i] << std::endl;
+				return 1;
+			}
+
+			libraryPaths.push_back(libraryPath);
+		}
+
+		context.add_libraries(libraryPaths);
 
 		if (!flush_diagnostics(diagnostics))
 			return 1;
@@ -256,7 +269,26 @@ int main(int argc, char* argv[])
 		}
 
 		VirtualMachine& machine = domain->get_virtual_machine();
+
+		if (argGcStress)
+			machine.get_collector().set_stress_mode(true);
+
 		machine.run();
+
+		if (argStats)
+		{
+			GarbageCollector& collector = machine.get_collector();
+			std::wcerr << L"[stats] allocations=" << collector.get_total_allocations()
+				<< L" allocated_bytes=" << collector.get_total_allocated_bytes()
+				<< L" collections=" << collector.get_total_collections()
+				<< L" instances=" << collector.get_instance_count()
+				<< L" mapped_bytes=" << collector.get_mapped_bytes() << std::endl;
+
+			collector.collect();
+
+			std::wcerr << L"[stats] after collect instances=" << collector.get_instance_count()
+				<< L" collections=" << collector.get_total_collections() << std::endl;
+		}
 
 		if (machine.get_has_unhandled_exception())
 		{

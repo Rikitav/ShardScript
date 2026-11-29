@@ -7,6 +7,7 @@
 #include <span>
 
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <new>
 #include <optional>
@@ -31,14 +32,14 @@ namespace gmt::detail
 		std::size_t size;
 	};
 
+	SHARD_API std::uint32_t register_destructor_type(void (*destroy)(void*), std::size_t size);
+	SHARD_API destructor_info destructor_info_at(std::uint32_t type);
+
 	template<typename T>
 	static void destroy_object(void* ptr)
 	{
 		static_cast<T*>(ptr)->~T();
 	}
-
-	SHARD_API std::uint32_t register_destructor_type(void (*destroy)(void*), std::size_t size);
-	SHARD_API destructor_info destructor_info_at(std::uint32_t type);
 
 	template<typename T>
 	std::uint32_t destructor_type_index()
@@ -60,11 +61,6 @@ namespace gmt::detail
 		}
 
 		entries.push_back(destructor_entry{ offset, 1, type });
-	}
-
-	static constexpr void* resolve(std::byte* m_buffer, std::size_t offset)
-	{
-		return m_buffer + offset;
 	}
 }
 
@@ -92,18 +88,16 @@ namespace gmt
 		Arena& operator=(Arena&&) = delete;
 
 		template<typename T, typename... Args>
-		inline T* emplace(Args&&... args);
+		inline T* emplace_obj(Args&&... args);
 
 		template<typename T>
 		inline std::span<T> emplace_array(std::size_t count);
 
-		template<typename T>
-		inline std::optional<T*> ref_from_ptr(T* ptr);
-
 		inline std::size_t get_cursor() const { return m_cursor; }
 		inline std::size_t get_capacity() const { return m_capacity; }
 
-		void* resolve(std::size_t offset) const;
+		std::byte* emplace(std::size_t size, std::size_t alignment);
+		std::byte* resolve(std::size_t offset) const;
 
 	private:
 		void grow(std::size_t required);
@@ -114,7 +108,7 @@ namespace gmt
 namespace gmt
 {
 	template<typename T, typename... Args>
-	inline T* Arena::emplace(Args&&... args)
+	inline T* Arena::emplace_obj(Args&&... args)
 	{
 		static_assert(!std::is_abstract_v<T>, "arena object must not be abstract");
 		static_assert(!std::is_copy_constructible_v<T>, "arena objects must not be copyable");
@@ -136,14 +130,16 @@ namespace gmt
 		// the cursor only moves forward and grow() only appends chunks, so the
 		// new object always lands in the last chunk; resolve() is only needed
 		// for offsets that may belong to older chunks
-		void* address = m_chunks.back() + (aligned - m_chunkBases.back());
-		static_cast<void>(new (address) T(std::forward<Args>(args)...));
+		std::byte* address = m_chunks.back() + (aligned - m_chunkBases.back());
 		m_cursor = aligned + sizeof(T);
 
+		T* obj = static_cast<T*>(new (address) T(std::forward<Args>(args)...));
 		if constexpr (!std::is_trivially_destructible_v<T>)
+			// the record holds an arena offset, not an address distance: chunks are
+			// separate allocations, so only `aligned` maps back through resolve()
 			detail::register_destructor(m_destructors, aligned, detail::destructor_type_index<T>(), sizeof(T), startedNewChunk);
 
-		return static_cast<T*>(address);
+		return obj;
 	}
 
 	template<typename T>
@@ -169,24 +165,5 @@ namespace gmt
 		std::span<T> span(reinterpret_cast<T*>(m_chunks.back() + (aligned - m_chunkBases.back())), count);
 		m_cursor = aligned + count * sizeof(T);
 		return span;
-	}
-
-	template<typename T>
-	std::optional<T*> Arena::ref_from_ptr(T* ptr)
-	{
-		if (ptr == nullptr)
-			return std::nullopt;
-
-		const std::byte* address = reinterpret_cast<const std::byte*>(ptr);
-		for (std::size_t i = m_chunks.size(); i-- > 0; )
-		{
-			const std::byte* chunk = m_chunks[i];
-			if (address < chunk || address >= chunk + m_chunkSizes[i])
-				continue;
-
-			return static_cast<T*>(ptr);
-		}
-
-		return std::nullopt;
 	}
 }

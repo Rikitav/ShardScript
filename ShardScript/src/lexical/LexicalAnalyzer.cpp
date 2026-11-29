@@ -123,6 +123,7 @@ namespace
 		{ L"internal", TokenType::InternalKeyword },
 		{ L"static", TokenType::StaticKeyword },
 		{ L"async", TokenType::AsyncKeyword },
+		{ L"weak", TokenType::WeakKeyword },
 
 		{ L"and", TokenType::AndOperator },
 		{ L"or", TokenType::OrOperator },

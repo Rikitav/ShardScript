@@ -45,7 +45,7 @@ namespace
 // then crashes here with a corrupted std::unordered_map node link. Debug builds
 // do not reproduce it; both LTO and non-LTO release builds are affected.
 SymbolTable::SymbolTable()
-	: m_rootNamespace(m_arena.emplace<NamespaceSymbol>(L"", nullptr))
+	: m_rootNamespace(m_arena.emplace_obj<NamespaceSymbol>(L"", nullptr))
 {
 	// component order matters:
 	// interfaces reference primitives,
@@ -179,7 +179,7 @@ ArrayTypeSymbol* SymbolTable::find_or_create_array_type(StructSymbol* underlayin
 	if (existing != nullptr)
 		return existing;
 
-	ArrayTypeSymbol* symbol = m_arena.emplace<ArrayTypeSymbol>(underlaying, m_rootNamespace);
+	ArrayTypeSymbol* symbol = m_arena.emplace_obj<ArrayTypeSymbol>(underlaying, m_rootNamespace);
 	symbol->set_length(size);
 
 	const std::uint64_t key[3] = { ArrayFamilyTag, reinterpret_cast<std::uint64_t>(underlaying), size };
@@ -193,7 +193,7 @@ GenericTypeSymbol* SymbolTable::find_or_create_generic_type(StructSymbol* underl
 	if (existing != nullptr)
 		return existing;
 
-	GenericTypeSymbol* symbol = m_arena.emplace<GenericTypeSymbol>(underlaying, m_rootNamespace);
+	GenericTypeSymbol* symbol = m_arena.emplace_obj<GenericTypeSymbol>(underlaying, m_rootNamespace);
 
 	const gmt::vector<TypeParameterSymbol*>& typeParameters = underlaying->type_parameters;
 	for (std::size_t i = 0; i < typeParameters.size() && i < typeArguments.size(); ++i)
@@ -214,7 +214,7 @@ GenericMethodSymbol* SymbolTable::find_or_create_generic_method(MethodSymbol* un
 		return existing;
 
 	const SyntaxSymbol* parent = underlaying->get_parent();
-	GenericMethodSymbol* symbol = m_arena.emplace<GenericMethodSymbol>(underlaying, const_cast<SyntaxSymbol*>(parent));
+	GenericMethodSymbol* symbol = m_arena.emplace_obj<GenericMethodSymbol>(underlaying, const_cast<SyntaxSymbol*>(parent));
 	symbol->set_type_arguments(typeArguments);
 	symbol->set_return_type(returnType);
 	symbol->set_is_virtual(underlaying->get_is_virtual());
@@ -255,7 +255,7 @@ NullableTypeSymbol* SymbolTable::find_or_create_nullable_type(StructSymbol* unde
 	if (existing != nullptr)
 		return existing;
 
-	NullableTypeSymbol* symbol = m_arena.emplace<NullableTypeSymbol>(underlaying, m_rootNamespace);
+	NullableTypeSymbol* symbol = m_arena.emplace_obj<NullableTypeSymbol>(underlaying, m_rootNamespace);
 
 	const std::uint64_t key[2] = { NullableFamilyTag, reinterpret_cast<std::uint64_t>(underlaying) };
 	m_interner.insert(key, 2, symbol);
@@ -327,4 +327,29 @@ SyntaxSymbol* SymbolTable::get_standard_type(StandardTypes type)
 void SymbolTable::set_standard_type(StandardTypes type, SyntaxSymbol* symbol)
 {
 	m_standardTypes[static_cast<std::size_t>(type)] = symbol;
+}
+
+void SymbolTable::declare_native_storage(StructSymbol* type, std::uint32_t declaredBytes)
+{
+	if (type == nullptr)
+		return;
+
+	m_nativeStorage[type] = declaredBytes;
+}
+
+bool SymbolTable::is_native_storage(const StructSymbol* type) const
+{
+	if (type == nullptr)
+		return false;
+
+	return m_nativeStorage.find(type) != m_nativeStorage.end();
+}
+
+std::uint32_t SymbolTable::get_declared_native_bytes(const StructSymbol* type) const
+{
+	if (type == nullptr)
+		return 0;
+
+	const auto it = m_nativeStorage.find(type);
+	return it != m_nativeStorage.end() ? it->second : 0;
 }

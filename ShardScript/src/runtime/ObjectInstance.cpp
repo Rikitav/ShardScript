@@ -2,6 +2,7 @@
 
 #include <shard/pragmatic/TypeShape.hpp>
 #include <shard/runtime/GarbageCollector.hpp>
+#include <shard/runtime/ObjectHeader.hpp>
 
 #include <shard/semantic/symbols/FieldSymbol.hpp>
 #include <shard/semantic/symbols/StructSymbol.hpp>
@@ -88,24 +89,12 @@ ObjectInstance::ObjectInstance(const TypeShape* shape, std::byte* memory, Garbag
 	, m_collector(collector)
 { }
 
-ObjectInstance ObjectInstance::null()
+const TypeShape* ObjectInstance::get_concrete_shape() const
 {
-	return ObjectInstance(nullptr, nullptr);
-}
+	if ((m_memory == nullptr) || (m_shape == nullptr) || !m_shape->is_reference())
+		return m_shape;
 
-bool ObjectInstance::is_null() const
-{
-	return m_memory == nullptr;
-}
-
-const TypeShape* ObjectInstance::get_shape() const
-{
-	return m_shape;
-}
-
-std::byte* ObjectInstance::get_memory() const
-{
-	return m_memory;
+	return header_of(m_memory)->shape;
 }
 
 std::uint32_t ObjectInstance::resolve_field_slot(FieldSymbol* field)
@@ -136,10 +125,26 @@ ObjectInstance ObjectInstance::get_field(std::uint32_t slot) const
 {
 	if (m_shape == nullptr)
 		throw std::runtime_error("field access has no type shape");
+	
 	if (m_memory == nullptr)
 		throw std::runtime_error("field access has no object storage");
 
 	const TypeShape::SlotInfo& info = m_shape->get_slot(slot);
+
+	if (m_shape->is_native_layout())
+	{
+		// a native-layout slot is the value itself; only a reference field stores a
+		// pointer that has to be dereferenced
+		if (info.fieldShape->is_reference())
+		{
+			std::byte* fieldPointer = nullptr;
+			std::memcpy(&fieldPointer, m_memory + info.offset, sizeof(std::byte*));
+			return ObjectInstance(info.fieldShape, fieldPointer, m_collector);
+		}
+
+		return ObjectInstance(info.fieldShape, m_memory + info.offset, m_collector);
+	}
+
 	std::byte* fieldPointer = nullptr;
 	std::memcpy(&fieldPointer, m_memory + info.offset, sizeof(std::byte*));
 	return ObjectInstance(info.fieldShape, fieldPointer, m_collector);
@@ -155,17 +160,66 @@ void ObjectInstance::set_field(std::uint32_t slot, const ObjectInstance& value)
 	const TypeShape::SlotInfo& info = m_shape->get_slot(slot);
 	std::byte* fieldAddress = m_memory + info.offset;
 
+	if (m_shape->is_native_layout())
+	{
+		// the payload is a native C struct: references are pointers inline, scalars
+		// are the bytes themselves, and nothing here is reference counted
+		if (info.fieldShape->is_reference())
+		{
+			std::byte* pointer = value == nullptr ? nullptr : value.get_memory();
+			std::memcpy(fieldAddress, &pointer, sizeof(std::byte*));
+		}
+		else if (value != nullptr)
+		{
+			std::memcpy(fieldAddress, value.get_memory(), info.fieldShape->get_size());
+		}
+
+		return;
+	}
+
+	// a weak field observes its target: it is neither counted nor released, and the
+	// collector clears it when the target is reclaimed
+	if (info.isWeak)
+	{
+		if (m_collector != nullptr)
+			m_collector->store_weak_pointer(fieldAddress, value.get_memory());
+		else
+		{
+			std::byte* pointer = value.get_memory();
+			std::memcpy(fieldAddress, &pointer, sizeof(std::byte*));
+		}
+
+		return;
+	}
+
+	// a heap-resident object must be able to count what it holds: an instance that
+	// lost its collector on the way here (a re-wrap that did not use retype) would
+	// store the pointer silently uncounted, and the value it names could be freed
+	// while this object still points at it
+	if (m_collector == nullptr && info.fieldShape->is_reference() && !header_of(m_memory)->is_stack_pinned())
+		throw std::logic_error("field store into a heap object from an instance without a collector");
+
+	// fields of a heap object own the references they hold; a frame-resident
+	// object is kept alive by the frame scan instead, so its stores are uncounted
+	const bool counted = !header_of(m_memory)->is_stack_pinned();
+
+	auto store = [&](std::byte* pointer)
+	{
+		if (m_collector != nullptr)
+			m_collector->store_pointer(fieldAddress, pointer, counted);
+		else
+			std::memcpy(fieldAddress, &pointer, sizeof(std::byte*));
+	};
+
 	if (info.fieldShape->is_reference())
 	{
-		std::byte* pointer = value.get_memory();
-		std::memcpy(fieldAddress, &pointer, sizeof(std::byte*));
+		store(value.get_memory());
 		return;
 	}
 
 	if (value == nullptr)
 	{
-		std::byte* pointer = nullptr;
-		std::memcpy(fieldAddress, &pointer, sizeof(std::byte*));
+		store(nullptr);
 		return;
 	}
 
@@ -178,7 +232,7 @@ void ObjectInstance::set_field(std::uint32_t slot, const ObjectInstance& value)
 
 		ObjectInstance cell = m_collector->allocate_instance(info.fieldShape);
 		fieldPointer = cell.get_memory();
-		std::memcpy(fieldAddress, &fieldPointer, sizeof(std::byte*));
+		store(fieldPointer);
 	}
 
 	std::memcpy(fieldPointer, value.get_memory(), info.fieldShape->get_size());
@@ -187,6 +241,88 @@ void ObjectInstance::set_field(std::uint32_t slot, const ObjectInstance& value)
 void ObjectInstance::set_field(FieldSymbol* field, const ObjectInstance& value)
 {
 	set_field(resolve_field_slot(field), value);
+}
+
+void ObjectInstance::set_scalar_field(std::uint32_t slot, const ObjectInstance& value)
+{
+	// the cell is wired up on the first store and kept afterwards, so the byte
+	// copy never changes a pointer and no reference count moves
+	const TypeShape::SlotInfo& info = m_shape->get_slot(slot);
+	std::byte* fieldAddress = m_memory + info.offset;
+
+	if (m_shape->is_native_layout())
+	{
+		if (info.fieldShape->is_reference())
+			throw std::logic_error("scalar field store on a reference field");
+
+		if (value == nullptr)
+			throw std::logic_error("scalar field store of a null value");
+
+		std::memcpy(fieldAddress, value.get_memory(), info.fieldShape->get_size());
+		return;
+	}
+
+	if (info.fieldShape->is_reference())
+		throw std::logic_error("scalar field store on a reference field");
+
+	if (value == nullptr)
+		throw std::logic_error("scalar field store of a null value");
+
+	std::byte* fieldPointer = nullptr;
+	std::memcpy(&fieldPointer, fieldAddress, sizeof(std::byte*));
+	if (fieldPointer == nullptr)
+	{
+		if (m_collector == nullptr)
+			throw std::runtime_error("cannot allocate a value cell without a garbage collector");
+
+		ObjectInstance cell = m_collector->allocate_instance(info.fieldShape);
+		fieldPointer = cell.get_memory();
+		const bool counted = !header_of(m_memory)->is_stack_pinned();
+		m_collector->store_pointer(fieldAddress, fieldPointer, counted);
+	}
+
+	std::memcpy(fieldPointer, value.get_memory(), info.fieldShape->get_size());
+}
+
+void ObjectInstance::init_reference_field(std::uint32_t slot, const ObjectInstance& value)
+{
+	// the emitter proved this is the first store into a fresh object, so the
+	// fast path only counts the incoming reference
+	const TypeShape::SlotInfo& info = m_shape->get_slot(slot);
+	std::byte* fieldAddress = m_memory + info.offset;
+
+	if (m_shape->is_native_layout())
+	{
+		set_field(slot, value);
+		return;
+	}
+
+	if (info.isWeak)
+	{
+		set_field(slot, value);
+		return;
+	}
+
+	std::byte* previous = nullptr;
+	std::memcpy(&previous, fieldAddress, sizeof(std::byte*));
+	if (previous != nullptr)
+	{
+		set_field(slot, value);
+		return;
+	}
+
+	if (info.fieldShape->is_reference() && m_collector == nullptr && !header_of(m_memory)->is_stack_pinned())
+		throw std::logic_error("field store into a heap object from an instance without a collector");
+
+	if (!header_of(m_memory)->is_stack_pinned())
+	{
+		m_collector->store_pointer(fieldAddress, value.get_memory(), true);
+	}
+	else
+	{
+		std::byte* pointer = value.get_memory();
+		std::memcpy(fieldAddress, &pointer, sizeof(std::byte*));
+	}
 }
 
 void ObjectInstance::require_kind(std::uint32_t allowedKinds, const char* accessor) const
@@ -346,4 +482,56 @@ void ObjectInstance::write_length(std::int64_t value)
 	require_kind(kinds_of({ ValueKind::String, ValueKind::Array }), "write_length()");
 
 	std::memcpy(m_memory, &value, sizeof(std::int64_t));
+}
+
+bool ObjectInstance::equals(const ObjectInstance& other) const
+{
+	if (is_null() || other.is_null())
+		return is_null() && other.is_null();
+
+	const TypeShape* leftShape = get_shape();
+	const TypeShape* rightShape = other.get_shape();
+	if (leftShape == nullptr || rightShape == nullptr)
+		return get_memory() == other.get_memory();
+
+	StructSymbol* leftType = leftShape->get_base_type();
+	StructSymbol* rightType = rightShape->get_base_type();
+
+	if (leftType != rightType)
+	{
+		// a value of a narrower numeric type compares against the wider one
+		if (leftType != nullptr && rightType != nullptr)
+		{
+			if (leftType->get_name() == L"int" && rightType->get_name() == L"float")
+				return static_cast<double>(as_integer()) == other.as_float();
+
+			if (leftType->get_name() == L"float" && rightType->get_name() == L"int")
+				return as_float() == static_cast<double>(other.as_integer());
+		}
+
+		return false;
+	}
+
+	if (leftType == nullptr)
+		return get_memory() == other.get_memory();
+
+	if (leftType->get_name() == L"int")
+		return as_integer() == other.as_integer();
+
+	if (leftType->get_name() == L"float")
+		return as_float() == other.as_float();
+
+	if (leftType->get_name() == L"bool")
+		return as_boolean() == other.as_boolean();
+
+	if (leftType->get_name() == L"char")
+		return as_char() == other.as_char();
+
+	if (leftType->get_name() == L"string")
+		return as_string() == other.as_string();
+
+	if (leftShape->is_reference())
+		return get_memory() == other.get_memory();
+
+	return std::memcmp(get_memory(), other.get_memory(), leftShape->get_size()) == 0;
 }

@@ -1,6 +1,8 @@
 #include <shard/LibraryMetadata.hpp>
 
 #include <shard/runtime/VirtualMachine.hpp>
+
+#include <string>
 #include <shard/libframework/FuncCallState.hpp>
 #include <shard/runtime/AsyncRuntime.hpp>
 
@@ -153,8 +155,6 @@ const TypeShape* VirtualMachine::primitive_shape(StructSymbol* type) const
 		return nullptr;
 
 	SymbolTable& table = m_model.get_table();
-	if (type == table.get_boolean_primitive())
-		return m_primitiveShapes.boolean;
 	if (type == table.get_integer_primitive())
 		return m_primitiveShapes.integer;
 	if (type == table.get_float_primitive())
@@ -169,14 +169,6 @@ const TypeShape* VirtualMachine::primitive_shape(StructSymbol* type) const
 		return m_primitiveShapes.string;
 
 	return nullptr;
-}
-
-const TypeShape* VirtualMachine::resolve_operand_shape(SyntaxSymbol* symbol)
-{
-	if ((symbol == nullptr) || !symbol->is_type())
-		return nullptr;
-
-	return resolve_shape(static_cast<StructSymbol*>(symbol));
 }
 
 CallStackFrame* VirtualMachine::push_frame(MethodSymbol* method, const FrameLayout* layout, std::byte* externalReturnEntry, std::size_t externalReturnPayload)
@@ -418,6 +410,7 @@ ObjectInstance VirtualMachine::create_string(std::wstring_view value)
 	return m_collector.allocate_string(value);
 }
 
+
 void VirtualMachine::execute_frame(CallStackFrame* frame)
 {
 	MethodSymbol* method = frame->get_method();
@@ -505,9 +498,15 @@ ObjectInstance VirtualMachine::invoke_into(MethodSymbol* method, std::span<const
 
 	if (convention == CallingConvention::NativeSync || convention == CallingConvention::NativeAsync)
 	{
+		// a synchronous native may construct its value straight into the caller's
+		// storage; an async call hands back a Task wrapper, which has no slot
+		ObjectInstance destinationView = ObjectInstance::null();
+		if (convention == CallingConvention::NativeSync && destination != nullptr && returnShape != nullptr)
+			destinationView = ObjectInstance(returnShape, destination, &m_collector);
+
 		ObjectInstance result = convention == CallingConvention::NativeAsync
 			? invoke_native_async(method, arguments)
-			: invoke_native(method, arguments);
+			: invoke_native(method, arguments, destinationView);
 		if (result.get_shape() != nullptr)
 			returnShape = result.get_shape();
 		return write_return_value(returnShape, destination, result);
@@ -599,12 +598,12 @@ ObjectInstance VirtualMachine::invoke_managed(MethodSymbol* method, std::span<co
 	return result;
 }
 
-ObjectInstance VirtualMachine::invoke_native_callback(FuncHandler callback, MethodSymbol* method, std::span<const ObjectInstance> arguments)
+ObjectInstance VirtualMachine::invoke_native_callback(FuncHandler callback, MethodSymbol* method, std::span<const ObjectInstance> arguments, ObjectInstance destination)
 {
 	for (const ObjectInstance& argument : arguments)
 		m_collector.pin(argument);
 
-	FuncCallState state(*this, m_currentFrame, arguments, method);
+	FuncCallState state(*this, m_currentFrame, arguments, method, destination);
 
 	try
 	{
@@ -623,6 +622,22 @@ ObjectInstance VirtualMachine::invoke_native_callback(FuncHandler callback, Meth
 	const TypeShape* returnShape = result.get_shape();
 	if (returnShape != nullptr && !returnShape->is_reference() && result != nullptr)
 	{
+		// the value lives in the call state's own buffer, which dies with this call.
+		// when the caller handed us a slot that fits, write it there instead of boxing
+		// a second copy; a leaf shape is required because a shape with slots would hold
+		// children the destination's owner has to keep reachable
+		const bool writable = returnShape->get_slot_count() == 0
+			&& destination != nullptr
+			&& destination.get_memory() != nullptr
+			&& destination.get_shape() != nullptr
+			&& destination.get_shape()->get_size() >= returnShape->get_size();
+
+		if (writable)
+		{
+			std::memcpy(destination.get_memory(), result.get_memory(), returnShape->get_size());
+			return ObjectInstance(returnShape, destination.get_memory(), &m_collector);
+		}
+
 		ObjectInstance copy = m_collector.allocate_instance(returnShape);
 		std::memcpy(copy.get_memory(), result.get_memory(), returnShape->get_size());
 		result = copy;
@@ -631,10 +646,10 @@ ObjectInstance VirtualMachine::invoke_native_callback(FuncHandler callback, Meth
 	return result;
 }
 
-ObjectInstance VirtualMachine::invoke_native(MethodSymbol* method, std::span<const ObjectInstance> arguments)
+ObjectInstance VirtualMachine::invoke_native(MethodSymbol* method, std::span<const ObjectInstance> arguments, ObjectInstance destination)
 {
 	FuncHandler callback = reinterpret_cast<FuncHandler>(method->get_function_pointer());
-	return invoke_native_callback(callback, method, arguments);
+	return invoke_native_callback(callback, method, arguments, destination);
 }
 
 ObjectInstance VirtualMachine::invoke_method(MethodSymbol* method, std::span<const ObjectInstance> arguments, const FrameLayout* layout, std::uint32_t interfaceSlot)
@@ -713,27 +728,152 @@ MethodSymbol* VirtualMachine::resolve_interface_target(std::span<const ObjectIns
 	}
 
 	// the eval entry carries the static interface shape; the concrete type and
-	// its vtable come from the object's own header
+	// its vtable come from the object's own header, which frame-resident objects
+	// carry just like heap objects do
 	const TypeShape* receiverShape = receiver.get_shape();
-	bool heapBacked = m_collector.is_heap_backed(receiver.get_memory());
-	if (heapBacked)
-		receiverShape = GarbageCollector::get_header(receiver.get_memory())->shape;
+	if (receiver.get_memory() != nullptr)
+		receiverShape = header_of(receiver.get_memory())->shape;
 
 	// the invoked implementation sees the receiver's concrete shape, not the
 	// static interface shape the eval entry was tagged with
-	outReceiver = ObjectInstance(receiverShape, receiver.get_memory());
+	outReceiver = ObjectInstance(receiverShape, receiver.get_memory(), receiver.get_collector());
 
 	MethodSymbol* implementation = receiverShape->get_vtable_entry(interfaceSlot);
 	if (implementation != nullptr)
 		return implementation;
 
 	// a miss is a compiler bug, not a dispatch failure
-	if (heapBacked)
-		raise_runtime_exception(gmt::wconcat(L"interface method '", interfaceMethod->get_name(), L"' has no vtable entry"));
-	else
-		raise_runtime_exception(gmt::wconcat(L"interface method '", interfaceMethod->get_name(), L"' was called on a value that is not heap-allocated"));
-
+	raise_runtime_exception(gmt::wconcat(L"interface method '", interfaceMethod->get_name(), L"' has no vtable entry"));
 	return nullptr;
+}
+
+const TypeShape* VirtualMachine::return_shape_of(MethodSymbol* method)
+{
+	if (method == nullptr || is_void_method(method))
+		return nullptr;
+
+	StructSymbol* declaredReturn = method->get_return_type();
+	if (declaredReturn == nullptr || m_model.contains_type_parameter(declaredReturn))
+		return nullptr;
+
+	// a sealed layout caches the shape; an open one resolves it and keeps the answer
+	FrameLayout* layout = m_pragmatic.find_frame_layout(method);
+	if (layout != nullptr && layout->has_return_shape())
+		return layout->get_return_shape();
+
+	const TypeShape* returnShape = resolve_shape(declaredReturn);
+	if (layout != nullptr)
+		layout->set_return_shape(returnShape);
+
+	return returnShape;
+}
+
+ObjectInstance VirtualMachine::invoke_method_into(MethodSymbol* method, std::span<const ObjectInstance> arguments, std::byte* destination, std::size_t destinationBytes)
+{
+	if (destination == nullptr || destinationBytes == 0)
+		return invoke_method(method, arguments);
+
+	if (method->get_is_virtual())
+	{
+		// dispatch before deciding anything else: an interface member has no body of its
+		// own, so the shape that lands in the caller's storage is the implementation's.
+		// The native caller only has the member symbol, so the slot comes from the table
+		// the emitter encoded it from.
+		if (arguments.empty())
+		{
+			raise_runtime_exception(gmt::wconcat(L"virtual member '", method->get_name(), L"' was invoked without a receiver"));
+			return ObjectInstance::null();
+		}
+
+		std::optional<std::uint32_t> slot = m_pragmatic.get_interface_slot(method);
+		if (!slot.has_value())
+		{
+			raise_runtime_exception(gmt::wconcat(L"virtual member '", method->get_name(), L"' has no vtable slot"));
+			return ObjectInstance::null();
+		}
+
+		ObjectInstance receiver;
+		MethodSymbol* implementation = resolve_interface_target(arguments, method, *slot, receiver);
+		if (implementation == nullptr)
+			return ObjectInstance::null();
+
+		if (receiver.get_shape() == arguments.front().get_shape())
+			return invoke_method_into(implementation, arguments, destination, destinationBytes);
+
+		gmt::small_vector<ObjectInstance, 8> swapped;
+		swapped.push_back(receiver);
+		for (std::size_t i = 1; i < arguments.size(); ++i)
+			swapped.push_back(arguments[i]);
+
+		return invoke_method_into(implementation, swapped.span(), destination, destinationBytes);
+	}
+
+	if (method->get_is_async())
+		return invoke_method(method, arguments);
+
+	const TypeShape* returnShape = return_shape_of(method);
+	// A value result is written with one bounded memcpy, so caller storage works. A
+	// reference result may be materialised by a copying return, which writes the whole
+	// object body and needs storage sized for the object. A shape that carries slots
+	// would leave its children reachable only from storage the collector never scans,
+	// so the raw form takes leaf shapes only.
+	if (returnShape == nullptr || returnShape->is_reference())
+		return invoke_method(method, arguments);
+
+	if (returnShape->get_size() > destinationBytes || returnShape->get_slot_count() != 0)
+		return invoke_method(method, arguments);
+
+	return invoke_into(method, arguments, destination, nullptr);
+}
+
+ObjectInstance VirtualMachine::invoke_method_into(MethodSymbol* method, std::span<const ObjectInstance> arguments, ObjectInstance destination)
+{
+	if (destination == nullptr || destination.get_memory() == nullptr)
+		return invoke_method(method, arguments);
+
+	const TypeShape* destinationShape = destination.get_shape();
+	if (destinationShape == nullptr)
+		return invoke_method(method, arguments);
+
+	return invoke_method_into(method, arguments, destination.get_memory(), destinationShape->get_size());
+}
+
+ObjectInstance VirtualMachine::try_invoke_method_into(MethodSymbol* method, std::span<const ObjectInstance> arguments, ObjectInstance destination, ObjectInstance& outException)
+{
+	ObjectInstance capture = ObjectInstance::null();
+	ObjectInstance* previousCapture = m_exceptionCapture;
+	m_exceptionCapture = &capture;
+
+	ObjectInstance result = invoke_method_into(method, arguments, destination);
+
+	m_exceptionCapture = previousCapture;
+	if (capture != nullptr)
+	{
+		outException = capture;
+		return ObjectInstance::null();
+	}
+
+	outException = ObjectInstance::null();
+	return result;
+}
+
+ObjectInstance VirtualMachine::try_invoke_method_into(MethodSymbol* method, std::span<const ObjectInstance> arguments, std::byte* destination, std::size_t destinationBytes, ObjectInstance& outException)
+{
+	ObjectInstance capture = ObjectInstance::null();
+	ObjectInstance* previousCapture = m_exceptionCapture;
+	m_exceptionCapture = &capture;
+
+	ObjectInstance result = invoke_method_into(method, arguments, destination, destinationBytes);
+
+	m_exceptionCapture = previousCapture;
+	if (capture != nullptr)
+	{
+		outException = capture;
+		return ObjectInstance::null();
+	}
+
+	outException = ObjectInstance::null();
+	return result;
 }
 
 ObjectInstance VirtualMachine::try_invoke_method(MethodSymbol* method, std::span<const ObjectInstance> arguments, ObjectInstance& outException)
@@ -896,7 +1036,7 @@ gmt::wstring VirtualMachine::get_unhandled_message() const
 		// get_field returns a view onto the slot storage; dereference the
 		// reference payload before reading the string
 		ObjectInstance slot = m_unhandledException.get_field(messageField);
-		ObjectInstance message(slot.get_shape(), slot.as_pointer());
+		ObjectInstance message = slot.retype(slot.get_shape());
 		if (message != nullptr)
 			return PrimitiveMath::to_display_string(m_primitiveShapes, message);
 	}
@@ -933,12 +1073,14 @@ namespace
 		return ObjectInstance(shape, pointer, &collector);
 	}
 
-	void write_pointer_slot(GarbageCollector& collector, const TypeShape* shape, std::byte* address, ObjectInstance value)
+	// `counted` says whether the container that owns the slot is heap-resident;
+	// frame slots and static storage hold their objects without a count
+	void write_pointer_slot(GarbageCollector& collector, const TypeShape* shape, std::byte* address, ObjectInstance value, bool counted)
 	{
 		if (shape->is_reference() || value == nullptr)
 		{
 			std::byte* pointer = value.get_memory();
-			std::memcpy(address, &pointer, sizeof(std::byte*));
+			collector.store_pointer(address, pointer, counted);
 			return;
 		}
 
@@ -948,11 +1090,32 @@ namespace
 		{
 			ObjectInstance cell = collector.allocate_instance(shape);
 			pointer = cell.get_memory();
-			std::memcpy(address, &pointer, sizeof(std::byte*));
+			collector.store_pointer(address, pointer, counted);
 		}
 
 		std::memcpy(pointer, value.get_memory(), shape->get_size());
 	}
+}
+
+void VirtualMachine::copy_return_into_destination(CallStackFrame* frame)
+{
+	// the emitter placed a returned object in the callee's own frame, so the body
+	// has to travel into the caller's buffer rather than the address of a frame
+	// that is about to be recycled
+	ObjectInstance source = frame->pop_entry();
+	const TypeShape* shape = frame->get_return_destination().get_shape();
+	std::byte* destination = frame->get_return_entry();
+
+	if ((source == nullptr) || (shape == nullptr) || (destination == nullptr)
+		|| !shape->is_reference() || source.get_memory() == destination)
+	{
+		// nothing to move: the plain return protocol takes the value as it is
+		push_instance(frame, source);
+		return;
+	}
+
+	m_collector.copy_payload(destination, source.get_memory(), shape, !header_of(destination)->is_stack_pinned());
+	push_instance(frame, ObjectInstance(shape, destination, &m_collector));
 }
 
 void VirtualMachine::process_code(CallStackFrame* frame, ByteCodeDecoder& decoder, OpCode opcode)
@@ -1026,22 +1189,12 @@ void VirtualMachine::process_code(CallStackFrame* frame, ByteCodeDecoder& decode
 		case OpCode::LOADCONST_STRING:
 		{
 			const std::uint32_t literalIndex = decoder.absorb_uint32();
-			const std::size_t literalCount = m_program.get_string_literal_count();
-			if (literalIndex >= literalCount)
+			if (literalIndex >= m_program.get_string_literal_count())
 				throw std::runtime_error("ByteCodeDecoder: invalid string literal index");
 
-			if (m_stringLiterals.size() < literalCount)
-				m_stringLiterals.resize(literalCount, ObjectInstance::null());
-
-			ObjectInstance& literalInstance = m_stringLiterals[literalIndex];
-			if (literalInstance == nullptr)
-			{
-				const VirtualProgramImage::StringLiteral& literal = m_program.get_string_literal(literalIndex);
-				const wchar_t* text = reinterpret_cast<const wchar_t*>(m_program.get_data_section().data() + literal.offset);
-				literalInstance = m_collector.intern_string(std::wstring_view(text, literal.length));
-			}
-
-			push_instance(frame, literalInstance);
+			const VirtualProgramImage::StringLiteral& literal = m_program.get_string_literal(literalIndex);
+			const wchar_t* text = reinterpret_cast<const wchar_t*>(m_program.get_data_section().data() + literal.offset);
+			push_instance(frame, m_collector.intern_string(std::wstring_view(text, literal.length)));
 			break;
 		}
 
@@ -1117,8 +1270,12 @@ void VirtualMachine::process_code(CallStackFrame* frame, ByteCodeDecoder& decode
 			break;
 		}
 
+		case OpCode::COPY_RETURN:
 		case OpCode::RETURN:
 		{
+			if (opcode == OpCode::COPY_RETURN)
+				copy_return_into_destination(frame);
+
 			if (frame->get_async_state() != nullptr)
 			{
 				if (frame->get_pending_children() > 0)
@@ -1393,6 +1550,10 @@ void VirtualMachine::process_code(CallStackFrame* frame, ByteCodeDecoder& decode
 		}
 
 		case OpCode::STOREFIELD:
+		case OpCode::SET_FIELD_SCALAR:
+		case OpCode::INIT_FIELD_PTR:
+		case OpCode::SET_FIELD_NULL:
+		case OpCode::SET_FIELD_PTR:
 		{
 			std::uint32_t slot = decoder.absorb_field_slot();
 			ObjectInstance value = frame->pop_entry();
@@ -1404,7 +1565,25 @@ void VirtualMachine::process_code(CallStackFrame* frame, ByteCodeDecoder& decode
 				break;
 			}
 
-			instance.set_field(slot, value);
+			switch (opcode)
+			{
+				case OpCode::SET_FIELD_SCALAR:
+					instance.set_scalar_field(slot, value);
+					break;
+
+				case OpCode::INIT_FIELD_PTR:
+					instance.init_reference_field(slot, value);
+					break;
+
+				case OpCode::SET_FIELD_NULL:
+					instance.set_field(slot, ObjectInstance::null());
+					break;
+
+				default:
+					instance.set_field(slot, value);
+					break;
+			}
+
 			break;
 		}
 
@@ -1418,12 +1597,13 @@ void VirtualMachine::process_code(CallStackFrame* frame, ByteCodeDecoder& decode
 			ObjectInstance instance = m_collector.allocate_array(arrayShape, elementShape, count);
 
 			std::byte* elements = instance.get_memory() + sizeof(std::int64_t);
+			const bool countedElements = GarbageCollector::counts_field_references(instance.get_memory());
 
 			for (std::int64_t i = count - 1; i >= 0; --i)
 			{
 				ObjectInstance element = frame->pop_entry();
 				std::byte* target = elements + static_cast<std::size_t>(i) * sizeof(void*);
-				write_pointer_slot(m_collector, elementShape, target, element);
+				write_pointer_slot(m_collector, elementShape, target, element, countedElements);
 			}
 
 			push_instance(frame, instance);
@@ -1501,7 +1681,7 @@ void VirtualMachine::process_code(CallStackFrame* frame, ByteCodeDecoder& decode
 			}
 
 			std::byte* elementAddress = instance.get_memory() + sizeof(std::int64_t) + static_cast<std::size_t>(index) * sizeof(void*);
-			write_pointer_slot(m_collector, elementShape, elementAddress, value);
+			write_pointer_slot(m_collector, elementShape, elementAddress, value, GarbageCollector::counts_field_references(instance.get_memory()));
 			break;
 		}
 
@@ -1559,7 +1739,7 @@ void VirtualMachine::process_code(CallStackFrame* frame, ByteCodeDecoder& decode
 			ObjectInstance storage = m_collector.get_static_storage(field);
 
 			const TypeShape* shape = storage.get_shape();
-			write_pointer_slot(m_collector, shape, storage.get_memory(), value);
+			write_pointer_slot(m_collector, shape, storage.get_memory(), value, false);
 			break;
 		}
 
@@ -1695,10 +1875,14 @@ void VirtualMachine::process_code(CallStackFrame* frame, ByteCodeDecoder& decode
 			// a delegate value is a capture box instance: its single method is
 			// the lambda body, invoked with the box itself as the receiver.
 			// the eval entry may carry the slot's delegate type, so the true
-			// box type comes from the object's own header when it is heap-backed
-			const TypeShape* boxShape = delegate.get_shape();
-			if (m_collector.is_heap_backed(delegate.get_memory()))
-				boxShape = GarbageCollector::get_header(delegate.get_memory())->shape;
+			// box type comes from the object's own header, which a frame-resident
+			// box keeps exactly like a heap one
+			const TypeShape* boxShape = delegate.get_concrete_shape();
+			if (boxShape == nullptr)
+			{
+				raise_runtime_exception(L"delegate target is not callable");
+				break;
+			}
 
 			StructSymbol* boxType = boxShape->get_base_type();
 			if ((boxType == nullptr) || boxType->methods.empty())

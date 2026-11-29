@@ -1,0 +1,24 @@
+using stdio;
+using streams;
+
+// TextReader drives the stream through IReadableStream.ReadByte, so every character
+// read is one native -> managed invocation inside the library. Reading from a
+// NullStream (not MemoryStream, which has a C++ fast path) keeps that invoke on the
+// hot path, which is what makes the allocation count visible with --stats.
+
+func Main() -> void
+{
+	stream: NullStream = new NullStream();
+	reader: TextReader = new TextReader(stream);
+
+	i: int = 0;
+	sum: int = 0;
+	while (i < 5000)
+	{
+		sum = sum + reader.Read();
+		i = i + 1;
+	}
+
+	println(sum);
+	println("stream read path done");
+}

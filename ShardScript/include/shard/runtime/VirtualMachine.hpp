@@ -54,9 +54,6 @@ namespace shard
 		GarbageCollector m_collector;
 		PrimitiveShapes m_primitiveShapes;
 
-		// interned instance per LOADCONST_STRING literal id; intern_string
-		// already deduplicates by content, this only skips the lookup
-		gmt::vector<ObjectInstance> m_stringLiterals;
 
 		bool m_hasUnhandledException = false;
 		ObjectInstance m_unhandledException;
@@ -70,10 +67,13 @@ namespace shard
 		gmt::unique_ptr<AsyncRuntime> m_async;
 
 		const TypeShape* resolve_shape(StructSymbol* type);
+		const TypeShape* return_shape_of(MethodSymbol* method);
+		MethodSymbol* resolve_interface_target(std::span<const ObjectInstance> arguments, MethodSymbol* interfaceMethod, std::uint32_t interfaceSlot, ObjectInstance& outReceiver);
+		ObjectInstance invoke_virtual(MethodSymbol* interfaceMethod, std::span<const ObjectInstance> arguments, std::uint32_t interfaceSlot);
+
 		// pointer-identity fast path for the canonical primitive shapes;
 		// returns null for composites and void
 		const TypeShape* primitive_shape(StructSymbol* type) const;
-		const TypeShape* resolve_operand_shape(SyntaxSymbol* symbol);
 
 		CallStackFrame* push_frame(MethodSymbol* method, const FrameLayout* layout = nullptr, std::byte* externalReturnEntry = nullptr, std::size_t externalReturnPayload = 0);
 		void pop_frame();
@@ -85,11 +85,12 @@ namespace shard
 		void run_defer_body(CallStackFrame* frame, ByteCodeDecoder& decoder, std::size_t target);
 
 		ObjectInstance invoke_managed(MethodSymbol* method, std::span<const ObjectInstance> arguments, const FrameLayout* layout = nullptr);
-		ObjectInstance invoke_native(MethodSymbol* method, std::span<const ObjectInstance> arguments);
-		ObjectInstance invoke_native_callback(FuncHandler callback, MethodSymbol* method, std::span<const ObjectInstance> arguments);
+		ObjectInstance invoke_native(MethodSymbol* method, std::span<const ObjectInstance> arguments, ObjectInstance destination = ObjectInstance::null());
+		ObjectInstance invoke_native_callback(FuncHandler callback, MethodSymbol* method, std::span<const ObjectInstance> arguments, ObjectInstance destination = ObjectInstance::null());
 		ObjectInstance invoke_native_async(MethodSymbol* method, std::span<const ObjectInstance> arguments);
 		ObjectInstance invoke_into(MethodSymbol* method, std::span<const ObjectInstance> arguments, std::byte* destination, const FrameLayout* layout = nullptr);
 		ObjectInstance write_return_value(const TypeShape* returnShape, std::byte* destination, ObjectInstance value);
+		void copy_return_into_destination(CallStackFrame* frame);
 
 		void throw_value(CallStackFrame* frame, ObjectInstance value);
 		void propagate_exception(CallStackFrame* into, ObjectInstance exception);
@@ -122,14 +123,22 @@ namespace shard
 		VirtualMachine(VirtualProgramImage& program, SemanticModel& model, PragmaticModel& pragmatic);
 		~VirtualMachine();
 
+
 		VirtualMachine(const VirtualMachine&) = delete;
 		VirtualMachine& operator=(const VirtualMachine&) = delete;
 
 		void run();
 		ObjectInstance invoke_method(MethodSymbol* method, std::span<const ObjectInstance> arguments, const FrameLayout* layout = nullptr, std::uint32_t interfaceSlot = DirectCallSlot);
 		ObjectInstance try_invoke_method(MethodSymbol* method, std::span<const ObjectInstance> arguments, ObjectInstance& outException);
-		MethodSymbol* resolve_interface_target(std::span<const ObjectInstance> arguments, MethodSymbol* interfaceMethod, std::uint32_t interfaceSlot, ObjectInstance& outReceiver);
-		ObjectInstance invoke_virtual(MethodSymbol* interfaceMethod, std::span<const ObjectInstance> arguments, std::uint32_t interfaceSlot);
+
+
+		// Invokes into caller-owned storage instead of a fresh heap cell; anything that
+		// does not fit falls back to invoke_method.
+		ObjectInstance invoke_method_into(MethodSymbol* method, std::span<const ObjectInstance> arguments, std::byte* destination, std::size_t destinationBytes);
+		ObjectInstance invoke_method_into(MethodSymbol* method, std::span<const ObjectInstance> arguments, ObjectInstance destination);
+		ObjectInstance try_invoke_method_into(MethodSymbol* method, std::span<const ObjectInstance> arguments, ObjectInstance destination, ObjectInstance& outException);
+		ObjectInstance try_invoke_method_into(MethodSymbol* method, std::span<const ObjectInstance> arguments, std::byte* destination, std::size_t destinationBytes, ObjectInstance& outException);
+
 
 		// async surface used by native libraries through FuncCallState
 		ObjectInstance launch_async_method(MethodSymbol* method, std::span<const ObjectInstance> arguments);

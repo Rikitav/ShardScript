@@ -69,15 +69,18 @@ void EnumerableAdapter::iterator::advance()
 		return;
 	}
 
-	InvokeResult stepped = m_context->try_invoke_method(moveNext, { m_enumerator });
-	if (!stepped.is_ok())
+	ObjectInstance exception = ObjectInstance::null();
+	const std::optional<bool> stepped = m_context->try_invoke_boolean(moveNext, { m_enumerator }, exception);
+	if (!stepped.has_value())
 	{
-		m_context->propagate(stepped.get_exception());
+		if (exception != nullptr)
+			m_context->propagate(exception);
+
 		m_finished = true;
 		return;
 	}
 
-	if (!stepped.get_value().as_boolean())
+	if (!*stepped)
 	{
 		m_finished = true;
 		m_current = ObjectInstance::null();

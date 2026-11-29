@@ -5,6 +5,7 @@
 #include <shard/pragmatic/EscapeSummary.hpp>
 #include <shard/pragmatic/FrameLayout.hpp>
 #include <shard/pragmatic/PlacementVerdict.hpp>
+#include <shard/pragmatic/SinkSummary.hpp>
 #include <shard/pragmatic/TypeShapeCache.hpp>
 
 #include <shard/semantic/SyntaxSymbol.hpp>
@@ -31,6 +32,9 @@ namespace shard
 	{
 		// FrameLayout is the intended consumer of the per-method local levels
 		gmt::unordered_map<MethodSymbol*, EscapeSummary> m_summaries;
+
+		// inferred retention summaries; a call site substitutes the named sinks
+		gmt::unordered_map<MethodSymbol*, SinkSummary> m_sinkSummaries;
 		gmt::unordered_map<MethodSymbol*, gmt::unordered_map<SyntaxSymbol*, AllocationSiteVerdict>> m_methodLocals;
 		gmt::unordered_map<MethodSymbol*, gmt::vector<SyntaxSymbol*>> m_methodLocalOrder; // declaration order, for frame slot indexing
 		gmt::unordered_map<const ExpressionSyntax*, AllocationSiteVerdict> m_allocationSites;
@@ -74,6 +78,9 @@ namespace shard
 		EscapeSummary get_summary(MethodSymbol* method) const;
 
 		const gmt::unordered_map<MethodSymbol*, EscapeSummary>& get_summaries() const;
+
+		void set_sink_summary(MethodSymbol* method, const SinkSummary& summary);
+		SinkSummary get_sink_summary(MethodSymbol* method) const;
 
 		TypeShapeCache& get_type_shape_cache();
 

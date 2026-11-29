@@ -428,10 +428,7 @@ StructSymbol* ExpressionBinder::analyze_binary_expression(const BinaryExpression
 
 		if (operatorMethod != nullptr)
 		{
-			std::optional<const BinaryExpressionSyntax*> nodeRef = ref_from(node);
-			if (nodeRef.has_value())
-				table.bind_symbol<OperatorSymbol>(*nodeRef, operatorMethod);
-
+			table.bind_symbol<OperatorSymbol>(node, operatorMethod);
 			return operatorMethod->get_return_type();
 		}
 
@@ -617,15 +614,18 @@ StructSymbol* ExpressionBinder::analyze_binary_expression(const BinaryExpression
 
 void ExpressionBinder::visit_binary_expression(const BinaryExpressionSyntax* node)
 {
-	StructSymbol* type = analyze_binary_expression(node);
+	if (node == nullptr)
+		return;
 
-	std::optional<const BinaryExpressionSyntax*> nodeRef = ref_from(node);
-	if (nodeRef.has_value())
-		set_expression_type(*nodeRef, type);
+	StructSymbol* type = analyze_binary_expression(node);
+	set_expression_type(node, type);
 }
 
 StructSymbol* ExpressionBinder::analyze_unary_expression(const UnaryExpressionSyntax* node)
 {
+	if (node == nullptr)
+		return nullptr;
+
 	const TokenType op = node->get_operator_token().get_type();
 	SymbolTable& table = get_symbol_table();
 
@@ -648,10 +648,7 @@ StructSymbol* ExpressionBinder::analyze_unary_expression(const UnaryExpressionSy
 		OperatorSymbol* operatorMethod = resolve_operator_method(expressionType, op, parameterTypes);
 		if (operatorMethod != nullptr)
 		{
-			std::optional<const UnaryExpressionSyntax*> nodeRef = ref_from(node);
-			if (nodeRef.has_value())
-				table.bind_symbol<OperatorSymbol>(*nodeRef, operatorMethod);
-
+			table.bind_symbol<OperatorSymbol>(node, operatorMethod);
 			return operatorMethod->get_return_type();
 		}
 
@@ -702,11 +699,11 @@ StructSymbol* ExpressionBinder::analyze_unary_expression(const UnaryExpressionSy
 
 void ExpressionBinder::visit_unary_expression(const UnaryExpressionSyntax* node)
 {
+	if (node == nullptr)
+		return;
+
 	visit_expression(node->get_operand());
 
 	StructSymbol* type = analyze_unary_expression(node);
-
-	std::optional<const UnaryExpressionSyntax*> nodeRef = ref_from(node);
-	if (nodeRef.has_value())
-		set_expression_type(*nodeRef, type);
+	set_expression_type(node, type);
 }

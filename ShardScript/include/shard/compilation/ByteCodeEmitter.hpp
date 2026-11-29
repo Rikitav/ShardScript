@@ -102,6 +102,14 @@ namespace shard
 		PlacementVerdict local_verdict(SyntaxSymbol* symbol) const;
 		PlacementVerdict site_verdict(const ExpressionSyntax* site) const;
 
+		// what the emitter can prove about one field write: the field kind and,
+		// for a fresh receiver, the fact that the previous value is null
+		ByteCodeEncoder::FieldStoreKind classify_field_store(FieldSymbol* field, const ExpressionSyntax* value, bool freshReceiver);
+
+		// true when the returned value lives in this frame, so the return has to
+		// copy it into the caller's buffer instead of handing out its address
+		bool returns_frame_resident(const ExpressionSyntax* expression);
+
 		void begin_method(MethodSymbol* method);
 		void end_method();
 		void emit_body(const BlockSyntax* body);
@@ -121,6 +129,11 @@ namespace shard
 		void emit_all_defers();
 		void register_defer();
 		void emit_defer_region(const SyntaxNode* bodyNode);
+
+		// the Dispose a `defer` on a variable calls: the interface member for an
+		// interface-typed slot, the concrete implementation otherwise, nullptr when
+		// the type does not implement IDisposable
+		MethodSymbol* resolve_dispose_method(StructSymbol* type);
 
 		void emit_condition_jump(const ExpressionSyntax* condition, bool jumpWhenTrue);
 		void emit_converted(const ExpressionSyntax* expression);

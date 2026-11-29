@@ -106,27 +106,24 @@ namespace
 		if (str.empty())
 			throw std::invalid_argument("wstod_independent: empty string");
 
-		gmt::wstring terminated(str);
-		wchar_t* endptr = nullptr;
-		const wchar_t* start = terminated.c_str();
-		errno = 0;
+		// Numeric literals are ASCII. Parsing through std::from_chars keeps the
+		// decimal separator fixed at '.' no matter what LC_NUMERIC the host set.
+		std::string narrow;
+		narrow.reserve(str.size());
+		for (wchar_t symbol : str)
+			narrow.push_back(static_cast<char>(symbol));
+
 		double value = 0.0;
+		const std::from_chars_result parsed = std::from_chars(narrow.data(), narrow.data() + narrow.size(), value);
 
-#ifdef _WIN32
-		static _locale_t cLocale = _create_locale(LC_NUMERIC, "C");
-		value = _wcstod_l(start, &endptr, cLocale);
-#else
-		value = std::wcstod(start, &endptr);
-#endif
-
-		if (endptr == start)
-			throw std::invalid_argument("wstod_independent: no conversion could be performed");
-
-		if (errno == ERANGE)
+		if (parsed.ec == std::errc::result_out_of_range)
 			throw std::out_of_range("wstod_independent: argument out of range");
 
+		if (parsed.ec != std::errc() || parsed.ptr == narrow.data())
+			throw std::invalid_argument("wstod_independent: no conversion could be performed");
+
 		if (pos)
-			*pos = static_cast<std::size_t>(endptr - start);
+			*pos = static_cast<std::size_t>(parsed.ptr - narrow.data());
 
 		return value;
 	}
@@ -264,13 +261,12 @@ StructSymbol* ExpressionBinder::analyze_literal_expression(const LiteralExpressi
 	const SyntaxToken literal = node->get_literal();
 	SymbolTable& table = get_symbol_table();
 
-	std::optional<const LiteralExpressionSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return nullptr;
 
-	LiteralSymbol* symbol = lookup_symbol<LiteralSymbol>(*nodeRef);
+	LiteralSymbol* symbol = lookup_symbol<LiteralSymbol>(node);
 	if (symbol == nullptr)
-		symbol = table.bind_symbol<LiteralSymbol>(*nodeRef, literal.get_type(), nullptr);
+		symbol = table.bind_symbol<LiteralSymbol>(node, literal.get_type(), nullptr);
 
 	switch (literal.get_type())
 	{
@@ -322,10 +318,8 @@ StructSymbol* ExpressionBinder::analyze_literal_expression(const LiteralExpressi
 void ExpressionBinder::visit_literal_expression(const LiteralExpressionSyntax* node)
 {
 	StructSymbol* type = analyze_literal_expression(node);
-
-	std::optional<const LiteralExpressionSyntax*> nodeRef = ref_from(node);
-	if (nodeRef.has_value())
-		set_expression_type(*nodeRef, type);
+	if (node != nullptr)
+		set_expression_type(node, type);
 
 	if ((type == nullptr) && node->get_literal().get_type() != TokenType::NullLiteral)
 		get_diagnostics().report_error(node->get_location(), L"Unsupported literal type");
@@ -357,23 +351,21 @@ StructSymbol* ExpressionBinder::analyze_default_expression(const DefaultExpressi
 void ExpressionBinder::visit_default_expression(const DefaultExpressionSyntax* node)
 {
 	StructSymbol* type = analyze_default_expression(node);
-
-	std::optional<const DefaultExpressionSyntax*> nodeRef = ref_from(node);
-	if (nodeRef.has_value())
-		set_expression_type(*nodeRef, type);
+	if (node != nullptr)
+		set_expression_type(node, type);
 }
 
 StructSymbol* ExpressionBinder::analyze_number_literal(const LiteralExpressionSyntax* node)
 {
 	SymbolTable& table = get_symbol_table();
 
-	std::optional<const LiteralExpressionSyntax*> nodeRef = ref_from(node);
-	LiteralSymbol* symbol = nodeRef.has_value() ? static_cast<LiteralSymbol*>(lookup_symbol<LiteralSymbol>(*nodeRef)) : nullptr;
+	LiteralSymbol* symbol = static_cast<LiteralSymbol*>(lookup_symbol<LiteralSymbol>(node));
 	if (symbol == nullptr)
 		return table.get_integer_primitive();
 
 	std::int64_t value = 0;
 	NumericParseResult result = parse_integer_literal(node->get_literal().get_lexeme(), value);
+
 	if (!result.success)
 		get_diagnostics().report_error(node->get_location(), result.error);
 	else
@@ -394,13 +386,13 @@ StructSymbol* ExpressionBinder::analyze_number_literal(const LiteralExpressionSy
 
 StructSymbol* ExpressionBinder::analyze_float_literal(const LiteralExpressionSyntax* node)
 {
-	std::optional<const LiteralExpressionSyntax*> nodeRef = ref_from(node);
-	LiteralSymbol* symbol = nodeRef.has_value() ? static_cast<LiteralSymbol*>(lookup_symbol<LiteralSymbol>(*nodeRef)) : nullptr;
+	LiteralSymbol* symbol = static_cast<LiteralSymbol*>(lookup_symbol<LiteralSymbol>(node));
 	if (symbol == nullptr)
 		return get_symbol_table().get_float_primitive();
 
 	double value = 0.0;
 	NumericParseResult result = parse_float_literal(node->get_literal().get_lexeme(), value);
+	
 	if (!result.success)
 		get_diagnostics().report_error(node->get_location(), result.error);
 	else
@@ -504,20 +496,21 @@ StructSymbol* ExpressionBinder::analyze_collection_expression(const CollectionEx
 		}
 	}
 
-	std::optional<const CollectionExpressionSyntax*> nodeRef = ref_from(node);
 	if (elementType == nullptr)
 	{
-		if (nodeRef.has_value())
-			set_expression_type(*nodeRef, nullptr);
+		if (node != nullptr)
+			set_expression_type(node, nullptr);
+
 		return nullptr;
 	}
 
 	ArrayTypeSymbol* arrayType = m_factory.create_array_type(elementType, values.size());
-	if (nodeRef.has_value())
+	if (node != nullptr)
 	{
-		get_symbol_table().bind_symbol<ArrayTypeSymbol>(*nodeRef, arrayType);
-		set_expression_type(*nodeRef, arrayType);
+		get_symbol_table().bind_symbol<ArrayTypeSymbol>(node, arrayType);
+		set_expression_type(node, arrayType);
 	}
+
 	return arrayType;
 }
 
@@ -541,7 +534,6 @@ void ExpressionBinder::visit_range_expression(const RangeExpressionSyntax* node)
 	if (!leftIsInteger || !rightIsInteger)
 		get_diagnostics().report_error(node->get_location(), L"Range bounds must be integers");
 
-	std::optional<const RangeExpressionSyntax*> nodeRef = ref_from(node);
-	if (nodeRef.has_value())
-		set_expression_type(*nodeRef, static_cast<StructSymbol*>(table.get_standard_type(StandardTypes::RangeEnumerable)));
+	if (node != nullptr)
+		set_expression_type(node, static_cast<StructSymbol*>(table.get_standard_type(StandardTypes::RangeEnumerable)));
 }

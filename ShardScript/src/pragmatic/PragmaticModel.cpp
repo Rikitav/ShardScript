@@ -85,6 +85,40 @@ const gmt::unordered_map<MethodSymbol*, EscapeSummary>& PragmaticModel::get_summ
 	return m_summaries;
 }
 
+void PragmaticModel::set_sink_summary(MethodSymbol* method, const SinkSummary& summary)
+{
+	if (method == nullptr)
+		return;
+
+	m_sinkSummaries[method] = summary;
+}
+
+SinkSummary PragmaticModel::get_sink_summary(MethodSymbol* method) const
+{
+	if (method == nullptr)
+		return SinkSummary();
+
+	auto existing = m_sinkSummaries.find(method);
+	if (existing != m_sinkSummaries.end())
+		return existing->second;
+
+	// a generic instantiation shares the body (and therefore the summary) of the
+	// open method it was created from
+	if (method->get_is_generic_instantiation())
+	{
+		auto* generic = static_cast<GenericMethodSymbol*>(method);
+		MethodSymbol* underlying = generic->get_underlaying_method();
+		if (underlying != nullptr)
+		{
+			auto inherited = m_sinkSummaries.find(underlying);
+			if (inherited != m_sinkSummaries.end())
+				return inherited->second;
+		}
+	}
+
+	return SinkSummary();
+}
+
 TypeShapeCache& PragmaticModel::get_type_shape_cache()
 {
 	return m_typeShapeCache;

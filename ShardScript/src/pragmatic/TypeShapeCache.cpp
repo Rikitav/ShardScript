@@ -253,6 +253,13 @@ void TypeShapeCache::build(TypeShape* shape, SemanticModel& model)
 	TypeShape::ShapeFlag flags = (!baseTypePrimitiveSize.has_value() && !isEnum)
 		? TypeShape::ShapeFlag::Reference
 		: TypeShape::ShapeFlag::None;
+
+	// an FFI struct publishes a packed C layout: its fields sit inline and the
+	// collector must leave the payload alone
+	const bool nativeLayout = table.is_native_storage(baseType);
+	if (nativeLayout)
+		flags = flags | TypeShape::ShapeFlag::NativeLayout;
+
 	TypeShape::ValueKind kind = value_kind(table, baseType);
 	shape->set_kind(kind, flags, 0);
 
@@ -308,10 +315,14 @@ void TypeShapeCache::build(TypeShape* shape, SemanticModel& model)
 		TypeShape::SlotInfo slot{};
 		slot.offset = static_cast<std::uint32_t>(offset);
 		slot.isNullable = fieldType->get_kind() == SyntaxKind::NullableType;
+		slot.isWeak = field->get_is_weak();
 
 		slot.fieldShape = find_or_create_type_shape(model, fieldType);
 
-		offset += sizeof(void*);
+		// a reference field is a pointer inline whatever it points at; only a
+		// scalar field contributes its own size to the packed layout
+		const bool inlineScalar = nativeLayout && !slot.fieldShape->is_reference();
+		offset += inlineScalar ? slot.fieldShape->get_size() : sizeof(void*);
 		shape->m_slots.push_back(slot);
 	}
 
@@ -320,10 +331,19 @@ void TypeShapeCache::build(TypeShape* shape, SemanticModel& model)
 
 	shape->set_kind(kind, flags, shape->m_slots.size());
 
-	if (offset == 0)
+	if (nativeLayout)
+	{
+		const std::uint32_t declared = table.get_declared_native_bytes(fieldOwner);
+		shape->m_size = declared > 0 ? declared : offset;
+	}
+	else if (offset == 0)
+	{
 		shape->m_size = baseTypePrimitiveSize.has_value() ? baseTypePrimitiveSize.value() : offset;
+	}
 	else
+	{
 		shape->m_size = offset;
+	}
 
 	// a fieldless struct occupies one byte by convention: an empty payload has no
 	// address to hand out, and in-place frame storage is gated on size > 0

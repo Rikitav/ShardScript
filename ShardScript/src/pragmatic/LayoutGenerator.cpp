@@ -143,11 +143,7 @@ void LayoutGenerator::visit_function_declaration(const FunctionDeclarationSyntax
 	if (node == nullptr)
 		return;
 
-	auto nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
-		return;
-
-	MethodSymbol* symbol = lookup_symbol<MethodSymbol>(*nodeRef);
+	MethodSymbol* symbol = lookup_symbol<MethodSymbol>(node);
 	if (symbol == nullptr)
 		return;
 
@@ -161,11 +157,7 @@ void LayoutGenerator::visit_operator_declaration(const OperatorDeclarationSyntax
 	if (node == nullptr)
 		return;
 
-	auto nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
-		return;
-
-	MethodSymbol* symbol = lookup_symbol<MethodSymbol>(*nodeRef);
+	MethodSymbol* symbol = lookup_symbol<MethodSymbol>(node);
 	if (symbol == nullptr)
 		return;
 
@@ -179,11 +171,7 @@ void LayoutGenerator::visit_constructor_declaration(const ConstructorDeclaration
 	if (node == nullptr)
 		return;
 
-	auto nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
-		return;
-
-	ConstructorSymbol* symbol = lookup_symbol<ConstructorSymbol>(*nodeRef);
+	ConstructorSymbol* symbol = lookup_symbol<ConstructorSymbol>(node);
 	if (symbol == nullptr)
 		return;
 
@@ -216,11 +204,7 @@ void LayoutGenerator::visit_accessor_declaration(const AccessorDeclarationSyntax
 	if (node == nullptr)
 		return;
 
-	auto nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
-		return;
-
-	AccessorSymbol* symbol = lookup_symbol<AccessorSymbol>(*nodeRef);
+	AccessorSymbol* symbol = lookup_symbol<AccessorSymbol>(node);
 	if (symbol != nullptr)
 		build_frame(symbol);
 }
@@ -236,11 +220,7 @@ void LayoutGenerator::visit_struct_declaration(const StructDeclarationSyntax* no
 	// visitor ever reaches them; their frame is field initializers over the
 	// receiver only. The symbol-to-node map keeps the first binding, which
 	// for them is an arbitrary construction site, not a declaration
-	auto nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
-		return;
-
-	StructSymbol* symbol = lookup_symbol<StructSymbol>(*nodeRef);
+	StructSymbol* symbol = lookup_symbol<StructSymbol>(node);
 	if (symbol == nullptr)
 		return;
 

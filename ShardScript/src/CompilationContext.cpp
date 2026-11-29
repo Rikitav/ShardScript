@@ -59,43 +59,49 @@ namespace
 		return value != nullptr ? gmt::wstring(value) : gmt::wstring();
 	}
 
-	bool try_read_library_metadata(const std::filesystem::path& path, ResolvedLibrary& outLibrary)
+	// the image must stay loaded between the metadata pass and the entry point: unloading
+	// it would run the library's static initialisers a second time when it loads again
+	bool try_read_library_metadata(
+		const std::filesystem::path& path,
+		ResolvedLibrary& outLibrary,
+		gmt::vector<gmt::unique_ptr<gmt::SharedLibrary>>& keepAlive)
 	{
-		gmt::SharedLibrary library(path);
+		// the module is loaded by the constructor and throws when it cannot be
 		try
 		{
-			library.load();
+			gmt::unique_ptr<gmt::SharedLibrary> library = gmt::make_unique<gmt::SharedLibrary>(path);
+
+			GetMetadataFunction getMetadata = library->get_function<GetMetadataFunction>(SHARD_STRINGIFY(SHARDLIB_GETMETADATA_FUNCNAME));
+			if (getMetadata == nullptr)
+				return false;
+
+			ShardLibMetadata metadata;
+			getMetadata(metadata);
+
+			outLibrary.path = path;
+			outLibrary.name = copy_or_empty(metadata.Name);
+			outLibrary.description = copy_or_empty(metadata.Description);
+			outLibrary.version = copy_or_empty(metadata.Version);
+
+			if (metadata.Dependencies != nullptr)
+			{
+				for (std::size_t i = 0; i < metadata.DependenciesLength; ++i)
+				{
+					const ShardLibDependencyInfo& dep = metadata.Dependencies[i];
+					if (dep.Name == nullptr)
+						continue;
+
+					outLibrary.dependencies.emplace_back(copy_or_empty(dep.Name), copy_or_empty(dep.VersionExpression));
+				}
+			}
+
+			keepAlive.push_back(std::move(library));
+			return true;
 		}
 		catch (...)
 		{
 			return false;
 		}
-
-		GetMetadataFunction getMetadata = library.get_function<GetMetadataFunction>(SHARD_STRINGIFY(SHARDLIB_GETMETADATA_FUNCNAME));
-		if (getMetadata == nullptr)
-			return false;
-
-		ShardLibMetadata metadata;
-		getMetadata(metadata);
-
-		outLibrary.path = path;
-		outLibrary.name = copy_or_empty(metadata.Name);
-		outLibrary.description = copy_or_empty(metadata.Description);
-		outLibrary.version = copy_or_empty(metadata.Version);
-
-		if (metadata.Dependencies != nullptr)
-		{
-			for (std::size_t i = 0; i < metadata.DependenciesLength; ++i)
-			{
-				const ShardLibDependencyInfo& dep = metadata.Dependencies[i];
-				if (dep.Name == nullptr)
-					continue;
-
-				outLibrary.dependencies.emplace_back(copy_or_empty(dep.Name), copy_or_empty(dep.VersionExpression));
-			}
-		}
-
-		return true;
 	}
 
 	gmt::wstring get_library_display_name(const ResolvedLibrary* lib)
@@ -341,11 +347,19 @@ void CompilationContext::add_libraries(const gmt::vector<std::filesystem::path>&
 	gmt::vector<ResolvedLibrary> libraries;
 	libraries.reserve(paths.size());
 
+	// every image stays loaded while the entry points run; the context takes its own
+	// reference in add_lib, so this only releases the metadata pass's reference
+	gmt::vector<gmt::unique_ptr<gmt::SharedLibrary>> keepAlive;
+	keepAlive.reserve(paths.size());
+
 	for (const std::filesystem::path& path : paths)
 	{
 		ResolvedLibrary lib;
-		if (!try_read_library_metadata(path, lib))
+		if (!try_read_library_metadata(path, lib, keepAlive))
+		{
+			m_diagnostics.report_warning(SyntaxToken(), gmt::wconcat(L"Not a ShardScript library: '", path.wstring(), L"'"));
 			continue;
+		}
 
 		libraries.push_back(std::move(lib));
 	}

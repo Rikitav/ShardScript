@@ -294,6 +294,40 @@ namespace
 				break;
 			}
 
+			case OpCode::SET_FIELD_SCALAR:
+			{
+				opcode = L"stscalar";
+				args << L"slot_" << decoder.absorb_field_slot();
+				break;
+			}
+
+			case OpCode::INIT_FIELD_PTR:
+			{
+				opcode = L"stinit";
+				args << L"slot_" << decoder.absorb_field_slot();
+				break;
+			}
+
+			case OpCode::SET_FIELD_NULL:
+			{
+				opcode = L"stnull";
+				args << L"slot_" << decoder.absorb_field_slot();
+				break;
+			}
+
+			case OpCode::SET_FIELD_PTR:
+			{
+				opcode = L"stptr";
+				args << L"slot_" << decoder.absorb_field_slot();
+				break;
+			}
+
+			case OpCode::COPY_RETURN:
+			{
+				opcode = L"retcopy";
+				break;
+			}
+
 			case OpCode::LOADSTATICFIELD:
 			{
 				opcode = L"ldsfld";
@@ -472,11 +506,7 @@ void ProgramDisassembler::disassemble_method(std::wostream& out, MethodSymbol* m
 template<typename T>
 inline T* ProgramDisassembler::lookup_symbol(const SyntaxNode* node)
 {
-	std::optional<const SyntaxNode*> nodeRefOpt = m_domain.get_semantic_model().get_tree().get_arena().ref_from_ptr(node);
-	if (!nodeRefOpt.has_value())
-		return nullptr;
-
-	return static_cast<T*>(m_domain.get_semantic_model().get_table().lookup_symbol(nodeRefOpt.value()));
+	return static_cast<T*>(m_domain.get_semantic_model().get_table().lookup_symbol(node));
 }
 
 void ProgramDisassembler::disassemble(std::wostream& out)

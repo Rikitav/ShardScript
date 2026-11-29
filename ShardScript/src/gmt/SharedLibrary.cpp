@@ -97,14 +97,14 @@ void SharedLibrary::load()
 		throw std::runtime_error(build_load_error(m_path, get_last_error_message()).c_str());
 
 #elif defined(__EMSCRIPTEN__)
-	throw std::runtime_error(build_load_error(path, "native library loading is not supported in WebAssembly").c_str());
+	throw std::runtime_error(build_load_error(m_path, "native library loading is not supported in WebAssembly").c_str());
 
 #else
-	m_handle = ::dlopen(path.c_str(), RTLD_NOW);
+	m_handle = ::dlopen(m_path.c_str(), RTLD_NOW);
 	if (m_handle == nullptr)
 	{
 		const char* error = ::dlerror();
-		throw std::runtime_error(build_load_error(path, error != nullptr ? error : "").c_str());
+		throw std::runtime_error(build_load_error(m_path, error != nullptr ? error : "").c_str());
 	}
 #endif
 }
@@ -126,6 +126,8 @@ bool SharedLibrary::try_load()
 	if (m_handle == nullptr)
 		return false;
 #endif
+
+	return true;
 }
 
 void SharedLibrary::unload()
@@ -142,7 +144,6 @@ void SharedLibrary::unload()
 #endif
 
 	m_handle = nullptr;
-	m_path.clear();
 }
 
 LibraryHandle SharedLibrary::get_handle() const

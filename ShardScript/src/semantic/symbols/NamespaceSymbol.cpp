@@ -43,11 +43,7 @@ NamespaceSymbol* NamespaceSymbol::lookup_or_create(gmt::StringReference name, Sy
 	if (NamespaceSymbol* const* existing = m_children.find(name))
 		return *existing;
 
-	std::optional<NamespaceSymbol*> self = table.get_arena().ref_from_ptr(this);
-	if (!self.has_value())
-		return nullptr;
-
-	NamespaceSymbol* child = table.emplace<NamespaceSymbol>(name, *self);
+	NamespaceSymbol* child = table.emplace<NamespaceSymbol>(name, this);
 	m_children.try_emplace(name, child);
 	return child;
 }

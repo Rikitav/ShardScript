@@ -21,7 +21,8 @@ namespace
 	{
 		if constexpr (std::is_constructible_v<T, A...>)
 		{
-			return new T(std::forward<A>(args)...);
+			void* mem =  gmt::mem_alloc(sizeof(T));
+			return new (mem) T(std::forward<A>(args)...);
 		}
 		else
 		{
@@ -34,7 +35,8 @@ namespace
 	{
 		if constexpr (std::is_constructible_v<T, V&&>)
 		{
-			return new T(std::forward<V>(value));
+			void* mem = gmt::mem_alloc(sizeof(T));
+			return new (mem) T(std::forward<V>(value));
 		}
 		else
 		{
@@ -44206,113 +44208,6 @@ extern "C"
 	}
 
 
-
-	SHARD_API shard_status_t shard_EscapeAnalyzer_EscapeAnalyzer_create(shard_SemanticModel_t p0, shard_PragmaticModel_t p1, shard_DiagnosticsContext_t p2, shard_EscapeAnalyzer_t* out_handle)
-	{
-		if (!out_handle)
-		{
-			return SHARD_STATUS_ERROR_NULL_POINTER;
-		}
-		*out_handle = nullptr;
-		try
-		{
-			auto* value = shard_make_new<shard::EscapeAnalyzer>(*p0, *p1, *p2);
-			if (!value)
-			{
-				return SHARD_STATUS_ERROR_UNSUPPORTED;
-			}
-			*out_handle = value;
-			return SHARD_STATUS_OK;
-		}
-		catch (const std::invalid_argument&)
-		{
-			return SHARD_STATUS_ERROR_INVALID_ARGUMENT;
-		}
-		catch (const std::out_of_range&)
-		{
-			return SHARD_STATUS_ERROR_INDEX_OUT_OF_BOUNDS;
-		}
-		catch (const std::length_error&)
-		{
-			return SHARD_STATUS_ERROR_LENGTH_EXCEEDED;
-		}
-		catch (const std::bad_alloc&)
-		{
-			return SHARD_STATUS_ERROR_OUT_OF_MEMORY;
-		}
-		catch (const std::exception&)
-		{
-			return SHARD_STATUS_ERROR_EXECUTION_FAILED;
-		}
-		catch (...)
-		{
-			return SHARD_STATUS_ERROR_UNHANDLED_EXCEPTION;
-		}
-	}
-
-	SHARD_API void shard_EscapeAnalyzer_EscapeAnalyzer_destroy(shard_EscapeAnalyzer_t self)
-	{
-		if (!self)
-		{
-			return;
-		}
-		try
-		{
-			shard_release<shard::EscapeAnalyzer>(self);
-		}
-		catch (...)
-		{
-		}
-	}
-
-
-
-
-
-
-
-
-
-
-
-
-
-	SHARD_API shard_status_t shard_EscapeAnalyzer_analyze(shard_EscapeAnalyzer_t self, shard_SyntaxTree_t p0)
-	{
-		if (!self)
-		{
-			return SHARD_STATUS_ERROR_NULL_POINTER;
-		}
-		try
-		{
-			self->analyze(*p0);
-			return SHARD_STATUS_OK;
-		}
-		catch (const std::invalid_argument&)
-		{
-			return SHARD_STATUS_ERROR_INVALID_ARGUMENT;
-		}
-		catch (const std::out_of_range&)
-		{
-			return SHARD_STATUS_ERROR_INDEX_OUT_OF_BOUNDS;
-		}
-		catch (const std::length_error&)
-		{
-			return SHARD_STATUS_ERROR_LENGTH_EXCEEDED;
-		}
-		catch (const std::bad_alloc&)
-		{
-			return SHARD_STATUS_ERROR_OUT_OF_MEMORY;
-		}
-		catch (const std::exception&)
-		{
-			return SHARD_STATUS_ERROR_EXECUTION_FAILED;
-		}
-		catch (...)
-		{
-			return SHARD_STATUS_ERROR_UNHANDLED_EXCEPTION;
-		}
-	}
 
 	SHARD_API int shard_EscapeChannel(int value)
 	{

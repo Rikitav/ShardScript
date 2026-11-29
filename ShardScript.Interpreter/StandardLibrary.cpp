@@ -259,7 +259,7 @@ namespace
 	MethodSymbol* register_native(SymbolTable& table, NamespaceSymbol* owner, const wchar_t* name, StructSymbol* parameterType, void (*callback)(FuncCallState&), StructSymbol* returnType = nullptr)
 	{
 		MethodSymbol* method = table.emplace<MethodSymbol>(name, owner);
-		method->set_calling_convention(CallingConvention::ShardDecl);
+		method->set_calling_convention(CallingConvention::NativeSync);
 		method->set_function_pointer(reinterpret_cast<void*>(callback));
 		method->set_return_type(returnType != nullptr ? returnType : table.get_void_primitive());
 		method->set_linking(LINK_STATIC);
@@ -268,7 +268,7 @@ namespace
 
 		ParameterSymbol* parameter = table.emplace<ParameterSymbol>(L"value", method);
 		parameter->set_type(parameterType);
-		parameter->set_escape_contract(EscapeContract::OnlyReads);
+		parameter->set_escape_contract(EscapeContract::BORROWED_REFERENCE);
 		method->on_symbol_declared(parameter);
 
 		owner->members.push_back(method);

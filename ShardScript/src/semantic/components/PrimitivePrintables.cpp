@@ -54,7 +54,7 @@ namespace
 		toString->set_return_type(table.get_string_primitive());
 		toString->set_accesibility(ACS_PUBLIC);
 		toString->set_linking(LINK_INSTANCE);
-		toString->set_calling_convention(CallingConvention::ShardDecl);
+		toString->set_calling_convention(CallingConvention::NativeSync);
 		toString->set_function_pointer(reinterpret_cast<void*>(callback));
 		toString->set_effects_computed(true);
 

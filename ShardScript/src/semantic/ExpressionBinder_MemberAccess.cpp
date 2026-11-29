@@ -101,12 +101,12 @@ StructSymbol* ExpressionBinder::analyze_member_access_expression(const MemberAcc
 	DiagnosticsContext& diagnostics = get_diagnostics();
 	const ExpressionSyntax* previous = node->get_previous();
 	SyntaxToken identifier = node->get_identifier();
-	std::optional<const MemberAccessExpressionSyntax*> nodeRef = ref_from(node);
+
 	std::wstring_view memberName = identifier.get_lexeme();
 	SyntaxSymbol* symbol = nullptr;
 
 	if (previous == nullptr)
-		return analyze_identifier_expression(identifier, node, nodeRef);
+		return analyze_identifier_expression(identifier, node);
 
 	if (currentType == nullptr)
 		return nullptr;
@@ -170,8 +170,8 @@ StructSymbol* ExpressionBinder::analyze_member_access_expression(const MemberAcc
 					return nullptr;
 				}
 
-				if (nodeRef.has_value())
-					table.bind_symbol<OperatorSymbol>(*nodeRef, accessOperator);
+				if (node != nullptr)
+					table.bind_symbol<OperatorSymbol>(node, accessOperator);
 
 				return accessOperator->get_return_type();
 			}
@@ -181,24 +181,23 @@ StructSymbol* ExpressionBinder::analyze_member_access_expression(const MemberAcc
 		}
 	}
 
-	return resolve_symbol_type(symbol, identifier, previous, currentType, nodeRef, location);
+	return resolve_symbol_type(symbol, identifier, previous, currentType, node, location);
 }
 
-StructSymbol* ExpressionBinder::resolve_symbol_type(SyntaxSymbol* symbol, SyntaxToken identifier, const ExpressionSyntax* previous, StructSymbol* currentType, std::optional<const SyntaxNode*> nodeRef, TextLocation location)
+StructSymbol* ExpressionBinder::resolve_symbol_type(SyntaxSymbol* symbol, SyntaxToken identifier, const ExpressionSyntax* previous, StructSymbol* currentType, const SyntaxNode* node, TextLocation location)
 {
 	SymbolTable& table = get_symbol_table();
 	DiagnosticsContext& diagnostics = get_diagnostics();
 	std::wstring_view memberName = identifier.get_lexeme();
 
 	bool assignmentContext = false;
-	if (nodeRef.has_value())
+	if (node != nullptr)
 	{
-		const SyntaxNode* syntaxNode = *nodeRef;
-		const SyntaxNode* parent = syntaxNode->get_parent();
+		const SyntaxNode* parent = node->get_parent();
 		if (parent != nullptr && parent->get_kind() == SyntaxKind::BinaryExpression)
 		{
 			const BinaryExpressionSyntax* binary = gmt::as<BinaryExpressionSyntax>(parent);
-			assignmentContext = is_assignment_operator(binary->get_operator_token().get_type()) && binary->get_left() == syntaxNode;
+			assignmentContext = is_assignment_operator(binary->get_operator_token().get_type()) && binary->get_left() == node;
 		}
 	}
 
@@ -207,8 +206,8 @@ StructSymbol* ExpressionBinder::resolve_symbol_type(SyntaxSymbol* symbol, Syntax
 		case SyntaxKind::VariableStatement:
 		{
 			VariableSymbol* variable = static_cast<VariableSymbol*>(symbol);
-			if (nodeRef.has_value())
-				table.bind_symbol<VariableSymbol>(*nodeRef, variable);
+			if (node != nullptr)
+				table.bind_symbol<VariableSymbol>(node, variable);
 
 			return variable->get_type();
 		}
@@ -216,10 +215,10 @@ StructSymbol* ExpressionBinder::resolve_symbol_type(SyntaxSymbol* symbol, Syntax
 		case SyntaxKind::PropertyDeclaration:
 		{
 			PropertySymbol* property = static_cast<PropertySymbol*>(symbol);
-			if (nodeRef.has_value())
-				table.bind_symbol<PropertySymbol>(*nodeRef, property);
+			if (node != nullptr)
+				table.bind_symbol<PropertySymbol>(node, property);
 
-			return analyze_property_access_expression(identifier, assignmentContext, nodeRef.has_value() ? *nodeRef : nullptr, previous, property, currentType);
+			return analyze_property_access_expression(identifier, assignmentContext, node, previous, property, currentType);
 		}
 
 		case SyntaxKind::FieldDeclaration:
@@ -236,8 +235,8 @@ StructSymbol* ExpressionBinder::resolve_symbol_type(SyntaxSymbol* symbol, Syntax
 			if (currentType != nullptr && currentType->get_kind() == SyntaxKind::GenericType)
 				fieldType = substitute_type_parameters(fieldType, static_cast<GenericTypeSymbol*>(currentType));
 
-			if (nodeRef.has_value())
-				table.bind_symbol<FieldSymbol>(*nodeRef, field);
+			if (node != nullptr)
+				table.bind_symbol<FieldSymbol>(node, field);
 
 			bool staticContext = get_is_static_context(previous);
 			if (staticContext && field->get_linking() == LINK_INSTANCE)
@@ -254,8 +253,8 @@ StructSymbol* ExpressionBinder::resolve_symbol_type(SyntaxSymbol* symbol, Syntax
 			MethodSymbol* method = static_cast<MethodSymbol*>(symbol);
 			DelegateTypeSymbol* delegateType = m_factory.create_delegate(method, method);
 
-			if (nodeRef.has_value())
-				table.bind_symbol<DelegateTypeSymbol>(*nodeRef, delegateType);
+			if (node != nullptr)
+				table.bind_symbol<DelegateTypeSymbol>(node, delegateType);
 
 			return delegateType;
 		}
@@ -263,8 +262,8 @@ StructSymbol* ExpressionBinder::resolve_symbol_type(SyntaxSymbol* symbol, Syntax
 		case SyntaxKind::Parameter:
 		{
 			ParameterSymbol* parameter = static_cast<ParameterSymbol*>(symbol);
-			if (nodeRef.has_value())
-				table.bind_symbol<ParameterSymbol>(*nodeRef, parameter);
+			if (node != nullptr)
+				table.bind_symbol<ParameterSymbol>(node, parameter);
 
 			return parameter->get_type();
 		}
@@ -277,7 +276,7 @@ StructSymbol* ExpressionBinder::resolve_symbol_type(SyntaxSymbol* symbol, Syntax
 	}
 }
 
-StructSymbol* ExpressionBinder::analyze_identifier_expression(SyntaxToken identifier, const SyntaxNode* node, std::optional<const SyntaxNode*> nodeRef)
+StructSymbol* ExpressionBinder::analyze_identifier_expression(SyntaxToken identifier, const SyntaxNode* node)
 {
 	TextLocation location = node->get_location();
 	SymbolTable& table = get_symbol_table();
@@ -375,13 +374,13 @@ StructSymbol* ExpressionBinder::analyze_identifier_expression(SyntaxToken identi
 		}
 	}
 
-	if (!is_symbol_accessible(symbol, table.lookup_node(symbol), nodeRef.has_value() ? *nodeRef : nullptr))
+	if (!is_symbol_accessible(symbol, table.lookup_node(symbol), node))
 		return nullptr;
 
 	if (symbol->is_type())
 	{
-		if (nodeRef.has_value())
-			m_staticContextExpressions.insert(gmt::as<const ExpressionSyntax>(*nodeRef));
+		if (node != nullptr)
+			m_staticContextExpressions.insert(gmt::as<const ExpressionSyntax>(node));
 
 		return static_cast<StructSymbol*>(symbol);
 	}
@@ -399,64 +398,55 @@ StructSymbol* ExpressionBinder::analyze_identifier_expression(SyntaxToken identi
 		}
 	}
 
-	return resolve_symbol_type(symbol, identifier, nodeRef.has_value() ? gmt::as<const ExpressionSyntax>(*nodeRef) : nullptr, currentType, nodeRef, location);
+	return resolve_symbol_type(symbol, identifier, gmt::as<const ExpressionSyntax>(node), currentType, node, location);
 }
 
 void ExpressionBinder::visit_identifier_name_type(const IdentifierNameTypeSyntax* node)
 {
-	std::optional<const IdentifierNameTypeSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return;
 
 	// type-position identifiers were resolved and bound by the type binder;
 	// identifiers the binder itself bound (variables, parameters, fields)
 	// resolve through the scope instead
-	SyntaxSymbol* bound = get_symbol_table().lookup_symbol(*nodeRef);
+	SyntaxSymbol* bound = get_symbol_table().lookup_symbol(node);
 	if (bound != nullptr && bound->is_type())
 	{
-		m_staticContextExpressions.insert(*nodeRef);
-		set_expression_type(*nodeRef, static_cast<StructSymbol*>(bound));
+		m_staticContextExpressions.insert(node);
+		set_expression_type(node, static_cast<StructSymbol*>(bound));
 		return;
 	}
 
-	StructSymbol* type = analyze_identifier_expression(node->get_identifier(), node, nodeRef);
-	set_expression_type(*nodeRef, type);
+	StructSymbol* type = analyze_identifier_expression(node->get_identifier(), node);
+	set_expression_type(node, type);
 }
 
 void ExpressionBinder::visit_qualified_name_type(const QualifiedNameTypeSyntax* node)
 {
-	std::optional<const QualifiedNameTypeSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
-		return;
-
-	SyntaxSymbol* bound = get_symbol_table().lookup_symbol(*nodeRef);
+	SyntaxSymbol* bound = get_symbol_table().lookup_symbol(node);
 	if (bound != nullptr && bound->get_kind() == SyntaxKind::OperatorDeclaration)
 	{
 		OperatorSymbol* accessOperator = static_cast<OperatorSymbol*>(bound);
-		m_staticContextExpressions.insert(*nodeRef);
-		set_expression_type(*nodeRef, accessOperator->get_return_type());
+		m_staticContextExpressions.insert(node);
+		set_expression_type(node, accessOperator->get_return_type());
 		return;
 	}
 
 	if ((bound == nullptr) || !bound->is_type())
 		return;
 
-	m_staticContextExpressions.insert(*nodeRef);
-	set_expression_type(*nodeRef, static_cast<StructSymbol*>(bound));
+	m_staticContextExpressions.insert(node);
+	set_expression_type(node, static_cast<StructSymbol*>(bound));
 }
 
 void ExpressionBinder::visit_generic_type(const GenericTypeSyntax* node)
 {
-	std::optional<const GenericTypeSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
-		return;
-
-	SyntaxSymbol* bound = get_symbol_table().lookup_symbol(*nodeRef);
+	SyntaxSymbol* bound = get_symbol_table().lookup_symbol(node);
 	if ((bound == nullptr) || !bound->is_type())
 		return;
 
-	m_staticContextExpressions.insert(*nodeRef);
-	set_expression_type(*nodeRef, static_cast<StructSymbol*>(bound));
+	m_staticContextExpressions.insert(node);
+	set_expression_type(node, static_cast<StructSymbol*>(bound));
 }
 
 StructSymbol* ExpressionBinder::analyze_property_access_expression(SyntaxToken identifier, bool assignmentContext, const SyntaxNode* callSite, const ExpressionSyntax* previous, PropertySymbol* property, StructSymbol* currentType)
@@ -547,12 +537,9 @@ StructSymbol* ExpressionBinder::analyze_field_keyword_expression(const SyntaxNod
 		return nullptr;
 	}
 
-	std::optional<const SyntaxNode*> nodeRef = ref_from(node);
-	if (nodeRef.has_value())
-		get_symbol_table().bind_symbol<FieldSymbol>(*nodeRef, backingField);
-
+	get_symbol_table().bind_symbol<FieldSymbol>(node, backingField);
 	if (propertySymbol->get_linking() == LINK_STATIC)
-		m_staticContextExpressions.insert(gmt::as<const ExpressionSyntax>(*nodeRef));
+		m_staticContextExpressions.insert(gmt::as<const ExpressionSyntax>(node));
 
 	return backingField->get_return_type();
 }
@@ -597,8 +584,14 @@ StructSymbol* ExpressionBinder::analyze_indexator_expression(const IndexatorExpr
 	if (indexator == nullptr)
 		return nullptr;
 
-	std::optional<const IndexatorExpressionSyntax*> nodeRef = ref_from(node);
-	StructSymbol* resultType = analyze_property_access_expression(node->get_delimeter_token(), is_assignment_context(node), nodeRef.has_value() ? *nodeRef : nullptr, previous, indexator, currentType);
+	StructSymbol* resultType = analyze_property_access_expression(
+		node->get_delimeter_token(),
+		is_assignment_context(node),
+		node,
+		previous,
+		indexator,
+		currentType
+	);
 
 	if (resultType == nullptr)
 		return nullptr;
@@ -614,9 +607,7 @@ StructSymbol* ExpressionBinder::analyze_indexator_expression(const IndexatorExpr
 			return nullptr;
 	}
 
-	if (nodeRef.has_value())
-		get_symbol_table().bind_symbol<IndexatorSymbol>(*nodeRef, indexator);
-
+	get_symbol_table().bind_symbol<IndexatorSymbol>(node, indexator);
 	return resultType;
 }
 
@@ -716,9 +707,7 @@ void ExpressionBinder::visit_member_access_expression(const MemberAccessExpressi
 	StructSymbol* currentType = (previous == nullptr) ? get_owner_type() : get_expression_type(previous);
 	StructSymbol* type = analyze_member_access_expression(node, currentType);
 
-	std::optional<const MemberAccessExpressionSyntax*> nodeRef = ref_from(node);
-	if (nodeRef.has_value())
-		set_expression_type(*nodeRef, type);
+	set_expression_type(node, type);
 }
 
 void ExpressionBinder::visit_indexator_expression(const IndexatorExpressionSyntax* node)
@@ -730,7 +719,5 @@ void ExpressionBinder::visit_indexator_expression(const IndexatorExpressionSynta
 	StructSymbol* currentType = (previous == nullptr) ? get_owner_type() : get_expression_type(previous);
 	StructSymbol* type = analyze_indexator_expression(node, currentType);
 
-	std::optional<const IndexatorExpressionSyntax*> nodeRef = ref_from(node);
-	if (nodeRef.has_value())
-		set_expression_type(*nodeRef, type);
+	set_expression_type(node, type);
 }

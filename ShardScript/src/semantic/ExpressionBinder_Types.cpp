@@ -239,24 +239,22 @@ StructSymbol* ExpressionBinder::substitute_type_parameters(StructSymbol* type, G
 
 void ExpressionBinder::visit_cast_expression(const CastExpressionSyntax* node)
 {
+	if (node == nullptr)
+		return;
+
 	visit_expression(node->get_expression());
 
-	std::optional<const CastExpressionSyntax*> nodeRef = ref_from(node);
 	StructSymbol* targetType = resolve_type_expression(node->get_target_type());
 	if (targetType == nullptr)
 	{
-		if (nodeRef.has_value())
-			set_expression_type(*nodeRef, nullptr);
-
+		set_expression_type(node, nullptr);
 		return;
 	}
 
 	StructSymbol* sourceType = get_expression_type(node->get_expression());
 	if ((sourceType == nullptr) || SemanticModel::are_types_equal(sourceType, targetType))
 	{
-		if (nodeRef.has_value())
-			set_expression_type(*nodeRef, targetType);
-
+		set_expression_type(node, targetType);
 		return;
 	}
 
@@ -275,66 +273,62 @@ void ExpressionBinder::visit_cast_expression(const CastExpressionSyntax* node)
 
 	if (conversionCount > 1)
 	{
-		get_diagnostics().report_error(node->get_operator_token(), gmt::wconcat(L"Ambiguous cast from '", get_model().get_type_display_name(sourceType), L"' to '", get_model().get_type_display_name(targetType), L"'. Multiple user-defined 'operator as' conversions are available"));
-		if (nodeRef.has_value())
-			set_expression_type(*nodeRef, targetType);
+		get_diagnostics().report_error(node->get_operator_token(), gmt::wconcat(
+			L"Ambiguous cast from '",
+			get_model().get_type_display_name(sourceType),
+			L"' to '",
+			get_model().get_type_display_name(targetType),
+			L"'. Multiple user-defined 'operator as' conversions are available")
+		);
 
+		set_expression_type(node, targetType);
 		return;
 	}
 
 	if (sourceOperator != nullptr || targetOperator != nullptr)
 	{
-		if (nodeRef.has_value())
-		{
-			OperatorSymbol* conversion = sourceOperator != nullptr ? sourceOperator : targetOperator;
-			get_symbol_table().bind_symbol<OperatorSymbol>(*nodeRef, conversion);
-			set_expression_type(*nodeRef, targetType);
-		}
-
+		OperatorSymbol* conversion = sourceOperator != nullptr ? sourceOperator : targetOperator;
+		get_symbol_table().bind_symbol<OperatorSymbol>(node, conversion);
+		set_expression_type(node, targetType);
 		return;
 	}
 
 	// 2. built-in reference casts
 	if (is_reference_cast_allowed(sourceType, targetType, get_model()))
 	{
-		if (nodeRef.has_value())
-			set_expression_type(*nodeRef, targetType);
-
+		set_expression_type(node, targetType);
 		return;
 	}
 
 	// 3. built-in primitive conversions
-	bool enumConversion = (sourceType->get_kind() == SyntaxKind::EnumDeclaration && is_integral_primitive(targetType, table))
-		|| (targetType->get_kind() == SyntaxKind::EnumDeclaration && is_integral_primitive(sourceType, table));
+	bool enumConversion =
+		(sourceType->get_kind() == SyntaxKind::EnumDeclaration && is_integral_primitive(targetType, table)) ||
+		(targetType->get_kind() == SyntaxKind::EnumDeclaration && is_integral_primitive(sourceType, table));
+
 	bool bothScalar = is_scalar_primitive(sourceType, table) && is_scalar_primitive(targetType, table);
 	if (bothScalar || enumConversion)
 	{
-		if (nodeRef.has_value())
-			set_expression_type(*nodeRef, targetType);
-
+		set_expression_type(node, targetType);
 		return;
 	}
 
 	// 4. producing a nullable: wrap, or re-tag another nullable
 	if (is_nullable_cast_allowed(sourceType, targetType, get_model()))
 	{
-		if (nodeRef.has_value())
-			set_expression_type(*nodeRef, targetType);
-
+		set_expression_type(node, targetType);
 		return;
 	}
 
 	get_diagnostics().report_error(node->get_operator_token(), gmt::wconcat(L"Cannot cast from '", get_model().get_type_display_name(sourceType), L"' to '", get_model().get_type_display_name(targetType), L"'"));
-	if (nodeRef.has_value())
-		set_expression_type(*nodeRef, targetType);
+	set_expression_type(node, targetType);
 }
 
 void ExpressionBinder::visit_is_expression(const IsExpressionSyntax* node)
 {
+	if (node == nullptr)
+		return;
+
 	visit_expression(node->get_expression());
 	resolve_type_expression(node->get_target_type());
-
-	std::optional<const IsExpressionSyntax*> nodeRef = ref_from(node);
-	if (nodeRef.has_value())
-		set_expression_type(*nodeRef, get_symbol_table().get_boolean_primitive());
+	set_expression_type(node, get_symbol_table().get_boolean_primitive());
 }

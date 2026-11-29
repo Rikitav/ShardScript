@@ -56,6 +56,9 @@ namespace shard
 		// well-known standard library slots
 		std::array<SyntaxSymbol*, static_cast<std::size_t>(StandardTypes::Count)> m_standardTypes{};
 
+		// declared native payload sizes, keyed by the declaring type
+		gmt::unordered_map<const StructSymbol*, std::uint32_t> m_nativeStorage;
+
 		// standard components resolvers
 		void resolve_primitives();
 		void resolve_interfaces();
@@ -105,6 +108,18 @@ namespace shard
 		ArrayTypeSymbol* find_or_create_array_type(StructSymbol* underlaying);
 		ArrayTypeSymbol* find_or_create_array_type(StructSymbol* underlaying, std::size_t size);
 		GenericTypeSymbol* find_or_create_generic_type(StructSymbol* underlaying, std::span<StructSymbol* const> typeArguments);
+
+		// the span form needs a backing array for its arguments; a registration has them
+		// as separate symbols, so this collects them once instead of every library
+		// wrapper building the array itself
+		template<typename TFirstTypeArgument, typename... TRestTypeArguments>
+			requires (std::is_base_of_v<SyntaxSymbol, std::remove_cv_t<TFirstTypeArgument>>
+				&& (std::is_base_of_v<SyntaxSymbol, std::remove_cv_t<TRestTypeArguments>> && ...))
+		GenericTypeSymbol* find_or_create_generic_type(StructSymbol* underlaying, TFirstTypeArgument* first, TRestTypeArguments*... rest)
+		{
+			StructSymbol* collected[] = { static_cast<StructSymbol*>(first), static_cast<StructSymbol*>(rest)... };
+			return find_or_create_generic_type(underlaying, std::span<StructSymbol* const>(collected, sizeof...(rest) + 1));
+		}
 		GenericMethodSymbol* find_or_create_generic_method(MethodSymbol* underlaying, std::span<StructSymbol* const> typeArguments, StructSymbol* returnType);
 		NullableTypeSymbol* find_or_create_nullable_type(StructSymbol* underlaying);
 
@@ -121,6 +136,12 @@ namespace shard
 
 		SyntaxSymbol* get_standard_type(StandardTypes type);
 		void set_standard_type(StandardTypes type, SyntaxSymbol* symbol);
+
+		// The one memory fact a library declares about its own type: the payload is a C
+		// value, so the collector must not box or scan it. 0 bytes = derive from the fields.
+		void declare_native_storage(StructSymbol* type, std::uint32_t declaredBytes = 0);
+		bool is_native_storage(const StructSymbol* type) const;
+		std::uint32_t get_declared_native_bytes(const StructSymbol* type) const;
 	};
 }
 

@@ -136,11 +136,10 @@ bool ExpressionBinder::try_bind_pending_lambda(const LambdaExpressionSyntax* nod
 
 void ExpressionBinder::visit_lambda_expression(const LambdaExpressionSyntax* node)
 {
-	std::optional<const LambdaExpressionSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return;
 
-	DelegateTypeSymbol* delegateType = lookup_symbol<DelegateTypeSymbol>(*nodeRef);
+	DelegateTypeSymbol* delegateType = lookup_symbol<DelegateTypeSymbol>(node);
 	if (delegateType == nullptr)
 		return;
 
@@ -172,17 +171,17 @@ void ExpressionBinder::visit_lambda_expression(const LambdaExpressionSyntax* nod
 		// a target type from the denotation channel (a variable or assignment
 		// the lambda initializes directly) binds the signature immediately
 		StructSymbol* expectedType = resolve_left_denotation();
-		if (expectedType != nullptr && try_bind_pending_lambda(*nodeRef, expectedType))
+		if (expectedType != nullptr && try_bind_pending_lambda(node, expectedType))
 			return;
 
 		// otherwise the body stays unbound until overload resolution picks a
 		// method whose parameter supplies the delegate signature
-		m_pendingLambdas.insert(*nodeRef);
-		set_expression_type(*nodeRef, delegateType);
+		m_pendingLambdas.insert(node);
+		set_expression_type(node, delegateType);
 		return;
 	}
 
-	bind_lambda_body(node, *nodeRef, delegateType, anonymousMethod);
+	bind_lambda_body(node, node, delegateType, anonymousMethod);
 }
 
 void ExpressionBinder::visit_await_expression(const AwaitExpressionSyntax* node)
@@ -192,14 +191,13 @@ void ExpressionBinder::visit_await_expression(const AwaitExpressionSyntax* node)
 
 	visit_expression(node->get_expression());
 
-	std::optional<const AwaitExpressionSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return;
 
 	StructSymbol* awaitedType = get_expression_type(node->get_expression());
 	if (awaitedType == nullptr)
 	{
-		set_expression_type(*nodeRef, nullptr);
+		set_expression_type(node, nullptr);
 		return;
 	}
 
@@ -207,10 +205,10 @@ void ExpressionBinder::visit_await_expression(const AwaitExpressionSyntax* node)
 	if (resultType == nullptr)
 	{
 		get_diagnostics().report_error(node->get_await_keyword(), L"Expression is not awaitable: expected Task or Task<T>");
-		set_expression_type(*nodeRef, nullptr);
+		set_expression_type(node, nullptr);
 		return;
 	}
 
 	// awaiting is allowed in any method; a non-async caller simply blocks
-	set_expression_type(*nodeRef, resultType);
+	set_expression_type(node, resultType);
 }

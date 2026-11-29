@@ -27,25 +27,26 @@ using namespace shard;
 void ByteCodeEmitter::emit_assignment(const BinaryExpressionSyntax* node)
 {
 	const ExpressionSyntax* target = node->get_left();
-	std::optional<const BinaryExpressionSyntax*> nodeRef = ref_from(node);
 
 	if (target->get_kind() == SyntaxKind::IndexatorExpression)
 	{
 		const IndexatorExpressionSyntax* indexator = static_cast<const IndexatorExpressionSyntax*>(target);
-		std::optional<const IndexatorExpressionSyntax*> indexatorRef = ref_from(indexator);
-
-		IndexatorSymbol* symbol = indexatorRef.has_value() ? lookup_symbol<IndexatorSymbol>(*indexatorRef) : nullptr;
+		IndexatorSymbol* symbol = lookup_symbol<IndexatorSymbol>(indexator);
+		
 		if (symbol != nullptr)
 		{
 			MethodSymbol* setter = symbol->get_setter();
 			if (setter == nullptr)
 			{
-				unsupported(*nodeRef, L"indexator without a setter");
+				unsupported(node, L"indexator without a setter");
 				return;
 			}
 
-			StructSymbol* receiverType = (indexator->get_previous() == nullptr) ? nullptr : get_model().get_expression_type(indexator->get_previous());
-			setter = resolve_call_target(*nodeRef, setter, receiverType);
+			StructSymbol* receiverType = (indexator->get_previous() != nullptr)
+				? get_model().get_expression_type(indexator->get_previous())
+				: nullptr;
+
+			setter = resolve_call_target(node, setter, receiverType);
 			if (setter == nullptr)
 				return;
 
@@ -98,7 +99,7 @@ void ByteCodeEmitter::emit_assignment(const BinaryExpressionSyntax* node)
 
 	if (!is_identifier_target(target))
 	{
-		unsupported(*nodeRef, L"this assignment target");
+		unsupported(node, L"this assignment target");
 		return;
 	}
 
@@ -147,7 +148,7 @@ void ByteCodeEmitter::emit_assignment(const BinaryExpressionSyntax* node)
 			return;
 		}
 
-		unsupported(*nodeRef, L"lambda captures");
+		unsupported(node, L"lambda captures");
 		return;
 	}
 
@@ -183,7 +184,8 @@ void ByteCodeEmitter::emit_assignment(const BinaryExpressionSyntax* node)
 		m_encoder.emit_store_local(temp);
 		eval_pop();
 
-		m_encoder.emit_store_field(field_slot_index(field));
+		m_encoder.emit_store_field(field_slot_index(field),
+			classify_field_store(field, node->get_right(), false));
 		eval_pop(2);
 
 		m_encoder.emit_load_local(temp);
@@ -197,12 +199,12 @@ void ByteCodeEmitter::emit_assignment(const BinaryExpressionSyntax* node)
 		MethodSymbol* setter = property->get_setter();
 		if (setter == nullptr)
 		{
-			unsupported(*nodeRef, L"property without a setter");
+			unsupported(node, L"property without a setter");
 			return;
 		}
 
 		StructSymbol* receiverType = (previous == nullptr) ? nullptr : get_model().get_expression_type(previous);
-		setter = resolve_call_target(*nodeRef, setter, receiverType);
+		setter = resolve_call_target(node, setter, receiverType);
 		if (setter == nullptr)
 			return;
 
@@ -235,17 +237,15 @@ void ByteCodeEmitter::emit_assignment(const BinaryExpressionSyntax* node)
 		return;
 	}
 
-	unsupported(*nodeRef, L"this assignment target");
+	unsupported(node, L"this assignment target");
 }
 
 void ByteCodeEmitter::emit_compound_assignment(const BinaryExpressionSyntax* node, TokenType arithmetic)
 {
 	const ExpressionSyntax* target = node->get_left();
-	std::optional<const BinaryExpressionSyntax*> nodeRef = ref_from(node);
-
 	if (!is_identifier_target(target))
 	{
-		unsupported(*nodeRef, L"compound assignment on this target");
+		unsupported(node, L"compound assignment on this target");
 		return;
 	}
 
@@ -307,7 +307,7 @@ void ByteCodeEmitter::emit_compound_assignment(const BinaryExpressionSyntax* nod
 			return;
 		}
 
-		unsupported(*nodeRef, L"lambda captures");
+		unsupported(node, L"lambda captures");
 		return;
 	}
 
@@ -363,5 +363,5 @@ void ByteCodeEmitter::emit_compound_assignment(const BinaryExpressionSyntax* nod
 		return;
 	}
 
-	unsupported(*nodeRef, L"compound assignment on this target");
+	unsupported(node, L"compound assignment on this target");
 }

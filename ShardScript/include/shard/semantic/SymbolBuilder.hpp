@@ -10,6 +10,7 @@
 
 #include <shard/semantic/symbols/AccessorSymbol.hpp>
 #include <shard/semantic/symbols/ConstructorSymbol.hpp>
+#include <shard/semantic/symbols/DelegateTypeSymbol.hpp>
 #include <shard/semantic/symbols/EnumSymbol.hpp>
 #include <shard/semantic/symbols/FieldSymbol.hpp>
 #include <shard/semantic/symbols/IndexatorSymbol.hpp>
@@ -58,9 +59,10 @@ namespace shard
 		SymbolBuilderBase(SymbolBuilderBase&&) = default;
 		SymbolBuilderBase& operator=(SymbolBuilderBase&&) = default;
 
-		SymbolFactory& get_factory() { return m_factory; }
-		T* get() const { return m_symbol; }
 		operator T*() const { return m_symbol; }
+
+		T* get() const { return m_symbol; }
+		SymbolFactory& get_factory() { return m_factory; }
 	};
 
 	template<>
@@ -73,6 +75,7 @@ namespace shard
 		SymbolBuilder<MethodSymbol> add_method(std::wstring_view name, StructSymbol* returnType, SymbolLinking linking, SymbolAccesibility access = ACS_PUBLIC);
 		SymbolBuilder<StructSymbol> add_struct(std::wstring_view name, SymbolLinking linking = LINK_INSTANCE, SymbolAccesibility access = ACS_PUBLIC);
 		SymbolBuilder<InterfaceSymbol> add_interface(std::wstring_view name, SymbolAccesibility access = ACS_PUBLIC);
+		SymbolBuilder<DelegateTypeSymbol> add_delegate(std::wstring_view name, StructSymbol* returnType, SymbolAccesibility access = ACS_PUBLIC);
 		SymbolBuilder<EnumSymbol> add_enum(std::wstring_view name, bool isFlags = false, SymbolAccesibility access = ACS_PUBLIC);
 		SymbolBuilder<NamespaceSymbol> add_namespace(std::wstring_view name);
 	};
@@ -92,6 +95,7 @@ namespace shard
 		SymbolBuilder<FieldSymbol> add_field(std::wstring_view name, StructSymbol* type, SymbolLinking linking, SymbolAccesibility access = ACS_PUBLIC);
 		SymbolBuilder<PropertySymbol> add_property(std::wstring_view name, StructSymbol* type, SymbolLinking linking, SymbolAccesibility access = ACS_PUBLIC);
 		SymbolBuilder<IndexatorSymbol> add_indexator(StructSymbol* type, SymbolLinking linking, SymbolAccesibility access = ACS_PUBLIC);
+		SymbolBuilder<DelegateTypeSymbol> add_delegate(std::wstring_view name, StructSymbol* returnType, SymbolAccesibility access = ACS_PUBLIC);
 		SymbolBuilder<TypeParameterSymbol> add_type_parameter(std::wstring_view name);
 
 		SymbolBuilder<OperatorSymbol> add_operator(TokenType operatorToken, StructSymbol* returnType, SymbolLinking linking, SymbolAccesibility access = ACS_PUBLIC);
@@ -99,6 +103,8 @@ namespace shard
 
 		SymbolBuilder<StructSymbol>& implements(StructSymbol* interface);
 		SymbolBuilder<StructSymbol>& declare_global();
+
+		SymbolBuilder<StructSymbol>& set_native_layout(std::uint32_t byteSize = 0);
 	};
 
 	template<>
@@ -115,6 +121,20 @@ namespace shard
 
 		SymbolBuilder<InterfaceSymbol>& implements(StructSymbol* interface);
 		SymbolBuilder<InterfaceSymbol>& declare_global();
+	};
+
+	template<>
+	class SHARD_API SymbolBuilder<DelegateTypeSymbol> : public SymbolBuilderBase<DelegateTypeSymbol>
+	{
+	public:
+		SymbolBuilder(CompilationContext& context, std::wstring_view name, StructSymbol* returnType, SyntaxSymbol* parent);
+		SymbolBuilder(SymbolTable& table, std::wstring_view name, StructSymbol* returnType, SyntaxSymbol* parent);
+
+		SymbolBuilder<DelegateTypeSymbol>& add_parameter(std::wstring_view name, StructSymbol* type);
+		SymbolBuilder<TypeParameterSymbol> add_type_parameter(std::wstring_view name);
+
+		SymbolBuilder<DelegateTypeSymbol>& set_is_async(bool value = true);
+		SymbolBuilder<DelegateTypeSymbol>& declare_global();
 	};
 
 	template<>
@@ -149,7 +169,7 @@ namespace shard
 		SymbolBuilder(CompilationContext& context, std::wstring_view name, StructSymbol* returnType, SymbolLinking linking, SymbolAccesibility access, SyntaxSymbol* parent);
 		SymbolBuilder(SymbolTable& table, std::wstring_view name, StructSymbol* returnType, SymbolLinking linking, SymbolAccesibility access, SyntaxSymbol* parent);
 
-		SymbolBuilder<MethodSymbol>& add_parameter(std::wstring_view name, StructSymbol* type, EscapeContract escapeContract);
+		SymbolBuilder<MethodSymbol>& add_parameter(std::wstring_view name, StructSymbol* type, EscapeContract escapeContract = EscapeContract::GLOBAL);
 		SymbolBuilder<MethodSymbol>& set_callback(FuncHandler callback);
 		SymbolBuilder<MethodSymbol>& set_callback(AsyncFuncHandler callback);
 		SymbolBuilder<MethodSymbol>& set_handler(FuncHandler handler);
@@ -164,6 +184,7 @@ namespace shard
 		SymbolBuilder<MethodSymbol>& set_mutates_arguments(bool value = true);
 		SymbolBuilder<MethodSymbol>& set_has_unknown_side_effects(bool value = true);
 		SymbolBuilder<MethodSymbol>& set_instance_escape(EscapeContract escapeContract);
+		SymbolBuilder<MethodSymbol>& set_return_escape(ReturnContract returnContract);
 		SymbolBuilder<MethodSymbol>& promise_pure_function(bool value = true);
 	};
 
@@ -174,7 +195,7 @@ namespace shard
 		SymbolBuilder(CompilationContext& context, SymbolAccesibility access, SyntaxSymbol* parent);
 		SymbolBuilder(SymbolTable& table, SymbolAccesibility access, SyntaxSymbol* parent);
 
-		SymbolBuilder<ConstructorSymbol>& add_parameter(std::wstring_view name, StructSymbol* type, EscapeContract escapeContract);
+		SymbolBuilder<ConstructorSymbol>& add_parameter(std::wstring_view name, StructSymbol* type, EscapeContract escapeContract = EscapeContract::GLOBAL);
 		SymbolBuilder<ConstructorSymbol>& set_callback(FuncHandler callback);
 
 		SymbolBuilder<ConstructorSymbol>& set_may_throw(bool value = true);
@@ -194,7 +215,7 @@ namespace shard
 		SymbolBuilder(CompilationContext& context, TokenType operatorToken, StructSymbol* returnType, SymbolLinking linking, SymbolAccesibility access, SyntaxSymbol* parent);
 		SymbolBuilder(SymbolTable& table, TokenType operatorToken, StructSymbol* returnType, SymbolLinking linking, SymbolAccesibility access, SyntaxSymbol* parent);
 
-		SymbolBuilder<OperatorSymbol>& add_parameter(std::wstring_view name, StructSymbol* type, EscapeContract escapeContract);
+		SymbolBuilder<OperatorSymbol>& add_parameter(std::wstring_view name, StructSymbol* type, EscapeContract escapeContract = EscapeContract::GLOBAL);
 		SymbolBuilder<OperatorSymbol>& set_callback(FuncHandler callback);
 
 		SymbolBuilder<OperatorSymbol>& set_may_throw(bool value = true);
@@ -204,6 +225,7 @@ namespace shard
 		SymbolBuilder<OperatorSymbol>& set_mutates_arguments(bool value = true);
 		SymbolBuilder<OperatorSymbol>& set_has_unknown_side_effects(bool value = true);
 		SymbolBuilder<OperatorSymbol>& set_instance_escape(EscapeContract escapeContract);
+		SymbolBuilder<OperatorSymbol>& set_return_escape(ReturnContract returnContract);
 		SymbolBuilder<OperatorSymbol>& promise_pure_function(bool value = true);
 	};
 
@@ -226,7 +248,7 @@ namespace shard
 		SymbolBuilder(CompilationContext& context, std::wstring_view name, StructSymbol* type, SymbolLinking linking, SymbolAccesibility access, SyntaxSymbol* parent);
 		SymbolBuilder(SymbolTable& table, std::wstring_view name, StructSymbol* type, SymbolLinking linking, SymbolAccesibility access, SyntaxSymbol* parent);
 
-		SymbolBuilder<IndexatorSymbol>& add_parameter(std::wstring_view name, StructSymbol* type, EscapeContract escapeContract);
+		SymbolBuilder<IndexatorSymbol>& add_parameter(std::wstring_view name, StructSymbol* type, EscapeContract escapeContract = EscapeContract::GLOBAL);
 
 		SymbolBuilder<AccessorSymbol> add_getter(SymbolAccesibility access = ACS_PUBLIC);
 		SymbolBuilder<AccessorSymbol> add_setter(SymbolAccesibility access = ACS_PUBLIC);
@@ -242,7 +264,7 @@ namespace shard
 		SymbolBuilder(CompilationContext& context, bool isGetter, SymbolAccesibility access, PropertySymbol* property);
 		SymbolBuilder(SymbolTable& table, bool isGetter, SymbolAccesibility access, PropertySymbol* property);
 
-		SymbolBuilder<AccessorSymbol>& add_parameter(std::wstring_view name, StructSymbol* type, EscapeContract escapeContract);
+		SymbolBuilder<AccessorSymbol>& add_parameter(std::wstring_view name, StructSymbol* type, EscapeContract escapeContract = EscapeContract::GLOBAL);
 		SymbolBuilder<AccessorSymbol>& set_callback(FuncHandler callback);
 
 		SymbolBuilder<AccessorSymbol>& set_may_throw(bool value = true);
@@ -252,6 +274,7 @@ namespace shard
 		SymbolBuilder<AccessorSymbol>& set_mutates_arguments(bool value = true);
 		SymbolBuilder<AccessorSymbol>& set_has_unknown_side_effects(bool value = true);
 		SymbolBuilder<AccessorSymbol>& set_instance_escape(EscapeContract escapeContract);
+		SymbolBuilder<AccessorSymbol>& set_return_escape(ReturnContract returnContract);
 		SymbolBuilder<AccessorSymbol>& promise_pure_function(bool value = true);
 	};
 

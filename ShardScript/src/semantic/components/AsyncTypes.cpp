@@ -106,11 +106,8 @@ void SymbolTable::resolve_async_types()
 	set_standard_type(StandardTypes::TaskState_ResultField, resultFieldT);
 
 	// ---- continuation delegate -------------------------------------------
-	DelegateTypeSymbol* action = m_arena.emplace<DelegateTypeSymbol>(L"Action", m_rootNamespace);
-	action->set_accesibility(ACS_PUBLIC);
-	action->set_return_type(voidType);
-	m_rootNamespace->members.push_back(action);
-	set_standard_type(StandardTypes::AsyncAction, action);
+	SymbolBuilder<DelegateTypeSymbol> actionBuilder(*this, L"Action", voidType, m_rootNamespace);
+	set_standard_type(StandardTypes::AsyncAction, actionBuilder.get());
 
 	// ---- Task -------------------------------------------------------------
 	SymbolBuilder<StructSymbol> taskBuilder(*this, L"Task", m_rootNamespace);
@@ -119,7 +116,7 @@ void SymbolTable::resolve_async_types()
 	FieldSymbol* taskStateField = taskBuilder.add_field(L"_state", taskState, LINK_INSTANCE, ACS_PRIVATE);
 
 	MethodSymbol* delayMethod = taskBuilder.add_method(L"Delay", task, LINK_STATIC)
-		.add_parameter(L"milliseconds", integerType, EscapeContract::OnlyReads)
+		.add_parameter(L"milliseconds", integerType, EscapeContract::BORROWED_REFERENCE)
 		.set_callback(&task_delay)
 		.get();
 
@@ -146,8 +143,8 @@ void SymbolTable::resolve_async_types()
 	// a static function whose first parameter is the receiver binds as an
 	// extension call: 'task.ContinueWith(continuation)'
 	MethodSymbol* continueMethod = SymbolBuilder<MethodSymbol>(*this, L"ContinueWith", task, LINK_STATIC, ACS_PUBLIC, m_rootNamespace)
-		.add_parameter(L"task", task, EscapeContract::OnlyReads)
-		.add_parameter(L"continuation", action, EscapeContract::Global)
+		.add_parameter(L"task", task, EscapeContract::BORROWED_REFERENCE)
+		.add_parameter(L"continuation", actionBuilder.get(), EscapeContract::GLOBAL)
 		.set_callback(&task_continue_with)
 		.get();
 
@@ -158,8 +155,8 @@ void SymbolTable::resolve_async_types()
 
 	continueGeneric.get()->set_return_type(continueTaskType);
 	MethodSymbol* continueTMethod = continueGeneric
-		.add_parameter(L"task", continueTaskType, EscapeContract::OnlyReads)
-		.add_parameter(L"continuation", action, EscapeContract::Global)
+		.add_parameter(L"task", continueTaskType, EscapeContract::BORROWED_REFERENCE)
+		.add_parameter(L"continuation", actionBuilder.get(), EscapeContract::GLOBAL)
 		.set_callback(&task_continue_with)
 		.get();
 
@@ -183,12 +180,12 @@ void SymbolTable::resolve_async_types()
 		.get();
 
 	MethodSymbol* setResultMethod = completionSourceBuilder.add_method(L"SetResult", voidType, LINK_INSTANCE)
-		.add_parameter(L"result", completionTParameter, EscapeContract::WithInstance)
+		.add_parameter(L"result", completionTParameter, EscapeContract::INSTANCE_BOUNDED)
 		.set_callback(&task_completion_source_set_result)
 		.get();
 
 	MethodSymbol* setExceptionMethod = completionSourceBuilder.add_method(L"SetException", voidType, LINK_INSTANCE)
-		.add_parameter(L"exception", throwableType, EscapeContract::WithInstance)
+		.add_parameter(L"exception", throwableType, EscapeContract::INSTANCE_BOUNDED)
 		.set_callback(&task_completion_source_set_exception)
 		.get();
 

@@ -129,9 +129,8 @@ void ExpressionBinder::visit_using_directive(const UsingDirectiveSyntax* node)
 		return;
 	}
 
-	std::optional<const UsingDirectiveSyntax*> nodeRef = ref_from(node);
-	if (nodeRef.has_value())
-		import_namespace(*nodeRef, symbol);
+	if (node != nullptr)
+		import_namespace(node, symbol);
 }
 
 void ExpressionBinder::import_namespace(const UsingDirectiveSyntax* node, NamespaceSymbol* namespaceSymbol)
@@ -215,25 +214,26 @@ void ExpressionBinder::visit_type_declaration(const TypeDeclarationSyntax* node)
 
 void ExpressionBinder::visit_struct_declaration(const StructDeclarationSyntax* node)
 {
-	std::optional<const StructDeclarationSyntax*> nodeRef = ref_from(node);
-	if (nodeRef.has_value())
-		visit_type_declaration(*nodeRef);
+	if (node == nullptr)
+		return;
+
+	visit_type_declaration(node);
 }
 
 void ExpressionBinder::visit_interface_declaration(const InterfaceDeclarationSyntax* node)
 {
-	std::optional<const InterfaceDeclarationSyntax*> nodeRef = ref_from(node);
-	if (nodeRef.has_value())
-		visit_type_declaration(*nodeRef);
+	if (node == nullptr)
+		return;
+
+	visit_type_declaration(node);
 }
 
 void ExpressionBinder::visit_enum_declaration(const EnumDeclarationSyntax* node)
 {
-	std::optional<const EnumDeclarationSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return;
 
-	StructSymbol* symbol = lookup_symbol<StructSymbol>(*nodeRef);
+	StructSymbol* symbol = lookup_symbol<StructSymbol>(node);
 	if (symbol == nullptr)
 		return;
 
@@ -251,11 +251,10 @@ void ExpressionBinder::visit_enum_declaration(const EnumDeclarationSyntax* node)
 
 void ExpressionBinder::visit_constructor_declaration(const ConstructorDeclarationSyntax* node)
 {
-	std::optional<const ConstructorDeclarationSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return;
 
-	ConstructorSymbol* symbol = lookup_symbol<ConstructorSymbol>(*nodeRef);
+	ConstructorSymbol* symbol = lookup_symbol<ConstructorSymbol>(node);
 	if (symbol == nullptr)
 		return;
 
@@ -288,11 +287,10 @@ void ExpressionBinder::visit_constructor_declaration(const ConstructorDeclaratio
 
 void ExpressionBinder::visit_function_declaration(const FunctionDeclarationSyntax* node)
 {
-	std::optional<const FunctionDeclarationSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return;
 
-	MethodSymbol* symbol = lookup_symbol<MethodSymbol>(*nodeRef);
+	MethodSymbol* symbol = lookup_symbol<MethodSymbol>(node);
 	if (symbol == nullptr)
 		return;
 
@@ -329,11 +327,10 @@ void ExpressionBinder::visit_function_declaration(const FunctionDeclarationSynta
 
 void ExpressionBinder::visit_operator_declaration(const OperatorDeclarationSyntax* node)
 {
-	std::optional<const OperatorDeclarationSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return;
 
-	MethodSymbol* symbol = lookup_symbol<MethodSymbol>(*nodeRef);
+	MethodSymbol* symbol = lookup_symbol<MethodSymbol>(node);
 	if (symbol == nullptr)
 		return;
 
@@ -377,11 +374,10 @@ void ExpressionBinder::visit_operator_declaration(const OperatorDeclarationSynta
 
 void ExpressionBinder::visit_field_declaration(const FieldDeclarationSyntax* node)
 {
-	std::optional<const FieldDeclarationSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return;
 
-	FieldSymbol* symbol = lookup_symbol<FieldSymbol>(*nodeRef);
+	FieldSymbol* symbol = lookup_symbol<FieldSymbol>(node);
 	const ExpressionSyntax* initializer = node->get_expression();
 	if ((symbol == nullptr) || (initializer == nullptr))
 		return;
@@ -419,11 +415,10 @@ void ExpressionBinder::visit_field_declaration(const FieldDeclarationSyntax* nod
 
 void ExpressionBinder::visit_property_declaration(const PropertyDeclarationSyntax* node)
 {
-	std::optional<const PropertyDeclarationSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return;
 
-	PropertySymbol* symbol = lookup_symbol<PropertySymbol>(*nodeRef);
+	PropertySymbol* symbol = lookup_symbol<PropertySymbol>(node);
 	if (symbol == nullptr)
 		return;
 
@@ -471,11 +466,10 @@ void ExpressionBinder::visit_property_declaration(const PropertyDeclarationSynta
 
 void ExpressionBinder::visit_indexator_declaration(const IndexatorDeclarationSyntax* node)
 {
-	std::optional<const IndexatorDeclarationSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return;
 
-	IndexatorSymbol* symbol = lookup_symbol<IndexatorSymbol>(*nodeRef);
+	IndexatorSymbol* symbol = lookup_symbol<IndexatorSymbol>(node);
 	if (symbol == nullptr)
 		return;
 
@@ -495,11 +489,10 @@ void ExpressionBinder::visit_indexator_declaration(const IndexatorDeclarationSyn
 
 void ExpressionBinder::visit_accessor_declaration(const AccessorDeclarationSyntax* node)
 {
-	std::optional<const AccessorDeclarationSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return;
 
-	AccessorSymbol* symbol = lookup_symbol<AccessorSymbol>(*nodeRef);
+	AccessorSymbol* symbol = lookup_symbol<AccessorSymbol>(node);
 	if (symbol == nullptr)
 		return;
 
@@ -531,11 +524,10 @@ void ExpressionBinder::visit_accessor_declaration(const AccessorDeclarationSynta
 
 void ExpressionBinder::visit_variable_statement(const VariableStatementSyntax* node)
 {
-	std::optional<const VariableStatementSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return;
 
-	VariableSymbol* symbol = lookup_symbol<VariableSymbol>(*nodeRef);
+	VariableSymbol* symbol = lookup_symbol<VariableSymbol>(node);
 	if (symbol == nullptr)
 		return;
 
@@ -865,8 +857,10 @@ void ExpressionBinder::visit_until_statement(const UntilStatementSyntax* node)
 
 void ExpressionBinder::visit_for_in_statement(const ForInStatementSyntax* node)
 {
-	std::optional<const ForInStatementSyntax*> nodeRef = ref_from(node);
-	VariableSymbol* variable = nodeRef.has_value() ? static_cast<VariableSymbol*>(lookup_symbol<VariableSymbol>(*nodeRef)) : nullptr;
+	if (node == nullptr)
+		return;
+
+	VariableSymbol* variable = static_cast<VariableSymbol*>(lookup_symbol<VariableSymbol>(node));
 	const ExpressionSyntax* rangeExpression = node->get_range_expression();
 
 	if (rangeExpression != nullptr)
@@ -955,12 +949,10 @@ void ExpressionBinder::visit_throw_statement(const ThrowStatementSyntax* node)
 
 void ExpressionBinder::visit_catch_clause(const CatchClauseSyntax* node)
 {
-	std::optional<const CatchClauseSyntax*> clauseRef = ref_from(node);
+	if (node == nullptr)
+		return;
 
-	VariableSymbol* variable = nullptr;
-	if (clauseRef.has_value())
-		variable = lookup_symbol<VariableSymbol>(*clauseRef);
-
+	VariableSymbol* variable = lookup_symbol<VariableSymbol>(node);
 	if (variable != nullptr)
 	{
 		get_current_scope()->declare_symbol(variable);
@@ -1063,8 +1055,7 @@ void ExpressionBinder::visit_if_expression(const IfExpressionSyntax* node)
 	visit_expression(node->get_then_expression());
 	visit_expression(node->get_else_expression());
 
-	std::optional<const IfExpressionSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return;
 
 	StructSymbol* thenType = get_expression_type(node->get_then_expression());
@@ -1083,7 +1074,7 @@ void ExpressionBinder::visit_if_expression(const IfExpressionSyntax* node)
 			get_diagnostics().report_error(node->get_location(), gmt::wconcat(L"Type mismatch in conditional expression: '", get_model().get_type_display_name(thenType), L"' and '", get_model().get_type_display_name(elseType), L"'"));
 	}
 
-	set_expression_type(*nodeRef, type);
+	set_expression_type(node, type);
 
 	if (type == nullptr)
 		return;

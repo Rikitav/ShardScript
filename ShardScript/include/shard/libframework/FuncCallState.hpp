@@ -2,8 +2,10 @@
 #include <shard/Definitions.hpp>
 
 #include <shard/runtime/CallStackFrame.hpp>
+#include <shard/runtime/ObjectHeader.hpp>
 #include <shard/runtime/ObjectInstance.hpp>
 #include <shard/runtime/VirtualMachine.hpp>
+
 #include <shard/libframework/NativeHandlers.hpp>
 
 #include <shard/semantic/symbols/ConstructorSymbol.hpp>
@@ -11,11 +13,12 @@
 #include <shard/semantic/symbols/PropertySymbol.hpp>
 #include <shard/semantic/symbols/StructSymbol.hpp>
 
+#include <initializer_list>
+#include <optional>
+#include <string_view>
 #include <cstddef>
 #include <cstdint>
-#include <initializer_list>
 #include <span>
-#include <string_view>
 #include <tuple>
 
 namespace shard
@@ -37,13 +40,34 @@ namespace shard
 		ObjectInstance get_exception() const;
 	};
 
-	// Callable RAII wrapper that pins a delegate (capture box) instance for
-	// the wrapper's lifetime, so it can be invoked safely from native code.
+	// Engine-owned storage for one in-place invoke result: a real stack-pinned object
+	// header followed by a small payload. Leaf results only -- the collector never scans
+	// this storage, so a shape that carries slots must not be written here.
+	class SHARD_API InvokeScratch
+	{
+		// mutable by design: a const delegate still writes its result into the scratch
+		alignas(16) mutable std::byte m_storage[OBJECT_HEADER_BYTES + 16] = {};
+
+	public:
+		static constexpr std::size_t PayloadBytes = 16;
+
+		InvokeScratch();
+
+		InvokeScratch(const InvokeScratch&) = delete;
+		InvokeScratch& operator=(const InvokeScratch&) = delete;
+
+		std::byte* payload() const
+		{
+			return m_storage + OBJECT_HEADER_BYTES;
+		}
+	};
+
+	// Callable RAII wrapper that keeps a delegate (capture box) instance alive.
 	class SHARD_API DelegateRef
 	{
 		VirtualMachine* m_vm = nullptr;
 		ObjectInstance m_delegate;
-		bool m_pinned = false;
+		InvokeScratch m_scratch;
 
 	public:
 		DelegateRef() = default;
@@ -60,6 +84,20 @@ namespace shard
 		ObjectInstance get_instance() const;
 
 		ObjectInstance operator()(std::initializer_list<ObjectInstance> args = {}) const;
+
+		// Result written into caller storage instead of a fresh cell. Same rules as the
+		// invoke tiers: only runtime-owned storage, and a reference result declines.
+		ObjectInstance operator()(ObjectInstance destination, std::initializer_list<ObjectInstance> args = {}) const;
+
+		// The scalar shortcuts for driving a delegate in a loop: the value comes back by
+		// value out of engine scratch, so nothing is allocated and nothing escapes.
+		// Nullopt means the body raised, or the delegate returns another kind.
+		std::optional<std::int64_t> call_integer(std::initializer_list<ObjectInstance> args = {}) const;
+		std::optional<bool> call_boolean(std::initializer_list<ObjectInstance> args = {}) const;
+
+	private:
+		template<typename T>
+		std::optional<T> call_scalar(std::initializer_list<ObjectInstance> args, StructSymbol* expected) const;
 	};
 
 	class SHARD_API FuncCallState
@@ -69,13 +107,26 @@ namespace shard
 		MethodSymbol* m_method;
 		std::span<const ObjectInstance> m_arguments;
 		ObjectInstance m_returnValue;
+
+		// the caller's storage when the call was compiled as a call-into; a native
+		// result may be built here instead of on the heap
+		ObjectInstance m_returnDestination;
 		alignas(8) std::byte m_returnBuffer[16] = {};
+
+		// Engine-owned storage for invocations whose result is a leaf value. It is reused
+		// between calls, never handed out as an object, and never counted.
+		InvokeScratch m_invokeScratch;
+
+		std::byte* invoke_scratch_payload() { return m_invokeScratch.payload(); }
 
 		const TypeShape* nullable_return_shape() const;
 		void write_nullable_return(bool hasValue, const void* payload, std::size_t payloadBytes, const TypeShape* valueShape = nullptr);
 
+		template<typename T>
+		std::optional<T> invoke_scalar(MethodSymbol* method, std::span<const ObjectInstance> args, StructSymbol* expected, ObjectInstance& outException);
+
 	public:
-		FuncCallState(VirtualMachine& vm, CallStackFrame* frame, std::span<const ObjectInstance> arguments, MethodSymbol* method = nullptr);
+		FuncCallState(VirtualMachine& vm, CallStackFrame* frame, std::span<const ObjectInstance> arguments, MethodSymbol* method = nullptr, ObjectInstance returnDestination = ObjectInstance::null());
 
 		VirtualMachine& get_vm() const;
 		CallStackFrame* get_frame() const;
@@ -122,12 +173,41 @@ namespace shard
 
 		ObjectInstance get_return_value() const;
 
+		// the caller-provided slot for this call, or null for an ordinary call
+		ObjectInstance get_return_destination() const;
+
 		// Re-raises the exception on the callback's frame, so unwinding
 		// continues in script code once the native returns.
 		void propagate(ObjectInstance exception);
 
+		// Raises a RuntimeException with the given message. The engine builds the
+		// instance, roots it before allocating the message string, and hands it to the
+		// same propagate path, so a callback only has to say what went wrong.
+		void throw_runtime(std::wstring_view message);
+		// allocation straight off the collector: the array type and both shapes resolve here
+		ObjectInstance allocate_array(StructSymbol* elementType, std::int64_t length);
+		ObjectInstance allocate_byte_array(std::int64_t length);
+
+		// The standard argument faults, spelled the way the framework's libraries report
+		// them: the exception type name is the message prefix.
+		void throw_argument_null(std::wstring_view message);
+		void throw_argument_out_of_range(std::wstring_view message);
+
 		InvokeResult try_invoke_method(MethodSymbol* method, std::span<const ObjectInstance> args);
 		InvokeResult try_invoke_method(MethodSymbol* method, std::initializer_list<ObjectInstance> args);
+
+		// Writes the result into storage the runtime owns instead of a fresh heap cell;
+		// the caller must not keep the value when that storage belongs to someone else.
+		InvokeResult try_invoke_into(MethodSymbol* method, std::span<const ObjectInstance> args, ObjectInstance destination);
+
+		// The scalar shortcuts for driving a managed value-returning method in a loop:
+		// the value is read out of engine-owned scratch and returned by value, so nothing
+		// is allocated and nothing addressable escapes. Nullopt means the call raised
+		// (outException is set) or the method did not return that kind of scalar.
+		std::optional<std::int64_t> try_invoke_integer(MethodSymbol* method, std::span<const ObjectInstance> args, ObjectInstance& outException);
+		std::optional<std::int64_t> try_invoke_integer(MethodSymbol* method, std::initializer_list<ObjectInstance> args, ObjectInstance& outException);
+		std::optional<bool> try_invoke_boolean(MethodSymbol* method, std::span<const ObjectInstance> args, ObjectInstance& outException);
+		std::optional<bool> try_invoke_boolean(MethodSymbol* method, std::initializer_list<ObjectInstance> args, ObjectInstance& outException);
 
 		InvokeResult new_object(StructSymbol* type);
 		InvokeResult new_object(StructSymbol* type, ConstructorSymbol* ctor, std::span<const ObjectInstance> args);

@@ -1,5 +1,6 @@
 #include <shard/libframework/FuncCallState.hpp>
 
+
 #include <shard/runtime/GarbageCollector.hpp>
 #include <shard/runtime/VirtualMachine.hpp>
 
@@ -71,28 +72,19 @@ ObjectInstance InvokeResult::get_exception() const
 DelegateRef::DelegateRef(VirtualMachine& vm, ObjectInstance delegate)
 	: m_vm(&vm)
 	, m_delegate(delegate)
-{
-	if (m_delegate != nullptr)
-	{
-		m_vm->get_collector().pin(m_delegate);
-		m_pinned = true;
-	}
-}
+{ }
 
 DelegateRef::~DelegateRef()
 {
-	if (m_pinned && m_vm != nullptr)
-		m_vm->get_collector().unpin(1);
+	m_delegate = ObjectInstance::null();
+	m_vm = nullptr;
 }
 
 DelegateRef::DelegateRef(DelegateRef&& other) noexcept
 	: m_vm(other.m_vm)
-	, m_delegate(other.m_delegate)
-	, m_pinned(other.m_pinned)
+	, m_delegate(std::move(other.m_delegate))
 {
 	other.m_vm = nullptr;
-	other.m_delegate = ObjectInstance::null();
-	other.m_pinned = false;
 }
 
 DelegateRef& DelegateRef::operator=(DelegateRef&& other) noexcept
@@ -100,22 +92,15 @@ DelegateRef& DelegateRef::operator=(DelegateRef&& other) noexcept
 	if (this == &other)
 		return *this;
 
-	if (m_pinned && m_vm != nullptr)
-		m_vm->get_collector().unpin(1);
-
 	m_vm = other.m_vm;
-	m_delegate = other.m_delegate;
-	m_pinned = other.m_pinned;
-
+	m_delegate = std::move(other.m_delegate);
 	other.m_vm = nullptr;
-	other.m_delegate = ObjectInstance::null();
-	other.m_pinned = false;
 	return *this;
 }
 
 bool DelegateRef::is_valid() const
 {
-	return m_vm != nullptr && m_delegate != nullptr;
+	return m_vm != nullptr && !m_delegate.is_null();
 }
 
 ObjectInstance DelegateRef::get_instance() const
@@ -123,38 +108,118 @@ ObjectInstance DelegateRef::get_instance() const
 	return m_delegate;
 }
 
+InvokeScratch::InvokeScratch()
+{
+	// the return paths inspect a destination's header, so the scratch carries a real one
+	// and declares itself stack-pinned: caller storage, never a heap cell
+	ObjectHeader* header = header_of(payload());
+	header->shape = nullptr;
+	header->control = ObjectHeader::STACK_PINNED;
+	header->payloadBytes = static_cast<std::uint32_t>(PayloadBytes);
+}
+
+namespace
+{
+	// a delegate value is a capture box instance: its single method is the lambda body,
+	// invoked with the box itself as the receiver. The true box type comes from the
+	// object's header, which a frame-resident box keeps exactly like a heap one
+	void prepare_delegate_call(const ObjectInstance& box, std::initializer_list<ObjectInstance> args,
+		MethodSymbol*& target, gmt::inline_vector<ObjectInstance, 8>& arguments)
+	{
+		const TypeShape* boxShape = box.get_concrete_shape();
+		if (boxShape == nullptr)
+			throw std::runtime_error("delegate target is not callable");
+
+		StructSymbol* boxType = boxShape->get_base_type();
+		if ((boxType == nullptr) || boxType->methods.empty())
+			throw std::runtime_error("delegate target is not callable");
+
+		target = boxType->methods.front();
+		arguments.push_back(box);
+		for (const ObjectInstance& arg : args)
+			arguments.push_back(arg);
+	}
+}
+
 ObjectInstance DelegateRef::operator()(std::initializer_list<ObjectInstance> args) const
 {
 	if (!is_valid())
 		throw std::runtime_error("DelegateRef is not valid");
 
-	// a delegate value is a capture box instance: its single method is the
-	// lambda body, invoked with the box itself as the receiver. the true box
-	// type comes from the object's header when it is heap-backed
-	const TypeShape* boxShape = m_delegate.get_shape();
-	if (m_vm->get_collector().is_heap_backed(m_delegate.get_memory()))
-		boxShape = GarbageCollector::get_header(m_delegate.get_memory())->shape;
-
-	StructSymbol* boxType = boxShape->get_base_type();
-	if ((boxType == nullptr) || boxType->methods.empty())
-		throw std::runtime_error("delegate target is not callable");
-
-	MethodSymbol* target = boxType->methods.front();
-
-	gmt::inline_vector<ObjectInstance, 8> fullArgs;
-	fullArgs.push_back(m_delegate);
-	for (const ObjectInstance& arg : args)
-		fullArgs.push_back(arg);
-
-	return m_vm->invoke_method(target, fullArgs.get_vector());
+	MethodSymbol* target = nullptr;
+	gmt::inline_vector<ObjectInstance, 8> arguments;
+	prepare_delegate_call(m_delegate, args, target, arguments);
+	return m_vm->invoke_method(target, arguments.get_vector());
 }
 
-FuncCallState::FuncCallState(VirtualMachine& vm, CallStackFrame* frame, std::span<const ObjectInstance> arguments, MethodSymbol* method)
+ObjectInstance DelegateRef::operator()(ObjectInstance destination, std::initializer_list<ObjectInstance> args) const
+{
+	if (!is_valid())
+		throw std::runtime_error("DelegateRef is not valid");
+
+	MethodSymbol* target = nullptr;
+	gmt::inline_vector<ObjectInstance, 8> arguments;
+	prepare_delegate_call(m_delegate, args, target, arguments);
+	return m_vm->invoke_method_into(target, arguments.get_vector(), destination);
+}
+
+std::optional<std::int64_t> DelegateRef::call_integer(std::initializer_list<ObjectInstance> args) const
+{
+	return call_scalar<std::int64_t>(args, m_vm->get_model().get_table().get_integer_primitive());
+}
+
+std::optional<bool> DelegateRef::call_boolean(std::initializer_list<ObjectInstance> args) const
+{
+	return call_scalar<bool>(args, m_vm->get_model().get_table().get_boolean_primitive());
+}
+
+template<typename T>
+std::optional<T> DelegateRef::call_scalar(std::initializer_list<ObjectInstance> args, StructSymbol* expected) const
+{
+	if (!is_valid())
+		throw std::runtime_error("DelegateRef is not valid");
+
+	MethodSymbol* target = nullptr;
+	gmt::inline_vector<ObjectInstance, 8> arguments;
+	prepare_delegate_call(m_delegate, args, target, arguments);
+	const std::span<const ObjectInstance> span = arguments.get_vector();
+
+	// a body that declares this scalar writes its result into the scratch, which is read
+	// out here: no cell, and nothing addressable escapes to the caller
+	if (expected != nullptr && target->get_return_type() == expected)
+	{
+		ObjectInstance exception = ObjectInstance::null();
+		ObjectInstance result = m_vm->try_invoke_method_into(target, span, m_scratch.payload(), InvokeScratch::PayloadBytes, exception);
+		if (exception != nullptr)
+			return std::nullopt;
+
+		if (result != nullptr && result.get_memory() == m_scratch.payload())
+		{
+			T value{};
+			std::memcpy(&value, m_scratch.payload(), sizeof(T));
+			return value;
+		}
+	}
+
+	// anything else keeps the ordinary call, which also raises the usual kind error when
+	// the caller asked for the wrong scalar
+	ObjectInstance value = m_vm->invoke_method(target, span);
+	if (value == nullptr)
+		return std::nullopt;
+
+	if constexpr (std::is_same_v<T, bool>)
+		return value.as_boolean();
+
+	return value.as_integer();
+}
+
+FuncCallState::FuncCallState(VirtualMachine& vm, CallStackFrame* frame, std::span<const ObjectInstance> arguments, MethodSymbol* method, ObjectInstance returnDestination)
 	: m_vm(vm)
 	, m_frame(frame)
 	, m_method(method)
 	, m_arguments(arguments)
 	, m_returnValue(ObjectInstance::null())
+	, m_returnDestination(returnDestination)
 { }
 
 VirtualMachine& FuncCallState::get_vm() const
@@ -416,9 +481,38 @@ ObjectInstance FuncCallState::get_return_value() const
 	return m_returnValue;
 }
 
+ObjectInstance FuncCallState::get_return_destination() const
+{
+	return m_returnDestination;
+}
+
 void FuncCallState::propagate(ObjectInstance exception)
 {
 	m_vm.raise_exception(exception);
+}
+
+ObjectInstance FuncCallState::allocate_array(StructSymbol* elementType, std::int64_t length)
+{
+	return m_vm.get_collector().allocate_array(elementType, length);
+}
+
+ObjectInstance FuncCallState::allocate_byte_array(std::int64_t length)
+{
+	return m_vm.get_collector().allocate_byte_array(length);
+}
+void FuncCallState::throw_runtime(std::wstring_view message)
+{
+	m_vm.raise_runtime_exception(message);
+}
+
+void FuncCallState::throw_argument_null(std::wstring_view message)
+{
+	throw_runtime(gmt::wstring(L"ArgumentNullException: ") + gmt::wstring(message));
+}
+
+void FuncCallState::throw_argument_out_of_range(std::wstring_view message)
+{
+	throw_runtime(gmt::wstring(L"ArgumentOutOfRangeException: ") + gmt::wstring(message));
 }
 
 InvokeResult FuncCallState::try_invoke_method(MethodSymbol* method, std::span<const ObjectInstance> args)
@@ -431,6 +525,87 @@ InvokeResult FuncCallState::try_invoke_method(MethodSymbol* method, std::span<co
 InvokeResult FuncCallState::try_invoke_method(MethodSymbol* method, std::initializer_list<ObjectInstance> args)
 {
 	return try_invoke_method(method, std::span<const ObjectInstance>(args.begin(), args.size()));
+}
+
+InvokeResult FuncCallState::try_invoke_into(MethodSymbol* method, std::span<const ObjectInstance> args, ObjectInstance destination)
+{
+	if (destination != nullptr)
+	{
+		// Only storage the runtime owns may be written into. A buffer the library
+		// allocated itself (an alloca'd block, a C++ member) is refused rather than
+		// trusted: the runtime cannot size it, and the return paths read its header.
+		GarbageCollector& collector = m_vm.get_collector();
+		const bool isOwnReturnSlot = m_returnDestination != nullptr
+			&& destination.get_memory() == m_returnDestination.get_memory();
+		const bool isHeapCell = collector.is_heap_backed(destination.get_memory());
+
+		if (!isOwnReturnSlot && !isHeapCell)
+			throw std::invalid_argument("try_invoke_into: destination memory does not belong to the runtime");
+	}
+
+	ObjectInstance exception = ObjectInstance::null();
+	ObjectInstance result = m_vm.try_invoke_method_into(method, args, destination, exception);
+	return InvokeResult(result, exception);
+}
+
+template<typename T>
+std::optional<T> FuncCallState::invoke_scalar(MethodSymbol* method, std::span<const ObjectInstance> args, StructSymbol* expected, ObjectInstance& outException)
+{
+	// A declared scalar result is written into this state's scratch storage and read out
+	// immediately; anything else takes the ordinary path, which boxes.
+	if (expected != nullptr && method != nullptr && method->get_return_type() == expected)
+	{
+		ObjectInstance exception = ObjectInstance::null();
+		ObjectInstance result = m_vm.try_invoke_method_into(method, args, invoke_scratch_payload(), InvokeScratch::PayloadBytes, exception);
+		if (exception != nullptr)
+		{
+			outException = exception;
+			return std::nullopt;
+		}
+
+		if (result == nullptr)
+			return std::nullopt;
+
+		// the engine reports in-place placement by handing back the scratch itself
+		if (result.get_memory() == invoke_scratch_payload())
+		{
+			T value{};
+			std::memcpy(&value, invoke_scratch_payload(), sizeof(T));
+			return value;
+		}
+	}
+
+	InvokeResult result = try_invoke_method(method, args);
+	if (!result.is_ok())
+	{
+		outException = result.get_exception();
+		return std::nullopt;
+	}
+
+	if constexpr (std::is_same_v<T, bool>)
+		return result.get_value().as_boolean();
+
+	return result.get_value().as_integer();
+}
+
+std::optional<std::int64_t> FuncCallState::try_invoke_integer(MethodSymbol* method, std::span<const ObjectInstance> args, ObjectInstance& outException)
+{
+	return invoke_scalar<std::int64_t>(method, args, m_vm.get_model().get_table().get_integer_primitive(), outException);
+}
+
+std::optional<std::int64_t> FuncCallState::try_invoke_integer(MethodSymbol* method, std::initializer_list<ObjectInstance> args, ObjectInstance& outException)
+{
+	return try_invoke_integer(method, std::span<const ObjectInstance>(args.begin(), args.size()), outException);
+}
+
+std::optional<bool> FuncCallState::try_invoke_boolean(MethodSymbol* method, std::span<const ObjectInstance> args, ObjectInstance& outException)
+{
+	return invoke_scalar<bool>(method, args, m_vm.get_model().get_table().get_boolean_primitive(), outException);
+}
+
+std::optional<bool> FuncCallState::try_invoke_boolean(MethodSymbol* method, std::initializer_list<ObjectInstance> args, ObjectInstance& outException)
+{
+	return try_invoke_boolean(method, std::span<const ObjectInstance>(args.begin(), args.size()), outException);
 }
 
 InvokeResult FuncCallState::new_object(StructSymbol* type)

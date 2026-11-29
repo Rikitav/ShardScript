@@ -18,9 +18,9 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <cstring>
 #include <limits>
 #include <stdexcept>
-#include <mutex>
 
 using namespace shard;
 
@@ -41,137 +41,187 @@ namespace
 
 		return left * right;
 	}
-}
 
-std::byte* const GarbageCollector::HeapTable::Tombstone = reinterpret_cast<std::byte*>(static_cast<std::uintptr_t>(1));
-
-GarbageCollector::HeapTable::HeapTable()
-	: m_slots(64, nullptr)
-{ }
-
-std::size_t GarbageCollector::HeapTable::home(std::byte* value) const
-{
-	const std::uintptr_t raw = reinterpret_cast<std::uintptr_t>(value) >> 3;
-	const std::uint64_t mixed = static_cast<std::uint64_t>(raw) * 0x9E3779B97F4A7C15ull;
-	return static_cast<std::size_t>(mixed) & (m_slots.size() - 1);
-}
-
-std::size_t GarbageCollector::HeapTable::locate(std::byte* value) const
-{
-	const std::size_t mask = m_slots.size() - 1;
-	std::size_t slot = home(value);
-
-	while (true)
+	// Visits every payload slot of `payload` that can hold a reference, mirroring
+	// the layout the allocating paths build: arrays of reference (or nullable)
+	// elements hold one pointer per element, an array of inline values holds a
+	// single pointer to the block its elements share, and a struct holds one
+	// pointer per field. Strings and scalars own nothing.
+	template<typename F>
+	void for_each_reference_slot(const TypeShape* shape, std::byte* payload, F&& visit)
 	{
-		std::byte* current = m_slots[slot];
-		if (current == value)
-			return slot;
-
-		if (current == nullptr)
-			return m_slots.size();
-
-		slot = (slot + 1) & mask;
-	}
-}
-
-void GarbageCollector::HeapTable::rehash(std::size_t capacity)
-{
-	gmt::vector<std::byte*> fresh(capacity, nullptr);
-	const std::size_t mask = capacity - 1;
-
-	for (std::byte* slot : m_slots)
-	{
-		if (slot == nullptr || slot == Tombstone)
-			continue;
-
-		const std::uintptr_t raw = reinterpret_cast<std::uintptr_t>(slot) >> 3;
-		std::size_t index = static_cast<std::size_t>(static_cast<std::uint64_t>(raw) * 0x9E3779B97F4A7C15ull) & mask;
-		while (fresh[index] != nullptr)
-			index = (index + 1) & mask;
-
-		fresh[index] = slot;
-	}
-
-	m_slots = std::move(fresh);
-	m_tombstones = 0;
-}
-
-void GarbageCollector::HeapTable::insert(std::byte* value)
-{
-	if ((m_size + m_tombstones + 1) * 10 >= m_slots.size() * 7)
-	{
-		// grow only when live objects alone need the room; otherwise a rehash
-		// at the same capacity clears the tombstones left by a sweep
-		const std::size_t capacity = (m_size + 1) * 10 >= m_slots.size() * 7
-			? m_slots.size() * 2
-			: m_slots.size();
-		rehash(capacity);
-	}
-
-	const std::size_t mask = m_slots.size() - 1;
-	std::size_t slot = home(value);
-	std::size_t tombstone = m_slots.size();
-
-	while (true)
-	{
-		std::byte* current = m_slots[slot];
-		if (current == value)
+		if (shape == nullptr)
 			return;
 
-		if (current == nullptr)
-			break;
+		// a native-layout payload is a C struct the binding owns; none of its slots
+		// is a managed reference
+		if (shape->is_native_layout())
+			return;
 
-		if (current == Tombstone && tombstone == m_slots.size())
-			tombstone = slot;
+		if (shape->get_value_kind() == TypeShape::ValueKind::String)
+			return;
 
-		slot = (slot + 1) & mask;
+		if (shape->is_array())
+		{
+			std::int64_t length = 0;
+			std::memcpy(&length, payload, sizeof(std::int64_t));
+
+			const TypeShape* elementShape = shape->get_element_shape();
+			if (elementShape == nullptr)
+				return;
+
+			if (!elementShape->is_reference() && !shape->has_nullable_elements())
+			{
+				if (length > 0)
+				{
+					std::byte* block = nullptr;
+					std::memcpy(&block, payload + sizeof(std::int64_t), sizeof(std::byte*));
+					visit(block);
+				}
+
+				return;
+			}
+
+			for (std::int64_t i = 0; i < length; ++i)
+			{
+				std::byte* element = nullptr;
+				std::memcpy(&element, payload + sizeof(std::int64_t) + static_cast<std::size_t>(i) * sizeof(std::byte*), sizeof(std::byte*));
+				visit(element);
+			}
+
+			return;
+		}
+
+		for (std::size_t i = 0; i < shape->get_slot_count(); ++i)
+		{
+			const TypeShape::SlotInfo& slot = shape->get_slot(static_cast<std::uint32_t>(i));
+
+			// a weak field observes its target: it neither keeps it alive nor counts
+			if (slot.isWeak)
+				continue;
+
+			std::byte* field = nullptr;
+			std::memcpy(&field, payload + slot.offset, sizeof(std::byte*));
+			visit(field);
+		}
+	}
+}
+
+SlabAllocator::~SlabAllocator()
+{
+	release_all();
+}
+
+std::size_t SlabAllocator::class_of(std::size_t bytes)
+{
+	if (bytes == 0)
+		return 0;
+
+	return (bytes + Granularity - 1) / Granularity - 1;
+}
+
+std::byte* SlabAllocator::refill(std::size_t classIndex)
+{
+	const std::size_t bytes = (classIndex + 1) * Granularity;
+	const std::size_t span = bytes > PageBytes ? bytes : PageBytes;
+
+	auto* page = static_cast<Page*>(gmt::mem_alloc(span));
+	if (page == nullptr)
+		throw std::bad_alloc();
+
+	page->next = m_pages;
+	page->bytes = span;
+	m_pages = page;
+	++m_pageCount;
+	m_mappedBytes += span;
+
+	std::byte* start = reinterpret_cast<std::byte*>(page) + sizeof(Page);
+	const std::size_t usable = span - sizeof(Page);
+	const std::size_t count = usable / bytes > 0 ? usable / bytes : 1;
+
+	// thread the whole span into the free list before handing out the first slot
+	std::byte* head = nullptr;
+	for (std::size_t i = 0; i < count; ++i)
+	{
+		std::byte* block = start + i * bytes;
+		std::memcpy(block, &head, sizeof(std::byte*));
+		head = block;
 	}
 
-	if (tombstone != m_slots.size())
-		slot = tombstone;
+	std::byte* first = head;
+	std::byte* next = nullptr;
+	std::memcpy(&next, first, sizeof(std::byte*));
+	m_classes[classIndex].head = next;
 
-	m_slots[slot] = value;
-	++m_size;
+	return first;
 }
 
-bool GarbageCollector::HeapTable::erase(std::byte* value)
+std::byte* SlabAllocator::allocate(std::size_t bytes)
 {
-	const std::size_t slot = locate(value);
-	if (slot == m_slots.size())
-		return false;
+	if (bytes == 0)
+		bytes = Granularity;
 
-	m_slots[slot] = Tombstone;
-	--m_size;
-	++m_tombstones;
-	return true;
+	if (bytes > MaxClassBytes)
+	{
+		auto* block = static_cast<std::byte*>(gmt::mem_alloc(bytes));
+		if (block == nullptr)
+			throw std::bad_alloc();
+
+		return block;
+	}
+
+	const std::size_t classIndex = class_of(bytes);
+	std::byte* head = m_classes[classIndex].head;
+	if (head != nullptr)
+	{
+		std::byte* next = nullptr;
+		std::memcpy(&next, head, sizeof(std::byte*));
+		m_classes[classIndex].head = next;
+		return head;
+	}
+
+	return refill(classIndex);
 }
 
-bool GarbageCollector::HeapTable::contains(std::byte* value) const
+void SlabAllocator::deallocate(std::byte* block, std::size_t bytes)
 {
-	if (value == nullptr || value == Tombstone)
-		return false;
+	if (block == nullptr)
+		return;
 
-	return locate(value) != m_slots.size();
+	if (bytes > MaxClassBytes)
+	{
+		gmt::mem_free(block);
+		return;
+	}
+
+	const std::size_t classIndex = class_of(bytes);
+	std::byte* head = m_classes[classIndex].head;
+	std::memcpy(block, &head, sizeof(std::byte*));
+	m_classes[classIndex].head = block;
 }
 
-void GarbageCollector::HeapTable::clear()
+void SlabAllocator::release_all()
 {
-	for (std::byte*& slot : m_slots)
-		slot = nullptr;
+	for (Page* page = m_pages; page != nullptr;)
+	{
+		Page* next = page->next;
+		gmt::mem_free(page);
+		page = next;
+	}
 
-	m_size = 0;
-	m_tombstones = 0;
-}
+	m_pages = nullptr;
+	m_pageCount = 0;
+	m_mappedBytes = 0;
 
-std::size_t GarbageCollector::HeapTable::size() const
-{
-	return m_size;
+	for (FreeClass& freeClass : m_classes)
+		freeClass.head = nullptr;
 }
 
 GarbageCollector::GarbageCollector(SemanticModel& model, PragmaticModel& pragmatic)
 	: m_model(model)
 	, m_pragmatic(pragmatic)
-{ }
+{
+}
 
 GarbageCollector::~GarbageCollector()
 {
@@ -180,20 +230,30 @@ GarbageCollector::~GarbageCollector()
 
 GarbageCollector::GcHeader* GarbageCollector::get_header(std::byte* payload)
 {
-	return reinterpret_cast<GcHeader*>(payload - sizeof(GcHeader));
+	return header_of(payload);
 }
 
 bool GarbageCollector::is_heap_backed(std::byte* payload) const
 {
-	return payload != nullptr && m_heap.contains(payload);
+	if (payload == nullptr)
+		return false;
+
+	return !header_of(payload)->is_stack_pinned();
 }
 
-GarbageCollector::GcHeader* GarbageCollector::try_header(std::byte* payload) const
-{
-	if (payload == nullptr || !m_heap.contains(payload))
-		return nullptr;
 
-	return get_header(payload);
+bool GarbageCollector::counts_field_references(std::byte* payload)
+{
+	if (payload == nullptr)
+		return false;
+
+	return !header_of(payload)->is_stack_pinned();
+}
+
+std::byte* ObjectInstance_guard(const TypeShape* shape)
+{
+	(void)shape;
+	return nullptr;
 }
 
 ObjectInstance GarbageCollector::allocate_block(const TypeShape* shape, std::size_t payloadBytes)
@@ -201,29 +261,39 @@ ObjectInstance GarbageCollector::allocate_block(const TypeShape* shape, std::siz
 	if (payloadBytes > (std::numeric_limits<std::uint32_t>::max)())
 		throw std::length_error("allocation payload exceeds the 4 GiB object limit");
 
-	if (m_allocatedSinceCollection >= m_collectionThreshold)
-		collect();
+	// reconcile before the new object exists; a pass costs O(live), so run one once the
+	// work since the last equals the heap -- by object count or by bytes
+	if (m_stressMode
+		|| (m_allocationsSinceReconcile >= m_liveObjectsAtReconcile)
+		|| (m_bytesSinceReconcile >= m_liveBytesAtReconcile))
+	{
+		reconcile();
+	}
 
-	const std::size_t allocationBytes = checked_add(sizeof(GcHeader), payloadBytes);
-	GcHeader* header = static_cast<GcHeader*>(gmt::mem_alloc(allocationBytes));
-	if (header == nullptr)
-		throw std::bad_alloc();
+	const std::size_t totalBytes = object_bytes(payloadBytes);
+	std::byte* block = m_slab.allocate(totalBytes);
 
+	auto* header = reinterpret_cast<ObjectHeader*>(block);
 	header->shape = shape;
-	header->marked = 0;
+	header->control = 0;
 	header->payloadBytes = static_cast<std::uint32_t>(payloadBytes);
 
-	std::byte* payload = reinterpret_cast<std::byte*>(header + 1);
-	m_heap.insert(payload);
-
-	// the instance is GC-visible from here on: zero the payload so marking
-	// never chases garbage pointers from not-yet-assigned reference slots
+	std::byte* payload = payload_of(header);
 	std::memset(payload, 0, payloadBytes);
 
-	m_allocatedSinceCollection += sizeof(GcHeader) + payloadBytes;
+	// a fresh object holds no counts, so it enters the table immediately: a frame
+	// slot or a field adopts it from here, and the next reconcile decides. It enters
+	// the young table, so it is only a free candidate one pass later
+	header->control |= ObjectHeader::LISTED_IN_ZCT;
+	m_youngTable.push_back(payload);
+
+	++m_liveObjects;
+	m_liveBytes += totalBytes;
+	++m_allocationsSinceReconcile;
+	m_bytesSinceReconcile += totalBytes;
 
 	++m_totalAllocations;
-	m_totalAllocatedBytes += sizeof(GcHeader) + payloadBytes;
+	m_totalAllocatedBytes += totalBytes;
 
 	return ObjectInstance(shape, payload, this);
 }
@@ -233,15 +303,21 @@ ObjectInstance GarbageCollector::allocate_instance(const TypeShape* shape)
 	ObjectInstance instance = allocate_block(shape, shape->get_size());
 	pin(instance);
 
-	for (std::size_t i = 0; i < shape->get_slot_count(); ++i)
+	// inline value fields own a cell of their own; the cell is referenced from a
+	// field of a heap object, so it is counted like any other field target. A
+	// native-layout payload stores its fields inline and owns no cells
+	if (!shape->is_native_layout())
 	{
-		const TypeShape::SlotInfo& slot = shape->get_slot(static_cast<std::uint32_t>(i));
-		if (slot.fieldShape == nullptr || slot.fieldShape->is_reference() || slot.isNullable)
-			continue;
+		for (std::size_t i = 0; i < shape->get_slot_count(); ++i)
+		{
+			const TypeShape::SlotInfo& slot = shape->get_slot(static_cast<std::uint32_t>(i));
+			if (slot.fieldShape == nullptr || slot.fieldShape->is_reference() || slot.isNullable)
+				continue;
 
-		ObjectInstance cell = allocate_instance(slot.fieldShape);
-		std::byte* pointer = cell.get_memory();
-		std::memcpy(instance.get_memory() + slot.offset, &pointer, sizeof(std::byte*));
+			ObjectInstance cell = allocate_instance(slot.fieldShape);
+			std::byte* pointer = cell.get_memory();
+			store_pointer(instance.get_memory() + slot.offset, pointer, true);
+		}
 	}
 
 	unpin(1);
@@ -253,6 +329,19 @@ ObjectInstance GarbageCollector::allocate_instance(const TypeShape* shape, std::
 	return allocate_block(shape, payloadBytes);
 }
 
+ObjectInstance GarbageCollector::allocate_array(StructSymbol* elementType, std::int64_t length)
+{
+	SymbolTable& table = m_model.get_table();
+	ArrayTypeSymbol* arrayType = table.find_or_create_array_type(elementType);
+	const TypeShape* arrayShape = m_pragmatic.find_or_create_type_shape(m_model, arrayType);
+	const TypeShape* elementShape = m_pragmatic.find_or_create_type_shape(m_model, elementType);
+	return allocate_array(arrayShape, elementShape, length);
+}
+
+ObjectInstance GarbageCollector::allocate_byte_array(std::int64_t length)
+{
+	return allocate_array(m_model.get_table().get_byte_primitive(), length);
+}
 ObjectInstance GarbageCollector::allocate_array(const TypeShape* arrayShape, const TypeShape* elementShape, std::int64_t length)
 {
 	if (length < 0)
@@ -264,18 +353,22 @@ ObjectInstance GarbageCollector::allocate_array(const TypeShape* arrayShape, con
 	ObjectInstance instance = allocate_block(arrayShape, payloadBytes);
 	instance.write_length(length);
 
-	bool nullableElements = arrayShape->has_nullable_elements();
+	const bool nullableElements = arrayShape->has_nullable_elements();
 	if (!elementShape->is_reference() && !nullableElements && length > 0)
 	{
 		pin(instance);
 		const std::size_t valueBytes = checked_multiply(elementShape->get_size(), static_cast<std::size_t>(length));
 		ObjectInstance cells = allocate_instance(elementShape, valueBytes);
-		std::byte* elements = instance.get_memory() + sizeof(std::int64_t);
-		for (std::int64_t i = 0; i < length; ++i)
+
+		// every element slot points into the shared block; the block is a single
+		// heap object whose count is owned once, by the first slot
+		store_pointer(instance.get_memory() + sizeof(std::int64_t), cells.get_memory(), true);
+		for (std::int64_t i = 1; i < length; ++i)
 		{
-			std::byte* pointer = cells.get_memory() + i * elementShape->get_size();
-			std::memcpy(elements + i * sizeof(std::byte*), &pointer, sizeof(std::byte*));
+			std::byte* pointer = cells.get_memory() + static_cast<std::size_t>(i) * elementShape->get_size();
+			std::memcpy(instance.get_memory() + sizeof(std::int64_t) + static_cast<std::size_t>(i) * sizeof(std::byte*), &pointer, sizeof(std::byte*));
 		}
+
 		unpin(1);
 	}
 
@@ -338,22 +431,35 @@ ObjectInstance GarbageCollector::get_static_storage(FieldSymbol* field)
 
 void GarbageCollector::register_frame(CallStackFrame* frame)
 {
-	m_frames.push_back(frame);
+	if (frame == nullptr)
+		return;
+
+	frame->set_active_previous(nullptr);
+	frame->set_active_next(m_frameHead);
+	if (m_frameHead != nullptr)
+		m_frameHead->set_active_previous(frame);
+
+	m_frameHead = frame;
 }
 
 void GarbageCollector::unregister_frame(CallStackFrame* frame)
 {
-	// frames unwind strictly LIFO, so the common case is a tail pop; keep
-	// the search as a fallback for any non-stack-disciplined teardown
-	if (!m_frames.empty() && m_frames.back() == frame)
-	{
-		m_frames.pop_back();
+	if (frame == nullptr)
 		return;
-	}
 
-	auto choice = std::find(m_frames.begin(), m_frames.end(), frame);
-	if (choice != m_frames.end())
-		m_frames.erase(choice);
+	CallStackFrame* previous = frame->get_active_previous();
+	CallStackFrame* next = frame->get_active_next();
+
+	if (previous != nullptr)
+		previous->set_active_next(next);
+	else if (m_frameHead == frame)
+		m_frameHead = next;
+
+	if (next != nullptr)
+		next->set_active_previous(previous);
+
+	frame->set_active_previous(nullptr);
+	frame->set_active_next(nullptr);
 }
 
 void GarbageCollector::pin(ObjectInstance instance)
@@ -402,205 +508,331 @@ void GarbageCollector::remove_root(ObjectInstance instance)
 	}
 }
 
-void GarbageCollector::trace_pointer(std::byte* pointer)
+void GarbageCollector::retain(std::byte* payload)
 {
-	// one lookup answers "is this a heap object" and yields its header
-	GcHeader* header = try_header(pointer);
-	if (header == nullptr || header->marked != 0)
+	if (payload == nullptr)
 		return;
 
-	header->marked = 1;
-	m_markStack.push_back(pointer);
+	ObjectHeader* header = header_of(payload);
+	if (header->is_stack_pinned())
+		return;
+
+	header->add_reference_count(1);
 }
 
-void GarbageCollector::drain_mark_stack()
+void GarbageCollector::release(std::byte* payload)
 {
-	while (!m_markStack.empty())
-	{
-		std::byte* payload = m_markStack.back();
-		m_markStack.pop_back();
-		trace_object_fields(get_header(payload)->shape, payload);
-	}
+	if (payload == nullptr)
+		return;
+
+	ObjectHeader* header = header_of(payload);
+	if (header->is_stack_pinned())
+		return;
+
+	header->subtract_reference_count();
+	if (header->get_reference_count() != 0 || header->is_listed_in_zct())
+		return;
+
+	header->control |= ObjectHeader::LISTED_IN_ZCT;
+	m_zeroCountTable.push_back(payload);
 }
 
-void GarbageCollector::trace_object_fields(const TypeShape* shape, std::byte* payload)
+void GarbageCollector::register_weak_slot(std::byte* address, std::byte* target)
 {
-	if (shape == nullptr)
+	if (address == nullptr)
 		return;
 
-	// the packed kind word answers "string?" and "array?" without touching the
-	// declaring symbol or the symbol table
-	if (shape->get_value_kind() == TypeShape::ValueKind::String)
+	forget_weak_slot(reinterpret_cast<std::byte**>(address));
+
+	if (target == nullptr)
 		return;
 
-	if (shape->is_array())
+	m_weakSlots[target].push_back(reinterpret_cast<std::byte**>(address));
+	m_weakOwners.emplace(reinterpret_cast<std::byte**>(address), target);
+}
+
+void GarbageCollector::forget_weak_slot(std::byte** address)
+{
+	if (address == nullptr)
+		return;
+
+	auto owner = m_weakOwners.find(address);
+	if (owner == m_weakOwners.end())
+		return;
+
+	auto slots = m_weakSlots.find(owner->second);
+	if (slots != m_weakSlots.end())
 	{
-		std::int64_t length;
-		std::memcpy(&length, payload, sizeof(std::int64_t));
-
-		const TypeShape* elementShape = shape->get_element_shape();
-		std::byte* elements = payload + sizeof(std::int64_t);
-		if (!elementShape->is_reference() && !shape->has_nullable_elements())
-		{
-			if (length > 0)
-			{
-				std::byte* block;
-				std::memcpy(&block, elements, sizeof(std::byte*));
-				trace_pointer(block);
-			}
-			return;
-		}
-
-		for (std::int64_t i = 0; i < length; ++i)
-		{
-			std::byte* element;
-			std::memcpy(&element, elements + i * sizeof(std::byte*), sizeof(std::byte*));
-			trace_pointer(element);
-		}
-
-		return;
+		gmt::vector<std::byte**>& registered = slots->second;
+		registered.erase(std::remove(registered.begin(), registered.end(), address), registered.end());
+		if (registered.empty())
+			m_weakSlots.erase(slots);
 	}
 
+	m_weakOwners.erase(owner);
+}
+
+void GarbageCollector::store_weak_pointer(std::byte* address, std::byte* value)
+{
+	if (address == nullptr)
+		return;
+
+	std::byte* previous = nullptr;
+	std::memcpy(&previous, address, sizeof(std::byte*));
+	if (previous == value)
+		return;
+
+	// the target is not counted; the registration is what lets its reclamation
+	// clear this slot, so the two must move together
+	register_weak_slot(address, value);
+	std::memcpy(address, &value, sizeof(std::byte*));
+}
+
+void GarbageCollector::store_pointer(std::byte* address, std::byte* value, bool counted)
+{
+	std::byte* previous = nullptr;
+	std::memcpy(&previous, address, sizeof(std::byte*));
+	if (previous == value)
+		return;
+
+	if (counted)
+	{
+		retain(value);
+		release(previous);
+	}
+
+	std::memcpy(address, &value, sizeof(std::byte*));
+}
+
+void GarbageCollector::copy_payload(std::byte* destination, std::byte* source, const TypeShape* shape, bool counted)
+{
+	if (destination == nullptr || source == nullptr || shape == nullptr || destination == source)
+		return;
+
+	// release what the destination held, copy the body, count what it holds now;
+	// the destination's header, and with it its memory state, is never written
+	if (counted)
+		for_each_reference_slot(shape, destination, [this](std::byte* child) { release(child); });
+
+	std::memcpy(destination, source, shape->get_size());
+
+	if (counted)
+		for_each_reference_slot(shape, destination, [this](std::byte* child) { retain(child); });
+
+	// a copied weak field observes the same target from its new address
 	for (std::size_t i = 0; i < shape->get_slot_count(); ++i)
 	{
 		const TypeShape::SlotInfo& slot = shape->get_slot(static_cast<std::uint32_t>(i));
-		std::byte* fieldPointer;
-		std::memcpy(&fieldPointer, payload + slot.offset, sizeof(std::byte*));
-		trace_pointer(fieldPointer);
+		if (!slot.isWeak)
+			continue;
+
+		std::byte* target = nullptr;
+		std::memcpy(&target, destination + slot.offset, sizeof(std::byte*));
+		register_weak_slot(destination + slot.offset, target);
 	}
 }
 
-void GarbageCollector::trace_frame(CallStackFrame* frame)
+void GarbageCollector::mark_stack_value(std::byte* payload)
 {
-	auto traceValue = [this](ObjectInstance value)
+	if (payload == nullptr)
+		return;
+
+	ObjectHeader* header = header_of(payload);
+	if (header->is_marked())
+		return;
+
+	header->control |= ObjectHeader::MARKED;
+
+	if (!header->is_stack_pinned())
 	{
-		if (value == nullptr || value.get_shape() == nullptr)
-			return;
+		// a heap object keeps its children alive through their own counts, so the
+		// walk stops here; the mark only decides which table entries survive
+		m_markedHeap.push_back(payload);
+		return;
+	}
 
-		if (try_header(value.get_memory()) != nullptr)
-			trace_pointer(value.get_memory());
-		else
-			trace_object_fields(value.get_shape(), value.get_memory());
-	};
+	// a frame-resident object owns no counts: its fields are kept alive by this
+	// very scan, so the walk follows them
+	m_markedStack.push_back(payload);
+	for_each_reference_slot(header->shape, payload, [this](std::byte* child) { mark_stack_value(child); });
+}
 
-	frame->for_each_local([&traceValue](ObjectInstance value) { traceValue(value); });
-	traceValue(frame->get_return_destination());
-	traceValue(frame->get_return_slot());
-	traceValue(frame->get_current_exception());
-
-	frame->for_each_live_entry([this](const FrameEntryView& view)
+void GarbageCollector::mark_roots()
+{
+	for (CallStackFrame* frame = m_frameHead; frame != nullptr; frame = frame->get_active_next())
 	{
-		if (view.isReferenceStorage)
+		// only the frame's own slots are roots: they hold the objects the running
+		// code reaches without a heap field in between
+		frame->for_each_local([this](ObjectInstance value) { mark_stack_value(value.get_memory()); });
+
+		frame->for_each_live_entry([this](const FrameEntryView& view)
 		{
-			std::byte* pointer;
-			std::memcpy(&pointer, view.payloadAddress, sizeof(std::byte*));
-
-			if (try_header(pointer) != nullptr)
+			if (view.isReferenceStorage)
 			{
-				trace_pointer(pointer);
+				std::byte* pointer = nullptr;
+				std::memcpy(&pointer, view.payloadAddress, sizeof(std::byte*));
+				mark_stack_value(pointer);
 				return;
 			}
 
-			trace_object_fields(view.shape, pointer);
-			return;
-		}
+			// an inline entry is the object itself and carries its own header
+			mark_stack_value(view.payloadAddress);
+		});
 
-		if (view.shape != nullptr)
-			trace_object_fields(view.shape, view.payloadAddress);
-	});
-}
-
-void GarbageCollector::sweep()
-{
-	std::size_t liveBytes = 0;
-	m_heap.sweep([&](std::byte* payload)
-	{
-		GcHeader* header = get_header(payload);
-		if (header->marked == 0)
-		{
-			gmt::mem_free(header);
-			return true;
-		}
-
-		header->marked = 0;
-		liveBytes += sizeof(GcHeader) + header->payloadBytes;
-		return false;
-	});
-
-	m_allocatedSinceCollection = liveBytes;
-	m_collectionThreshold = (std::max)(m_collectionThreshold, liveBytes * 2);
-}
-
-void GarbageCollector::collect()
-{
-	++m_totalCollections;
-	m_markStack.clear();
-
-	for (CallStackFrame* frame : m_frames)
-		trace_frame(frame);
+		mark_stack_value(frame->get_return_entry());
+		mark_stack_value(frame->get_return_slot().get_memory());
+		mark_stack_value(frame->get_current_exception().get_memory());
+	}
 
 	for (const auto& [key, storage] : m_statics)
 	{
 		if (storage.shape == nullptr)
 			continue;
 
-		std::byte* pointer;
+		std::byte* pointer = nullptr;
 		std::memcpy(&pointer, storage.storage, sizeof(std::byte*));
-		trace_pointer(pointer);
+		mark_stack_value(pointer);
 	}
 
 	for (const auto& [key, instance] : m_internedStrings)
-		trace_pointer(instance.get_memory());
+		mark_stack_value(instance.get_memory());
 
 	for (const ObjectInstance& pinned : m_pinned)
-	{
-		const TypeShape* shape = pinned.get_shape();
-		if (shape == nullptr)
-			continue;
-
-		if (try_header(pinned.get_memory()) != nullptr)
-			trace_pointer(pinned.get_memory());
-		else
-			trace_object_fields(shape, pinned.get_memory());
-	}
+		mark_stack_value(pinned.get_memory());
 
 	for (const ObjectInstance& root : m_roots)
-	{
-		const TypeShape* shape = root.get_shape();
-		if (shape == nullptr)
-			continue;
+		mark_stack_value(root.get_memory());
+}
 
-		if (try_header(root.get_memory()) != nullptr)
-			trace_pointer(root.get_memory());
-		else
-			trace_object_fields(shape, root.get_memory());
+void GarbageCollector::clear_marks()
+{
+	for (std::byte* payload : m_markedHeap)
+		header_of(payload)->control &= ~ObjectHeader::MARKED;
+
+	for (std::byte* payload : m_markedStack)
+		header_of(payload)->control &= ~ObjectHeader::MARKED;
+
+	m_markedHeap.clear();
+	m_markedStack.clear();
+}
+
+void GarbageCollector::release_children(std::byte* payload, const TypeShape* shape)
+{
+	for_each_reference_slot(shape, payload, [this](std::byte* child) { release(child); });
+}
+
+void GarbageCollector::destroy_object(std::byte* payload)
+{
+	ObjectHeader* header = header_of(payload);
+	const std::size_t totalBytes = object_bytes(header->payloadBytes);
+
+	// every weak field that observes this object is cleared first: the storage is
+	// about to be reused, so a stale pointer would silently become a live one
+	auto observers = m_weakSlots.find(payload);
+	if (observers != m_weakSlots.end())
+	{
+		gmt::vector<std::byte**> addresses = std::move(observers->second);
+		m_weakSlots.erase(observers);
+
+		for (std::byte** address : addresses)
+		{
+			m_weakOwners.erase(address);
+			std::byte* cleared = nullptr;
+			std::memcpy(address, &cleared, sizeof(std::byte*));
+		}
 	}
 
-	// roots only enqueue their heap children; drain iteratively instead of
-	// recursing through trace_pointer -> trace_object_fields
-	drain_mark_stack();
+	if (m_liveObjects > 0)
+		--m_liveObjects;
 
-	sweep();
+	m_liveBytes = totalBytes <= m_liveBytes ? m_liveBytes - totalBytes : 0;
+
+	m_slab.deallocate(reinterpret_cast<std::byte*>(header), totalBytes);
+}
+
+void GarbageCollector::reconcile()
+{
+	if (m_reconciling)
+		return;
+
+	m_reconciling = true;
+	++m_totalCollections;
+
+	mark_roots();
+
+	// the table is walked as a growing queue: freeing an object can drop its
+	// children to zero, and those entries join the tail of the same pass
+	std::size_t write = 0;
+	for (std::size_t read = 0; read < m_zeroCountTable.size(); ++read)
+	{
+		std::byte* payload = m_zeroCountTable[read];
+		ObjectHeader* header = header_of(payload);
+
+		if (header->get_reference_count() > 0)
+		{
+			// a field adopted it again before this pass reached it: it leaves the
+			// table, but its mark must survive the rest of the pass in case the
+			// same cascade drops it back to zero and re-queues it below
+			header->control &= ~ObjectHeader::LISTED_IN_ZCT;
+			continue;
+		}
+
+		if (header->is_marked())
+		{
+			// a frame slot still holds it: it stays queued for the next pass
+			header->control &= ~ObjectHeader::MARKED;
+			m_zeroCountTable[write++] = payload;
+			continue;
+		}
+
+		release_children(payload, header->shape);
+		destroy_object(payload);
+	}
+
+	m_zeroCountTable.resize(write);
+
+	// the objects born during this pass graduate to free candidates: they survived a
+	// full pass, so anything that was going to store them had the chance to
+	for (std::byte* payload : m_youngTable)
+		m_zeroCountTable.push_back(payload);
+
+	m_youngTable.clear();
+	clear_marks();
+
+	m_liveObjectsAtReconcile = m_liveObjects;
+	m_liveBytesAtReconcile = m_liveBytes;
+	m_allocationsSinceReconcile = 0;
+	m_bytesSinceReconcile = 0;
+
+	m_reconciling = false;
 }
 
 void GarbageCollector::terminate()
 {
-	m_heap.for_each([](std::byte* payload)
-	{
-		gmt::mem_free(get_header(payload));
-	});
-	m_heap.clear();
+	m_zeroCountTable.clear();
+	m_youngTable.clear();
+	m_markedHeap.clear();
+	m_markedStack.clear();
+
+	m_slab.release_all();
 
 	for (auto& [key, storage] : m_statics)
 		gmt::mem_free(storage.storage);
 
+	m_weakSlots.clear();
+	m_weakOwners.clear();
 	m_statics.clear();
 	m_internedStrings.clear();
+	m_pinned.clear();
+	m_roots.clear();
+	m_liveObjects = 0;
+	m_liveBytes = 0;
+	m_frameHead = nullptr;
 }
 
 std::size_t GarbageCollector::get_instance_count() const
 {
-	return m_heap.size();
+	return m_liveObjects;
 }
 
 std::size_t GarbageCollector::get_total_allocations() const
@@ -616,4 +848,14 @@ std::size_t GarbageCollector::get_total_allocated_bytes() const
 std::size_t GarbageCollector::get_total_collections() const
 {
 	return m_totalCollections;
+}
+
+std::size_t GarbageCollector::get_zero_count_size() const
+{
+	return m_zeroCountTable.size() + m_youngTable.size();
+}
+
+std::size_t GarbageCollector::get_live_object_bytes() const
+{
+	return m_liveBytes;
 }

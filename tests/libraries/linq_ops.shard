@@ -1,0 +1,90 @@
+using stdio;
+using linq;
+
+// Exercises every lazy combinator and terminal reduction once, printing a fixed
+// sequence the runner compares. Collect() is used because for-in does not accept
+// an IEnumerable yet.
+
+func show(label: string, values: int[]) -> void
+{
+    print(label);
+    i: int = 0;
+    while i < values.Length
+    {
+        if i > 0 { print(" "); }
+        print(values[i]);
+        i = i + 1;
+    }
+    println("");
+}
+
+func Main() -> void
+{
+    nums: int[] = [1, 2, 3, 4, 5, 6];
+    other: int[] = [10, 20, 30];
+
+    show("map       ", nums.Map(|x| => x * x).Collect());
+    show("mapindexed", nums.MapIndexed(|x, i| => x * 10 + i).Collect());
+    show("filter    ", nums.Filter(|x| => x % 2 == 0).Collect());
+    show("filteridx ", nums.FilterIndexed(|x, i| => i % 2 == 0).Collect());
+    show("take      ", nums.Take(3).Collect());
+    show("takewhile ", nums.TakeWhile(|x| => x < 4).Collect());
+    show("skip      ", nums.Skip(4).Collect());
+    show("skipwhile ", nums.SkipWhile(|x| => x < 4).Collect());
+    show("stepby    ", nums.StepBy(2).Collect());
+    show("chunks    ", nums.Chunks(2).Map(|c| => c.Length).Collect());
+    show("windows   ", nums.Windows(3).Map(|c| => c.Length).Collect());
+    show("intersperse", nums.Take(2).Intersperse(0).Collect());
+    show("enumerate ", nums.Take(3).Enumerate().Map(|e| => e.Index * 10 + e.Value).Collect());
+    show("zip       ", nums.Take(3).Zip(other.AsEnumerable()).Map(|p| => p.First + p.Second).Collect());
+    show("zipwith   ", nums.Take(3).ZipWith(other.AsEnumerable(), |a, b| => a * b).Collect());
+    show("chain     ", nums.Take(2).Chain(nums.Skip(4)).Collect());
+    show("prepend   ", nums.Take(2).Prepend(99).Collect());
+    show("append    ", nums.Take(2).Append(99).Collect());
+    show("distinct  ", [2, 2, 3, 1, 3].Distinct().Collect());
+    show("distinctby", [1, 2, 3, 4, 5].DistinctBy(|x| => x % 2).Collect());
+    show("sort      ", [3, 1, 2, 6, 5].Sort().Collect());
+    show("sortby    ", [3, 1, 2].SortBy(|x| => x).Collect());
+    show("sortbydesc", [3, 1, 2].SortByDescending(|x| => x).Collect());
+    show("reverse   ", nums.Take(3).Reverse().Collect());
+    show("flatmap   ", nums.Take(3).FlatMap(|x| => [x, x * 10]).Collect());
+    show("flatten   ", nums.Take(4).Chunks(2).Flatten().Collect());
+
+    println(nums.Take(3).Sum());
+    println(nums.Average());
+    println(nums.Min());
+    println(nums.Max());
+    println(nums.Count(|x| => x > 3));
+    println(nums.Any(|x| => x == 4));
+    println(nums.All(|x| => x > 0));
+    println(nums.Contains(5));
+    println(nums.First());
+    println(nums.Last());
+    println(nums.ElementAt(2));
+    println(nums.Position(|x| => x == 3));
+    println(nums.Fold(0, |a, b| => a + b));
+    println(nums.Reduce(|a, b| => a + b));
+    println(nums.Take(3).SequenceEqual([1, 2, 3].AsEnumerable()));
+
+    // The concrete enumerable a combinator returns converts back to IEnumerable<T>
+    // wherever a downstream op asks for the interface, including the element types
+    // that are themselves constructed (T[], Indexed<T>, Pair<T, U>).
+    seq: IEnumerable<int> = nums.AsEnumerable();
+
+    show("seq.map   ", seq.Map(|x| => x * 2).Collect());
+    show("seq.filter", seq.Filter(|x| => x > 2).Collect());
+    show("seq.take  ", seq.Take(2).Collect());
+    show("seq.chain ", seq.Take(2).Chain(seq.Skip(4)).Collect());
+    show("seq.sort  ", seq.SortByDescending(|x| => x).Collect());
+    show("seq.flat  ", seq.Take(2).FlatMap(|x| => [x, x * 10]).Collect());
+
+    show("chunks->filter ", nums.Chunks(2).Filter(|c| => c.Length == 2).Map(|c| => c.Length).Collect());
+    show("enum->filter   ", nums.Take(4).Enumerate().Filter(|e| => e.Index % 2 == 0).Map(|e| => e.Value).Collect());
+    show("zip->filter    ", nums.Take(3).Zip(other.AsEnumerable()).Filter(|p| => p.First > 1).Map(|p| => p.Second).Collect());
+    show("chunks->flatten", nums.Chunks(2).Flatten().Collect());
+    show("zip arrays     ", nums.Zip(other).Map(|p| => p.First + p.Second).Collect());
+    show("zipwith arrays ", nums.ZipWith(other, |a, b| => a - b).Collect());
+    show("zip mixed      ", nums.Take(2).Zip(other.AsEnumerable()).Map(|p| => p.Second).Collect());
+
+    println("linq ops done");
+}

@@ -267,7 +267,7 @@ static gmt::vector<const StructSymbol*> get_all_interfaces(const StructSymbol* t
 	return result;
 }
 
-static bool is_constructed_interface_implemented(GenericTypeSymbol* targetInterface, const StructSymbol* sourceType)
+static bool is_constructed_interface_implemented(GenericTypeSymbol* targetInterface, const StructSymbol* sourceType, SemanticModel* model)
 {
 	StructSymbol* underlaying = targetInterface->get_underlaying_type();
 	if (underlaying->get_kind() != SyntaxKind::InterfaceDeclaration)
@@ -289,8 +289,12 @@ static bool is_constructed_interface_implemented(GenericTypeSymbol* targetInterf
 			if (targetArgument != nullptr && targetArgument->get_kind() == SyntaxKind::TypeParameter)
 				continue;
 
-			if (sourceArgument != nullptr && sourceArgument->get_kind() == SyntaxKind::TypeParameter && sourceType != nullptr && sourceType->get_kind() == SyntaxKind::GenericType)
-				sourceArgument = gmt::as<GenericTypeSymbol>(sourceType)->substitute_type_parameter(static_cast<TypeParameterSymbol*>(sourceArgument));
+			// the declared interface is written in the source's type parameters, and
+			// its argument may be a construction of them -- 'IEnumerable<T[]>' on a
+			// 'Chunks<T>' -- so the substitution has to recurse, not just replace a
+			// bare parameter
+			if (sourceArgument != nullptr && sourceType != nullptr && sourceType->get_kind() == SyntaxKind::GenericType && model != nullptr)
+				sourceArgument = model->substitute_type(sourceArgument, gmt::as<GenericTypeSymbol>(sourceType));
 
 			if (!SemanticModel::are_types_equal(targetArgument, sourceArgument))
 				return false;
@@ -466,7 +470,7 @@ bool SemanticModel::is_assignable_to(const StructSymbol* target, const StructSym
 	if (target->get_kind() == SyntaxKind::GenericType)
 	{
 		GenericTypeSymbol* targetGeneric = gmt::as<GenericTypeSymbol>(target);
-		if (is_constructed_interface_implemented(targetGeneric, source))
+		if (is_constructed_interface_implemented(targetGeneric, source, const_cast<SemanticModel*>(this)))
 			return true;
 
 		if (targetGeneric->get_underlaying_type()->get_kind() == SyntaxKind::DelegateType && source->get_kind() == SyntaxKind::DelegateType)

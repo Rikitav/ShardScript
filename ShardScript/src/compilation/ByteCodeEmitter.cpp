@@ -40,6 +40,19 @@
 
 using namespace shard;
 
+namespace
+{
+	// a null literal is the one stored value whose reference count needs no
+	// accounting, so the emitter can pick the clearing store for it
+	bool is_null_literal(const ExpressionSyntax* expression)
+	{
+		if (expression == nullptr || expression->get_kind() != SyntaxKind::LiteralExpression)
+			return false;
+
+		return static_cast<const LiteralExpressionSyntax*>(expression)->get_literal().get_type() == TokenType::NullLiteral;
+	}
+}
+
 ByteCodeEmitter::ByteCodeEmitter(VirtualProgramImage& image, SemanticModel& model, PragmaticModel& pragmatic, DiagnosticsContext& diagnostics)
 	: SemanticVisitor(model, diagnostics)
 	, m_image(image)
@@ -241,6 +254,68 @@ PlacementVerdict ByteCodeEmitter::site_verdict(const ExpressionSyntax* site) con
 {
 	std::optional<AllocationSiteVerdict> verdict = m_pragmatic.get_allocation_site_verdict(site);
 	return verdict.has_value() ? verdict->verdict : PlacementVerdict::Heap;
+}
+
+bool ByteCodeEmitter::returns_frame_resident(const ExpressionSyntax* expression)
+{
+	if (expression == nullptr)
+		return false;
+
+	const TypeShape* shape = shape_of(get_model().get_expression_type(expression));
+	if (shape == nullptr || !shape->is_reference())
+		return false;
+
+	switch (expression->get_kind())
+	{
+		case SyntaxKind::IdentifierNameType:
+		{
+			SyntaxSymbol* symbol = get_symbol_table().lookup_symbol(expression);
+			if (symbol == nullptr || symbol->get_kind() != SyntaxKind::VariableStatement)
+				return false;
+
+			return local_verdict(symbol) == PlacementVerdict::Stack;
+		}
+
+		case SyntaxKind::ObjectExpression:
+		case SyntaxKind::CollectionExpression:
+		case SyntaxKind::LambdaExpression:
+			return site_verdict(expression) == PlacementVerdict::Stack;
+
+		default:
+			return false;
+	}
+}
+
+ByteCodeEncoder::FieldStoreKind ByteCodeEmitter::classify_field_store(FieldSymbol* field, const ExpressionSyntax* value, bool freshReceiver)
+{
+	if (field == nullptr)
+		return ByteCodeEncoder::FieldStoreKind::Generic;
+
+	StructSymbol* fieldType = substitute_type(field->get_return_type());
+	if (fieldType == nullptr)
+		return ByteCodeEncoder::FieldStoreKind::Generic;
+
+	// only a shape answers how the field is stored: a string or an array is a
+	// primitive symbol whose shape is still a reference
+	const TypeShape* fieldShape = shape_of(fieldType);
+	if (fieldShape == nullptr)
+	{
+		// an open field resolves its representation per instantiation, so the
+		// runtime classifies the store instead of the emitter
+		return ByteCodeEncoder::FieldStoreKind::Generic;
+	}
+
+	const bool nullable = fieldType->get_kind() == SyntaxKind::NullableType;
+	if (!nullable && !fieldShape->is_reference())
+		return ByteCodeEncoder::FieldStoreKind::Scalar;
+
+	if (value != nullptr && is_null_literal(value))
+		return ByteCodeEncoder::FieldStoreKind::ClearReference;
+
+	if (freshReceiver)
+		return ByteCodeEncoder::FieldStoreKind::InitializeReference;
+
+	return ByteCodeEncoder::FieldStoreKind::Reference;
 }
 
 void ByteCodeEmitter::begin_method(MethodSymbol* method)
@@ -591,11 +666,7 @@ void ByteCodeEmitter::visit_function_declaration(const FunctionDeclarationSyntax
 	if (node == nullptr)
 		return;
 
-	std::optional<const FunctionDeclarationSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
-		return;
-
-	MethodSymbol* symbol = lookup_symbol<MethodSymbol>(*nodeRef);
+	MethodSymbol* symbol = lookup_symbol<MethodSymbol>(node);
 	if (symbol == nullptr)
 		return;
 
@@ -619,11 +690,7 @@ void ByteCodeEmitter::visit_operator_declaration(const OperatorDeclarationSyntax
 	if (node == nullptr)
 		return;
 
-	std::optional<const OperatorDeclarationSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
-		return;
-
-	MethodSymbol* symbol = lookup_symbol<MethodSymbol>(*nodeRef);
+	MethodSymbol* symbol = lookup_symbol<MethodSymbol>(node);
 	if ((symbol == nullptr) || (node->get_body() == nullptr))
 		return;
 
@@ -640,11 +707,7 @@ void ByteCodeEmitter::visit_constructor_declaration(const ConstructorDeclaration
 	if (node == nullptr)
 		return;
 
-	std::optional<const ConstructorDeclarationSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
-		return;
-
-	ConstructorSymbol* symbol = lookup_symbol<ConstructorSymbol>(*nodeRef);
+	ConstructorSymbol* symbol = lookup_symbol<ConstructorSymbol>(node);
 	if ((symbol == nullptr) || (node->get_body() == nullptr))
 		return;
 
@@ -666,8 +729,7 @@ void ByteCodeEmitter::visit_struct_declaration(const StructDeclarationSyntax* no
 	if (node == nullptr)
 		return;
 
-	std::optional<const StructDeclarationSyntax*> nodeRef = ref_from(node);
-	StructSymbol* symbol = nodeRef.has_value() ? lookup_symbol<StructSymbol>(*nodeRef) : nullptr;
+	StructSymbol* symbol = lookup_symbol<StructSymbol>(node);
 
 	// synthesized constructors are never visited by the member visitors: they
 	// own no ConstructorDeclaration node, so their body is field initializers
@@ -698,11 +760,7 @@ void ByteCodeEmitter::visit_accessor_declaration(const AccessorDeclarationSyntax
 	if (node == nullptr)
 		return;
 
-	std::optional<const AccessorDeclarationSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
-		return;
-
-	AccessorSymbol* symbol = lookup_symbol<AccessorSymbol>(*nodeRef);
+	AccessorSymbol* symbol = lookup_symbol<AccessorSymbol>(node);
 	if (symbol == nullptr)
 		return;
 
@@ -769,7 +827,10 @@ void ByteCodeEmitter::emit_field_initializers(StructSymbol* ownerType)
 
 		emit_converted(fieldNode->get_expression());
 
-		m_encoder.emit_store_field(field_slot_index(field));
+		// the receiver is the freshly created instance, so this store is the
+		// field's first: it only counts the incoming reference
+		m_encoder.emit_store_field(field_slot_index(field),
+			classify_field_store(field, fieldNode->get_expression(), true));
 		eval_pop(2);
 	}
 }

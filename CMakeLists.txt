@@ -8,6 +8,28 @@ include(CMake/GlobalSettingsInclude.cmake OPTIONAL)
 
 option(ENABLE_ASAN "Enable AddressSanitizer" OFF)
 
+# Applied globally so every module is instrumented: the collector lives in the core
+# library and the native libraries are where most allocations happen, so instrumenting
+# only the interpreter would miss exactly the bugs the sanitizer is here for.
+if(ENABLE_ASAN)
+    if(MSVC)
+        add_compile_options(/fsanitize=address)
+
+        # CMake drives lld-link directly, so the compiler driver cannot add the sanitizer
+        # runtime: name it here and put its directory on the link search path
+        execute_process(
+            COMMAND "${CMAKE_CXX_COMPILER}" -print-resource-dir
+            OUTPUT_VARIABLE SHARD_ASAN_RESOURCE_DIR
+            OUTPUT_STRIP_TRAILING_WHITESPACE)
+        link_directories("${SHARD_ASAN_RESOURCE_DIR}/lib/windows")
+        add_link_options(
+            clang_rt.asan_dynamic_runtime_thunk-x86_64.lib
+            clang_rt.asan_dynamic-x86_64.lib)
+    else()
+        add_compile_options(-fsanitize=address -fno-omit-frame-pointer)
+    endif()
+endif()
+
 if(MSVC)
     add_compile_options(/EHsc /W4)
     set(CMAKE_CXX_FLAGS_DEBUG "/Zi /Od")

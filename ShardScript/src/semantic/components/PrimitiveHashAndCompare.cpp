@@ -143,7 +143,7 @@ namespace
 		getHashCode->set_return_type(table.get_integer_primitive());
 		getHashCode->set_accesibility(ACS_PUBLIC);
 		getHashCode->set_linking(LINK_INSTANCE);
-		getHashCode->set_calling_convention(CallingConvention::ShardDecl);
+		getHashCode->set_calling_convention(CallingConvention::NativeSync);
 		getHashCode->set_function_pointer(reinterpret_cast<void*>(callback));
 		getHashCode->set_effects_computed(true);
 
@@ -157,7 +157,7 @@ namespace
 		compareTo->set_return_type(table.get_integer_primitive());
 		compareTo->set_accesibility(ACS_PUBLIC);
 		compareTo->set_linking(LINK_INSTANCE);
-		compareTo->set_calling_convention(CallingConvention::ShardDecl);
+		compareTo->set_calling_convention(CallingConvention::NativeSync);
 		compareTo->set_function_pointer(reinterpret_cast<void*>(callback));
 		compareTo->set_effects_computed(true);
 

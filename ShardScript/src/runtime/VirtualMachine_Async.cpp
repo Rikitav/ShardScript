@@ -55,7 +55,7 @@ namespace
 		if (payload == nullptr)
 			return ObjectInstance::null();
 
-		return ObjectInstance(shape, payload);
+		return ObjectInstance(shape, payload, slot.get_collector());
 	}
 
 	ObjectInstance state_from_payload(GarbageCollector& collector, std::byte* payload)
@@ -64,7 +64,7 @@ namespace
 			return ObjectInstance::null();
 
 		const TypeShape* shape = GarbageCollector::get_header(payload)->shape;
-		return ObjectInstance(shape, payload);
+		return ObjectInstance(shape, payload, &collector);
 	}
 
 	int read_task_status(ObjectInstance state)
@@ -99,7 +99,7 @@ namespace
 		if (collector.is_heap_backed(payload))
 			shape = GarbageCollector::get_header(payload)->shape;
 
-		return ObjectInstance(shape, payload);
+		return ObjectInstance(shape, payload, &collector);
 	}
 
 	ObjectInstance read_task_result(ObjectInstance state)
@@ -112,7 +112,7 @@ namespace
 		if ((shape != nullptr) && shape->is_reference())
 		{
 			std::byte* payload = slot.as_pointer();
-			return payload != nullptr ? ObjectInstance(shape, payload) : ObjectInstance::null();
+			return payload != nullptr ? ObjectInstance(shape, payload, slot.get_collector()) : ObjectInstance::null();
 		}
 
 		// primitive results stay inline in the rooted state payload
@@ -525,7 +525,23 @@ ObjectInstance VirtualMachine::invoke_async_method(MethodSymbol* method, std::sp
 	record.parent = parent;
 	record.frameOwned = true;
 	record.status = TaskStatus::Pending;
-	m_async->tasks.emplace(key, std::move(record));
+
+	// The table is keyed by the state's address. This allocation owns the
+	// address now, so a record already sitting there can only be a leftover from
+	// a task whose state was reclaimed: keeping it would make the new task read
+	// the old "completed" status, and every await on it would wait for a
+	// completion the runtime refuses to publish.
+	auto stale = m_async->tasks.find(key);
+	if (stale != m_async->tasks.end())
+	{
+		// the root entry is keyed by address too, and it now protects this
+		// state, so it must stay in place
+		stale->second = std::move(record);
+	}
+	else
+	{
+		m_async->tasks.emplace(key, std::move(record));
+	}
 
 	CallStackFrame* saved = m_currentFrame;
 	m_currentFrame = child;

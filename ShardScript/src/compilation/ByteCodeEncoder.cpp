@@ -418,10 +418,25 @@ void ByteCodeEncoder::emit_load_field(std::uint32_t slot)
 	append_data_value(m_image.get_text_section(), slot);
 }
 
-void ByteCodeEncoder::emit_store_field(std::uint32_t slot)
+void ByteCodeEncoder::emit_store_field(std::uint32_t slot, FieldStoreKind kind)
 {
-	append_data_value(m_image.get_text_section(), OpCode::STOREFIELD);
+	OpCode opcode = OpCode::STOREFIELD;
+	switch (kind)
+	{
+		case FieldStoreKind::Scalar: opcode = OpCode::SET_FIELD_SCALAR; break;
+		case FieldStoreKind::InitializeReference: opcode = OpCode::INIT_FIELD_PTR; break;
+		case FieldStoreKind::ClearReference: opcode = OpCode::SET_FIELD_NULL; break;
+		case FieldStoreKind::Reference: opcode = OpCode::SET_FIELD_PTR; break;
+		default: break;
+	}
+
+	append_data_value(m_image.get_text_section(), opcode);
 	append_data_value(m_image.get_text_section(), slot);
+}
+
+void ByteCodeEncoder::emit_copy_return()
+{
+	append_data_value(m_image.get_text_section(), OpCode::COPY_RETURN);
 }
 
 void ByteCodeEncoder::emit_new_array(ArrayTypeSymbol* type)

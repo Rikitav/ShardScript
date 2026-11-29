@@ -197,7 +197,6 @@ extern "C"
 	typedef shard::ExpressionBinder* shard_ExpressionBinder_t;
 	typedef shard::ControlFlowAnalyzer* shard_ControlFlowAnalyzer_t;
 	typedef shard::SemanticAnalyzer* shard_SemanticAnalyzer_t;
-	typedef shard::EscapeAnalyzer* shard_EscapeAnalyzer_t;
 	typedef shard::LayoutGenerator* shard_LayoutGenerator_t;
 	typedef shard::PragmaticAnalyzer* shard_PragmaticAnalyzer_t;
 	typedef shard::ByteCodeEncoder* shard_ByteCodeEncoder_t;
@@ -1623,9 +1622,6 @@ extern "C"
 	// ========================================================================
 	SHARD_API shard_status_t shard_AllocationSiteVerdict_AllocationSiteVerdict_create(shard_AllocationSiteVerdict_t* out_handle);
 	SHARD_API void shard_AllocationSiteVerdict_AllocationSiteVerdict_destroy(shard_AllocationSiteVerdict_t self);
-	SHARD_API shard_status_t shard_EscapeAnalyzer_EscapeAnalyzer_create(shard_SemanticModel_t p0, shard_PragmaticModel_t p1, shard_DiagnosticsContext_t p2, shard_EscapeAnalyzer_t* out_handle);
-	SHARD_API void shard_EscapeAnalyzer_EscapeAnalyzer_destroy(shard_EscapeAnalyzer_t self);
-	SHARD_API shard_status_t shard_EscapeAnalyzer_analyze(shard_EscapeAnalyzer_t self, shard_SyntaxTree_t p0);
 	SHARD_API int shard_EscapeChannel(int value);
 	SHARD_API int shard_EscapeLevel(int value);
 	SHARD_API shard_status_t shard_EscapeSummary_EscapeSummary_create(shard_EscapeSummary_t* out_handle);

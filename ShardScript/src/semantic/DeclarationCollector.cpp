@@ -202,8 +202,7 @@ void DeclarationCollector::collect_type_parameters(MethodSymbol* owner, const Ty
 
 void DeclarationCollector::visit_translation_unit(const TranslationUnitSyntax* node)
 {
-	std::optional<const TranslationUnitSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return;
 
 	// nullref owner by convention represents the compilation unit itself
@@ -231,16 +230,15 @@ void DeclarationCollector::visit_translation_unit(const TranslationUnitSyntax* n
 
 void DeclarationCollector::visit_struct_declaration(const StructDeclarationSyntax* node)
 {
-	std::optional<const StructDeclarationSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return;
 
-	StructSymbol* symbol = lookup_symbol<StructSymbol>(*nodeRef);
+	StructSymbol* symbol = lookup_symbol<StructSymbol>(node);
 	const bool isNewDeclaration = (symbol == nullptr);
 
 	if (isNewDeclaration)
 	{
-		symbol = m_factory.create_struct(*nodeRef, get_declaration_parent());
+		symbol = m_factory.create_struct(node, get_declaration_parent());
 		declare(symbol);
 
 		const SyntaxSymbol* parent = symbol->get_parent();
@@ -264,14 +262,13 @@ void DeclarationCollector::visit_struct_declaration(const StructDeclarationSynta
 
 void DeclarationCollector::visit_interface_declaration(const InterfaceDeclarationSyntax* node)
 {
-	std::optional<const InterfaceDeclarationSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return;
 
-	InterfaceSymbol* symbol = lookup_symbol<InterfaceSymbol>(*nodeRef);
+	InterfaceSymbol* symbol = lookup_symbol<InterfaceSymbol>(node);
 	if (symbol == nullptr)
 	{
-		symbol = m_factory.create_interface(*nodeRef, get_declaration_parent());
+		symbol = m_factory.create_interface(node, get_declaration_parent());
 		declare(symbol);
 
 		const SyntaxSymbol* parent = symbol->get_parent();
@@ -324,14 +321,13 @@ void DeclarationCollector::visit_interface_declaration(const InterfaceDeclaratio
 
 void DeclarationCollector::visit_delegate_declaration(const DelegateDeclarationSyntax* node)
 {
-	std::optional<const DelegateDeclarationSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return;
 
-	DelegateTypeSymbol* symbol = lookup_symbol<DelegateTypeSymbol>(*nodeRef);
+	DelegateTypeSymbol* symbol = lookup_symbol<DelegateTypeSymbol>(node);
 	if (symbol == nullptr)
 	{
-		symbol = m_factory.create_delegate(*nodeRef, get_declaration_parent());
+		symbol = m_factory.create_delegate(node, get_declaration_parent());
 		declare(symbol);
 
 		const SyntaxSymbol* parent = symbol->get_parent();
@@ -355,14 +351,13 @@ void DeclarationCollector::visit_delegate_declaration(const DelegateDeclarationS
 
 void DeclarationCollector::visit_enum_declaration(const EnumDeclarationSyntax* node)
 {
-	std::optional<const EnumDeclarationSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return;
 
-	EnumSymbol* symbol = lookup_symbol<EnumSymbol>(*nodeRef);
+	EnumSymbol* symbol = lookup_symbol<EnumSymbol>(node);
 	if (symbol == nullptr)
 	{
-		symbol = m_factory.create_enum(*nodeRef, get_declaration_parent());
+		symbol = m_factory.create_enum(node, get_declaration_parent());
 		declare(symbol);
 
 		const SyntaxSymbol* parent = symbol->get_parent();
@@ -420,14 +415,13 @@ void DeclarationCollector::visit_enum_declaration(const EnumDeclarationSyntax* n
 
 void DeclarationCollector::visit_field_declaration(const FieldDeclarationSyntax* node)
 {
-	std::optional<const FieldDeclarationSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return;
 
-	FieldSymbol* symbol = lookup_symbol<FieldSymbol>(*nodeRef);
+	FieldSymbol* symbol = lookup_symbol<FieldSymbol>(node);
 	if (symbol == nullptr)
 	{
-		symbol = m_factory.create_field(*nodeRef, get_declaration_parent());
+		symbol = m_factory.create_field(node, get_declaration_parent());
 		declare(symbol);
 
 		const SyntaxSymbol* parent = symbol->get_parent();
@@ -464,14 +458,14 @@ void DeclarationCollector::visit_field_declaration(const FieldDeclarationSyntax*
 
 void DeclarationCollector::visit_function_declaration(const FunctionDeclarationSyntax* node)
 {
-	std::optional<const FunctionDeclarationSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return;
 
-	MethodSymbol* symbol = lookup_symbol<MethodSymbol>(*nodeRef);
+	MethodSymbol* symbol = lookup_symbol<MethodSymbol>(node);
 	if (symbol == nullptr)
 	{
-		symbol = m_factory.create_method(*nodeRef, get_declaration_parent());
+		symbol = m_factory.create_method(node, get_declaration_parent());
+		symbol->set_calling_convention(CallingConvention::Managed);
 		declare(symbol);
 
 		for (const SyntaxToken& modifier : node->get_modifiers())
@@ -548,14 +542,13 @@ void DeclarationCollector::visit_function_declaration(const FunctionDeclarationS
 
 void DeclarationCollector::visit_operator_declaration(const OperatorDeclarationSyntax* node)
 {
-	std::optional<const OperatorDeclarationSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return;
 
-	OperatorSymbol* symbol = lookup_symbol<OperatorSymbol>(*nodeRef);
+	OperatorSymbol* symbol = lookup_symbol<OperatorSymbol>(node);
 	if (symbol == nullptr)
 	{
-		symbol = m_factory.create_operator(*nodeRef, get_declaration_parent());
+		symbol = m_factory.create_operator(node, get_declaration_parent());
 		declare(symbol);
 
 		if (symbol->get_accesibility() != ACS_PUBLIC)
@@ -647,14 +640,13 @@ void DeclarationCollector::visit_operator_declaration(const OperatorDeclarationS
 
 void DeclarationCollector::visit_constructor_declaration(const ConstructorDeclarationSyntax* node)
 {
-	std::optional<const ConstructorDeclarationSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return;
 
-	ConstructorSymbol* symbol = lookup_symbol<ConstructorSymbol>(*nodeRef);
+	ConstructorSymbol* symbol = lookup_symbol<ConstructorSymbol>(node);
 	if (symbol == nullptr)
 	{
-		symbol = m_factory.create_constructor(*nodeRef, get_declaration_parent());
+		symbol = m_factory.create_constructor(node, get_declaration_parent());
 		declare(symbol);
 	}
 
@@ -701,14 +693,13 @@ void DeclarationCollector::visit_constructor_declaration(const ConstructorDeclar
 
 void DeclarationCollector::visit_property_declaration(const PropertyDeclarationSyntax* node)
 {
-	std::optional<const PropertyDeclarationSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return;
 
-	PropertySymbol* symbol = lookup_symbol<PropertySymbol>(*nodeRef);
+	PropertySymbol* symbol = lookup_symbol<PropertySymbol>(node);
 	if (symbol == nullptr)
 	{
-		symbol = m_factory.create_property(*nodeRef, get_declaration_parent());
+		symbol = m_factory.create_property(node, get_declaration_parent());
 		declare(symbol);
 
 		bool isInterfaceProperty = is_interface_scope(symbol->get_parent());
@@ -716,6 +707,7 @@ void DeclarationCollector::visit_property_declaration(const PropertyDeclarationS
 		bool hasAutoAccessor = false;
 		if (!(node->get_getter() == nullptr) && (node->get_getter()->get_body() == nullptr))
 			hasAutoAccessor = true;
+
 		if (!(node->get_setter() == nullptr) && (node->get_setter()->get_body() == nullptr))
 			hasAutoAccessor = true;
 
@@ -759,14 +751,13 @@ void DeclarationCollector::visit_property_declaration(const PropertyDeclarationS
 
 void DeclarationCollector::visit_indexator_declaration(const IndexatorDeclarationSyntax* node)
 {
-	std::optional<const IndexatorDeclarationSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return;
 
-	IndexatorSymbol* symbol = lookup_symbol<IndexatorSymbol>(*nodeRef);
+	IndexatorSymbol* symbol = lookup_symbol<IndexatorSymbol>(node);
 	if (symbol == nullptr)
 	{
-		symbol = m_factory.create_indexator(*nodeRef, get_declaration_parent());
+		symbol = m_factory.create_indexator(node, get_declaration_parent());
 		declare(symbol);
 	}
 
@@ -812,8 +803,7 @@ void DeclarationCollector::visit_indexator_declaration(const IndexatorDeclaratio
 
 void DeclarationCollector::visit_accessor_declaration(const AccessorDeclarationSyntax* node)
 {
-	std::optional<const AccessorDeclarationSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return;
 
 	const SyntaxNode* parentNode = node->get_parent();
@@ -841,17 +831,17 @@ void DeclarationCollector::visit_accessor_declaration(const AccessorDeclarationS
 	if (is_interface_scope(propertySymbol->get_parent()) && (node->get_body() != nullptr))
 		get_diagnostics().report_error(node->get_location(), L"Accessor should not have a Body, as it's declared inside interface");
 
-	AccessorSymbol* symbol = lookup_symbol<AccessorSymbol>(*nodeRef);
+	AccessorSymbol* symbol = lookup_symbol<AccessorSymbol>(node);
 	if (symbol == nullptr)
 	{
-		symbol = m_factory.create_accessor(*nodeRef, propertySymbol);
+		symbol = m_factory.create_accessor(node, propertySymbol);
 		declare(symbol);
 
 		if ((symbol->get_parent() == nullptr))
 			get_diagnostics().report_error(node->get_location(), L"Cannot resolve Accessors' owner Type");
 	}
 
-	if (!(node->get_body() == nullptr))
+	if (node->get_body() != nullptr)
 	{
 		push_scope(symbol);
 		node->get_body()->accept(*this);
@@ -861,14 +851,13 @@ void DeclarationCollector::visit_accessor_declaration(const AccessorDeclarationS
 
 void DeclarationCollector::visit_variable_statement(const VariableStatementSyntax* node)
 {
-	std::optional<const VariableStatementSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return;
 
-	VariableSymbol* symbol = lookup_symbol<VariableSymbol>(*nodeRef);
+	VariableSymbol* symbol = lookup_symbol<VariableSymbol>(node);
 	if (symbol == nullptr)
 	{
-		symbol = m_factory.create_variable(*nodeRef, get_owner_symbol());
+		symbol = m_factory.create_variable(node, get_owner_symbol());
 		declare(symbol);
 	}
 
@@ -882,13 +871,12 @@ void DeclarationCollector::visit_variable_statement(const VariableStatementSynta
 
 void DeclarationCollector::visit_for_in_statement(const ForInStatementSyntax* node)
 {
-	std::optional<const ForInStatementSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return;
 
-	VariableSymbol* symbol = lookup_symbol<VariableSymbol>(*nodeRef);
+	VariableSymbol* symbol = lookup_symbol<VariableSymbol>(node);
 	if (symbol == nullptr)
-		symbol = m_factory.create_variable(*nodeRef, get_owner_symbol());
+		symbol = m_factory.create_variable(node, get_owner_symbol());
 
 	// the loop variable is scoped to the loop itself, so sibling loops may
 	// reuse the same identifier
@@ -941,8 +929,7 @@ void DeclarationCollector::visit_try_statement(const TryStatementSyntax* node)
 
 void DeclarationCollector::visit_lambda_expression(const LambdaExpressionSyntax* node)
 {
-	std::optional<const LambdaExpressionSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return;
 
 	SyntaxSymbol* owner = get_owner_symbol();
@@ -965,7 +952,7 @@ void DeclarationCollector::visit_lambda_expression(const LambdaExpressionSyntax*
 	}
 
 	DelegateTypeSymbol* delegateType = m_factory.create_delegate(anonymousMethod, owner);
-	get_symbol_table().bind_symbol<DelegateTypeSymbol>(*nodeRef, delegateType);
+	get_symbol_table().bind_symbol<DelegateTypeSymbol>(node, delegateType);
 
 	// the delegate signature mirrors the anonymous method; the method itself
 	// is bound to the parameters list node, so the expression binder can

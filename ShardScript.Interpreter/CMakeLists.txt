@@ -33,10 +33,9 @@ set_target_properties(ShardScript.Interpreter PROPERTIES OUTPUT_NAME "shard")
 
 if(ENABLE_ASAN)
 	if(MSVC)
-		target_compile_options(${PROJECT_NAME} PRIVATE /fsanitize=address)
-		target_link_options(${PROJECT_NAME} PRIVATE /fsanitize=address)
+		# the compile flag is set globally; clang-cl carries the runtime in the objects'
+		# directives, and lld-link has no /fsanitize switch (it would read it as a file)
 	else()
-		target_compile_options(${PROJECT_NAME} PRIVATE -fsanitize=address -fno-omit-frame-pointer)
 		target_link_options(${PROJECT_NAME} PRIVATE -fsanitize=address)
 	endif()
 endif()

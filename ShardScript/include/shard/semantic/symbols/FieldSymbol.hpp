@@ -18,6 +18,7 @@ namespace shard
 	{
 		StructSymbol* m_returnType = nullptr;
 		bool m_isEnumValue = false;
+		bool m_isWeak = false;
 		std::int64_t m_enumValue = 0;
 
 	public:
@@ -36,6 +37,9 @@ namespace shard
 
 		bool get_is_enum_value() const;
 		void set_is_enum_value(bool is_enum_value);
+
+		bool get_is_weak() const;
+		void set_is_weak(bool isWeak);
 
 		std::int64_t get_enum_value() const;
 		void set_enum_value(std::int64_t enum_value);

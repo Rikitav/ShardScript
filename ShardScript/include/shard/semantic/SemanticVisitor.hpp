@@ -52,9 +52,6 @@ namespace shard
 		template<typename T>
 		T* lookup_symbol(const SyntaxNode* node);
 
-		template<typename T>
-		std::optional<const T*> ref_from(const T* ptr);
-
 		virtual void declare(SyntaxSymbol* symbol);
 
 		virtual bool check_name_declared(std::wstring_view name);

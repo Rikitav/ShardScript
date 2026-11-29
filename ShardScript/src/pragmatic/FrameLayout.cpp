@@ -15,7 +15,11 @@ namespace
 	std::size_t inline_cell_bytes(const TypeShape* shape)
 	{
 		// a stack-placed reference shape embeds a cell for every non-reference,
-		// non-nullable field the value owns
+		// non-nullable field the value owns; each cell carries its own header.
+		// a native-layout payload stores its fields inline, so it needs none
+		if (shape->is_native_layout())
+			return 0;
+
 		std::size_t bytes = 0;
 		for (std::size_t i = 0; i < shape->get_slot_count(); ++i)
 		{
@@ -23,7 +27,7 @@ namespace
 			if (field.fieldShape == nullptr || field.fieldShape->is_reference() || field.isNullable)
 				continue;
 
-			bytes += gmt::align_up(field.fieldShape->get_size(), sizeof(void*));
+			bytes += OBJECT_HEADER_BYTES + gmt::align_up(field.fieldShape->get_size(), sizeof(void*));
 		}
 
 		return bytes;
@@ -31,7 +35,7 @@ namespace
 
 	std::size_t slot_data_bytes(const TypeShape* shape)
 	{
-		std::size_t bytes = gmt::align_up(shape->get_size(), sizeof(void*));
+		std::size_t bytes = OBJECT_HEADER_BYTES + gmt::align_up(shape->get_size(), sizeof(void*));
 		if (!shape->is_reference())
 			return bytes;
 
@@ -82,7 +86,10 @@ void FrameLayout::build_slot_plans() const
 			if (i < m_argumentShapes.size())
 				shape = m_argumentShapes[i];
 
-			StructSymbol* type = i < m_argumentTypes.size() ? m_argumentTypes[i] : nullptr;
+			StructSymbol* type = i < m_argumentTypes.size()
+				? m_argumentTypes[i]
+				: nullptr;
+			
 			// a missing receiver type is open by convention: the value carries its shape
 			isOpen = type == nullptr || type->get_kind() == SyntaxKind::TypeParameter;
 			isNullable = type != nullptr && type->get_kind() == SyntaxKind::NullableType;

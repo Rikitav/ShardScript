@@ -116,8 +116,8 @@ namespace shard
 		StructSymbol* analyze_object_expression(const ObjectExpressionSyntax* node);
 		StructSymbol* analyze_collection_expression(const CollectionExpressionSyntax* node);
 		StructSymbol* analyze_member_access_expression(const MemberAccessExpressionSyntax* node, StructSymbol* currentType);
-		StructSymbol* analyze_identifier_expression(SyntaxToken identifier, const SyntaxNode* node, std::optional<const SyntaxNode*> nodeRef);
-		StructSymbol* resolve_symbol_type(SyntaxSymbol* symbol, SyntaxToken identifier, const ExpressionSyntax* previous, StructSymbol* currentType, std::optional<const SyntaxNode*> nodeRef, TextLocation location);
+		StructSymbol* analyze_identifier_expression(SyntaxToken identifier, const SyntaxNode* node);
+		StructSymbol* resolve_symbol_type(SyntaxSymbol* symbol, SyntaxToken identifier, const ExpressionSyntax* previous, StructSymbol* currentType, const SyntaxNode* node, TextLocation location);
 		StructSymbol* analyze_property_access_expression(SyntaxToken identifier, bool assignmentContext, const SyntaxNode* callSite, const ExpressionSyntax* previous, PropertySymbol* property, StructSymbol* currentType);
 		StructSymbol* analyze_field_keyword_expression(const SyntaxNode* node);
 		StructSymbol* analyze_invokation_expression(const InvokationExpressionSyntax* node, StructSymbol* currentType);

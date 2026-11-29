@@ -12,7 +12,8 @@
 #include <shard/semantic/symbols/PropertySymbol.hpp>
 #include <shard/semantic/symbols/StructSymbol.hpp>
 
-#include <shard/pragmatic/EscapeAnalyzer.hpp>
+#include <shard/pragmatic/PlacementAnalyzer.hpp>
+#include <shard/pragmatic/SinkAnalyzer.hpp>
 #include <shard/pragmatic/LayoutGenerator.hpp>
 #include <shard/pragmatic/PragmaticModel.hpp>
 
@@ -76,9 +77,8 @@ namespace
 	protected:
 		void visit_interface_declaration(const InterfaceDeclarationSyntax* node) override
 		{
-			std::optional<const InterfaceDeclarationSyntax*> nodeRef = ref_from(node);
-			if (nodeRef.has_value())
-				assign_type_slots(lookup_symbol<InterfaceSymbol>(*nodeRef), m_pragmatic);
+			if (node != nullptr)
+				assign_type_slots(lookup_symbol<InterfaceSymbol>(node), m_pragmatic);
 
 			SyntaxVisitor::visit_interface_declaration(node);
 		}
@@ -98,8 +98,15 @@ void PragmaticAnalyzer::analyze(SyntaxTree& tree, SemanticModel& model, Pragmati
 	interface_slot_visitor slotVisitor(model, pragmatic, m_diagnostics);
 	slotVisitor.visit_syntax_tree(tree);
 
-	EscapeAnalyzer escapeAnalyzer(model, pragmatic, m_diagnostics);
-	escapeAnalyzer.analyze(tree);
+	// infer where each receiver, parameter and result may be retained; managed
+	// code is never annotated, native registrations supply the same shape as
+	// metadata because they have no body to analyze
+	SinkAnalyzer sinkAnalyzer(model, pragmatic, m_diagnostics);
+	sinkAnalyzer.analyze(tree);
+
+	// placement on the monotone lattice, driven by the inferred summaries
+	PlacementAnalyzer placementAnalyzer(model, pragmatic, m_diagnostics);
+	placementAnalyzer.analyze(tree);
 
 	LayoutGenerator layoutGenerator(model, pragmatic, m_diagnostics);
 	layoutGenerator.analyze(tree);

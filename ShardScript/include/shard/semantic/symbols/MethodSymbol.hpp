@@ -22,11 +22,10 @@ namespace shard
 
 	enum class CallingConvention
 	{
-		None,		// Unknown or unresolved calling convention. VM treats that as panic and halts immidietly
-		Managed,	// Managed bytecode calling convention. VM expects symbol to contain offset of starting opcode for th program
-		NativeSync,	// Native synchronous callback accepting FuncCallState
+		None,			// Unknown or unresolved calling convention. VM treats that as panic and halts immidietly
+		Managed,		// Managed bytecode calling convention. VM expects symbol to contain offset of starting opcode for th program
+		NativeSync,		// Native synchronous callback accepting FuncCallState
 		NativeAsync,	// Native asynchronous callback accepting AsyncFuncCallState
-		ShardDecl = NativeSync
 	};
 
 	class SHARD_API MethodSymbol : public MemberSymbol
@@ -41,7 +40,8 @@ namespace shard
 		bool m_isVirtual = false;
 		bool m_isAsync = false;
 
-		EscapeContract m_instanceEscapeContract = EscapeContract::Global;
+		EscapeContract m_instanceEscapeContract = EscapeContract::GLOBAL;
+		ReturnContract m_returnContract = ReturnContract::OPAQUE;
 
 		MethodEffectSummary m_effectSummary;
 		bool m_effectsComputed = false;
@@ -77,6 +77,9 @@ namespace shard
 
 		EscapeContract get_instance_escape_contract() const;
 		void set_instance_escape_contract(EscapeContract escapeContract);
+
+		ReturnContract get_return_contract() const;
+		void set_return_contract(ReturnContract returnContract);
 
 		MethodEffectSummary& get_effect_summary();
 		const MethodEffectSummary& get_effect_summary() const;

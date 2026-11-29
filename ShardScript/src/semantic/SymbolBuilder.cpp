@@ -70,6 +70,13 @@ SymbolBuilder<EnumSymbol> SymbolBuilder<NamespaceSymbol>::add_enum(std::wstring_
 	return builder;
 }
 
+SymbolBuilder<DelegateTypeSymbol> SymbolBuilder<NamespaceSymbol>::add_delegate(std::wstring_view name, StructSymbol* returnType, SymbolAccesibility access)
+{
+	SymbolBuilder<DelegateTypeSymbol> builder(*m_table, name, returnType, m_symbol);
+	builder.get()->set_accesibility(access);
+	return builder;
+}
+
 SymbolBuilder<NamespaceSymbol> SymbolBuilder<NamespaceSymbol>::add_namespace(std::wstring_view name)
 {
 	return SymbolBuilder<NamespaceSymbol>(*m_table, name, m_symbol);
@@ -131,6 +138,13 @@ SymbolBuilder<TypeParameterSymbol> SymbolBuilder<StructSymbol>::add_type_paramet
 	return SymbolBuilder<TypeParameterSymbol>(*m_table, name, m_symbol);
 }
 
+SymbolBuilder<DelegateTypeSymbol> SymbolBuilder<StructSymbol>::add_delegate(std::wstring_view name, StructSymbol* returnType, SymbolAccesibility access)
+{
+	SymbolBuilder<DelegateTypeSymbol> builder(*m_table, name, returnType, m_symbol);
+	builder.get()->set_accesibility(access);
+	return builder;
+}
+
 SymbolBuilder<OperatorSymbol> SymbolBuilder<StructSymbol>::add_operator(TokenType operatorToken, StructSymbol* returnType, SymbolLinking linking, SymbolAccesibility access)
 {
 	return SymbolBuilder<OperatorSymbol>(*m_table, operatorToken, returnType, linking, access, m_symbol);
@@ -150,6 +164,14 @@ SymbolBuilder<StructSymbol>& SymbolBuilder<StructSymbol>::implements(StructSymbo
 SymbolBuilder<StructSymbol>& SymbolBuilder<StructSymbol>::declare_global()
 {
 	m_table->get_root_namespace()->on_symbol_declared(m_symbol);
+	return *this;
+}
+
+SymbolBuilder<StructSymbol>& SymbolBuilder<StructSymbol>::set_native_layout(std::uint32_t byteSize)
+{
+	// recorded on the table, not on the symbol: the payload layout is the pragmatic
+	// layer's business and this is only the declaration it derives the shape from
+	m_table->declare_native_storage(m_symbol, byteSize);
 	return *this;
 }
 
@@ -228,6 +250,48 @@ SymbolBuilder<EnumSymbol>& SymbolBuilder<EnumSymbol>::add_value(std::wstring_vie
 {
 	FieldSymbol* field = m_factory.create_enum_field(name, m_symbol, m_symbol, value);
 	m_symbol->on_symbol_declared(field);
+	return *this;
+}
+
+// =========================================================================
+// DelegateTypeSymbol
+// =========================================================================
+
+SymbolBuilder<DelegateTypeSymbol>::SymbolBuilder(SymbolTable& table, std::wstring_view name, StructSymbol* returnType, SyntaxSymbol* parent)
+	: SymbolBuilderBase(table)
+{
+	m_symbol = m_factory.create_delegate(name, parent, returnType, {});
+	m_symbol->set_accesibility(ACS_PUBLIC);
+	m_symbol->set_return_type(returnType);
+
+	if (parent != nullptr)
+		parent->on_symbol_declared(m_symbol);
+}
+
+SymbolBuilder<DelegateTypeSymbol>::SymbolBuilder(CompilationContext& context, std::wstring_view name, StructSymbol* returnType, SyntaxSymbol* parent)
+	: SymbolBuilder(context.get_semantic_model().get_table(), name, returnType, parent) { }
+
+SymbolBuilder<DelegateTypeSymbol>& SymbolBuilder<DelegateTypeSymbol>::add_parameter(std::wstring_view name, StructSymbol* type)
+{
+	ParameterSymbol* parameter = m_factory.create_parameter(name, m_symbol, type, EscapeContract::GLOBAL);
+	m_symbol->on_symbol_declared(parameter);
+	return *this;
+}
+
+SymbolBuilder<TypeParameterSymbol> SymbolBuilder<DelegateTypeSymbol>::add_type_parameter(std::wstring_view name)
+{
+	return SymbolBuilder<TypeParameterSymbol>(*m_table, name, m_symbol);
+}
+
+SymbolBuilder<DelegateTypeSymbol>& SymbolBuilder<DelegateTypeSymbol>::set_is_async(bool value)
+{
+	m_symbol->set_is_async(value);
+	return *this;
+}
+
+SymbolBuilder<DelegateTypeSymbol>& SymbolBuilder<DelegateTypeSymbol>::declare_global()
+{
+	m_table->get_root_namespace()->on_symbol_declared(m_symbol);
 	return *this;
 }
 
@@ -382,6 +446,12 @@ SymbolBuilder<MethodSymbol>& SymbolBuilder<MethodSymbol>::set_instance_escape(Es
 	return *this;
 }
 
+SymbolBuilder<MethodSymbol>& SymbolBuilder<MethodSymbol>::set_return_escape(ReturnContract returnContract)
+{
+	m_symbol->set_return_contract(returnContract);
+	return *this;
+}
+
 SymbolBuilder<MethodSymbol>& SymbolBuilder<MethodSymbol>::promise_pure_function(bool value)
 {
 	apply_pure_promise(m_symbol, value);
@@ -416,7 +486,7 @@ SymbolBuilder<ConstructorSymbol>& SymbolBuilder<ConstructorSymbol>::set_callback
 	if (callback == nullptr)
 		throw std::invalid_argument("constructor callback cannot be null");
 
-	m_symbol->set_calling_convention(CallingConvention::ShardDecl);
+	m_symbol->set_calling_convention(CallingConvention::NativeSync);
 	m_symbol->set_function_pointer(reinterpret_cast<void*>(callback));
 	m_symbol->set_effects_computed(true);
 	return *this;
@@ -507,7 +577,7 @@ SymbolBuilder<OperatorSymbol>& SymbolBuilder<OperatorSymbol>::set_callback(FuncH
 	if (callback == nullptr)
 		throw std::invalid_argument("operator callback cannot be null");
 
-	m_symbol->set_calling_convention(CallingConvention::ShardDecl);
+	m_symbol->set_calling_convention(CallingConvention::NativeSync);
 	m_symbol->set_function_pointer(reinterpret_cast<void*>(callback));
 	m_symbol->set_effects_computed(true);
 	return *this;
@@ -561,6 +631,12 @@ SymbolBuilder<OperatorSymbol>& SymbolBuilder<OperatorSymbol>::set_instance_escap
 	return *this;
 }
 
+SymbolBuilder<OperatorSymbol>& SymbolBuilder<OperatorSymbol>::set_return_escape(ReturnContract returnContract)
+{
+	m_symbol->set_return_contract(returnContract);
+	return *this;
+}
+
 SymbolBuilder<OperatorSymbol>& SymbolBuilder<OperatorSymbol>::promise_pure_function(bool value)
 {
 	apply_pure_promise(m_symbol, value);
@@ -586,12 +662,11 @@ SymbolBuilder<PropertySymbol>::SymbolBuilder(CompilationContext& context, std::w
 
 SymbolBuilder<FieldSymbol> SymbolBuilder<PropertySymbol>::add_backing_field()
 {
-	const SyntaxSymbol* constParent = m_symbol->get_parent();
-	std::optional<SyntaxSymbol*> parent = m_table->get_arena().ref_from_ptr(const_cast<SyntaxSymbol*>(constParent));
+	SyntaxSymbol* parent = const_cast<SyntaxSymbol*>(m_symbol->get_parent());
+	FieldSymbol* field = m_factory.create_backing_field(m_symbol, parent);
 
-	FieldSymbol* field = m_factory.create_backing_field(m_symbol, parent.value_or(nullptr));
-	if (parent.has_value())
-		(*parent)->on_symbol_declared(field);
+	if (parent != nullptr)
+		parent->on_symbol_declared(field);
 
 	return SymbolBuilder<FieldSymbol>(*m_table, field);
 }
@@ -706,7 +781,7 @@ SymbolBuilder<AccessorSymbol>& SymbolBuilder<AccessorSymbol>::set_callback(FuncH
 	if (callback == nullptr)
 		throw std::invalid_argument("accessor callback cannot be null");
 
-	m_symbol->set_calling_convention(CallingConvention::ShardDecl);
+	m_symbol->set_calling_convention(CallingConvention::NativeSync);
 	m_symbol->set_function_pointer(reinterpret_cast<void*>(callback));
 	m_symbol->set_effects_computed(true);
 	return *this;
@@ -757,6 +832,12 @@ SymbolBuilder<AccessorSymbol>& SymbolBuilder<AccessorSymbol>::set_has_unknown_si
 SymbolBuilder<AccessorSymbol>& SymbolBuilder<AccessorSymbol>::set_instance_escape(EscapeContract escapeContract)
 {
 	m_symbol->set_instance_escape_contract(escapeContract);
+	return *this;
+}
+
+SymbolBuilder<AccessorSymbol>& SymbolBuilder<AccessorSymbol>::set_return_escape(ReturnContract returnContract)
+{
+	m_symbol->set_return_contract(returnContract);
 	return *this;
 }
 

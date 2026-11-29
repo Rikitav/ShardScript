@@ -330,7 +330,7 @@ void SourceParser::FromSourceProvider(SourceProvider& reader)
 TranslationUnitSyntax* SourceParser::read_compilation_unit(SourceProvider& reader)
 {
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto unit = arena.emplace<TranslationUnitSyntax>();
+	auto unit = arena.emplace_obj<TranslationUnitSyntax>();
 
 	gmt::inline_ref_vector<UsingDirectiveSyntax, 10> usings{};
 	gmt::inline_ref_vector<MemberDeclarationSyntax, 10> members{};
@@ -409,7 +409,7 @@ TranslationUnitSyntax* SourceParser::read_compilation_unit(SourceProvider& reade
 UsingDirectiveSyntax* SourceParser::read_using_directive(SourceProvider& reader, SyntaxNode* parent)
 {
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<UsingDirectiveSyntax>(parent);
+	auto syntax = arena.emplace_obj<UsingDirectiveSyntax>(parent);
 	syntax->set_using_keyword(expect(reader, TokenType::UsingKeyword, L"Expected 'using' keyword"));
 
 	gmt::inline_vector<SyntaxToken, 10> qualifier{};
@@ -449,7 +449,7 @@ UsingDirectiveSyntax* SourceParser::read_using_directive(SourceProvider& reader,
 NamespaceDirectiveSyntax* SourceParser::read_namespace_directive(SourceProvider& reader, SyntaxNode* parent)
 {
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<NamespaceDirectiveSyntax>(parent);
+	auto syntax = arena.emplace_obj<NamespaceDirectiveSyntax>(parent);
 	syntax->set_namespace_keyword(expect(reader, TokenType::NamespaceKeyword, L"Expected 'namespace' keyword"));
 
 	gmt::inline_vector<SyntaxToken, 10> qualifier{};
@@ -647,7 +647,7 @@ MemberDeclarationSyntax* SourceParser::read_member_declaration(SourceProvider& r
 StructDeclarationSyntax* SourceParser::read_struct_declaration(SourceProvider& reader, SyntaxNode* parent)
 {
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<StructDeclarationSyntax>(parent);
+	auto syntax = arena.emplace_obj<StructDeclarationSyntax>(parent);
 	RecoveryContext::Guard parseContext(*this, SyntaxKind::StructDeclaration);
 	syntax->set_declare_token(expect(reader, TokenType::StructKeyword, L"Expected 'struct' keyword"));
 
@@ -724,7 +724,7 @@ StructDeclarationSyntax* SourceParser::read_struct_declaration(SourceProvider& r
 InterfaceDeclarationSyntax* SourceParser::read_interface_declaration(SourceProvider& reader, SyntaxNode* parent)
 {
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<InterfaceDeclarationSyntax>(parent);
+	auto syntax = arena.emplace_obj<InterfaceDeclarationSyntax>(parent);
 	RecoveryContext::Guard parseContext(*this, SyntaxKind::InterfaceDeclaration);
 	syntax->set_declare_token(expect(reader, TokenType::InterfaceKeyword, L"Expected 'interface' keyword"));
 
@@ -794,7 +794,7 @@ InterfaceDeclarationSyntax* SourceParser::read_interface_declaration(SourceProvi
 EnumDeclarationSyntax* SourceParser::read_enum_declaration(SourceProvider& reader, SyntaxNode* parent)
 {
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<EnumDeclarationSyntax>(parent);
+	auto syntax = arena.emplace_obj<EnumDeclarationSyntax>(parent);
 	RecoveryContext::Guard parseContext(*this, SyntaxKind::EnumDeclaration);
 	syntax->set_declare_token(expect(reader, TokenType::EnumKeyword, L"Expected 'enum' keyword"));
 
@@ -912,7 +912,7 @@ EnumDeclarationSyntax* SourceParser::read_enum_declaration(SourceProvider& reade
 EnumFieldDeclarationSyntax* SourceParser::read_enum_field_declaration(SourceProvider& reader, SyntaxNode* parent)
 {
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<EnumFieldDeclarationSyntax>(parent);
+	auto syntax = arena.emplace_obj<EnumFieldDeclarationSyntax>(parent);
 	RecoveryContext::Guard parseContext(*this, SyntaxKind::EnumFieldDeclaration);
 
 	if (reader.can_consume() && reader.current().get_type() == TokenType::Identifier)
@@ -1018,7 +1018,7 @@ bool SourceParser::try_synchronize(SourceProvider& reader)
 FieldDeclarationSyntax* SourceParser::read_field_declaration(SourceProvider& reader, SyntaxNode* parent)
 {
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<FieldDeclarationSyntax>(parent);
+	auto syntax = arena.emplace_obj<FieldDeclarationSyntax>(parent);
 
 	// name: Type; / name: Type = expression;
 	syntax->set_identifier(reader.current());
@@ -1043,7 +1043,7 @@ FieldDeclarationSyntax* SourceParser::read_field_declaration(SourceProvider& rea
 PropertyDeclarationSyntax* SourceParser::read_property_declaration(SourceProvider& reader, SyntaxNode* parent)
 {
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<PropertyDeclarationSyntax>(parent);
+	auto syntax = arena.emplace_obj<PropertyDeclarationSyntax>(parent);
 
 	// name -> Type { get; set; } [= expression;]
 	syntax->set_identifier(reader.current());
@@ -1122,7 +1122,7 @@ PropertyDeclarationSyntax* SourceParser::read_property_declaration(SourceProvide
 IndexatorDeclarationSyntax* SourceParser::read_indexator_declaration(SourceProvider& reader, SyntaxNode* parent)
 {
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<IndexatorDeclarationSyntax>(parent);
+	auto syntax = arena.emplace_obj<IndexatorDeclarationSyntax>(parent);
 
 	// name[params] -> Type { get; set; }
 	syntax->set_identifier(reader.current());
@@ -1195,7 +1195,7 @@ IndexatorDeclarationSyntax* SourceParser::read_indexator_declaration(SourceProvi
 AccessorDeclarationSyntax* SourceParser::read_accessor_declaration(SourceProvider& reader, SyntaxNode* parent)
 {
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<AccessorDeclarationSyntax>(parent);
+	auto syntax = arena.emplace_obj<AccessorDeclarationSyntax>(parent);
 
 	// get; | get { ... } | get => expression;
 	TokenType type = reader.current().get_type();
@@ -1241,7 +1241,7 @@ AccessorDeclarationSyntax* SourceParser::read_accessor_declaration(SourceProvide
 ConstructorDeclarationSyntax* SourceParser::read_constructor_declaration(SourceProvider& reader, SyntaxNode* parent)
 {
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<ConstructorDeclarationSyntax>(parent);
+	auto syntax = arena.emplace_obj<ConstructorDeclarationSyntax>(parent);
 
 	// new(params); / new(params) { } / new(params) => expression;
 	syntax->set_declare_token(expect(reader, TokenType::NewKeyword, L"Expected 'new' keyword"));
@@ -1286,7 +1286,7 @@ ConstructorDeclarationSyntax* SourceParser::read_constructor_declaration(SourceP
 OperatorDeclarationSyntax* SourceParser::read_operator_declaration(SourceProvider& reader, SyntaxNode* parent)
 {
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<OperatorDeclarationSyntax>(parent);
+	auto syntax = arena.emplace_obj<OperatorDeclarationSyntax>(parent);
 
 	// operator +(other: Vector) -> Vector [; | { } | => expression;]
 	syntax->set_declare_token(expect(reader, TokenType::OperatorKeyword, L"Expected 'operator' keyword"));
@@ -1345,7 +1345,7 @@ OperatorDeclarationSyntax* SourceParser::read_operator_declaration(SourceProvide
 DelegateDeclarationSyntax* SourceParser::read_delegate_declaration(SourceProvider& reader, SyntaxNode* parent)
 {
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<DelegateDeclarationSyntax>(parent);
+	auto syntax = arena.emplace_obj<DelegateDeclarationSyntax>(parent);
 	syntax->set_declare_token(expect(reader, TokenType::DelegateKeyword, L"Expected 'delegate' keyword"));
 
 	if (try_match_identifier(reader, 5))
@@ -1383,7 +1383,7 @@ DelegateDeclarationSyntax* SourceParser::read_delegate_declaration(SourceProvide
 FunctionDeclarationSyntax* SourceParser::read_function_declaration(SourceProvider& reader, SyntaxNode* parent)
 {
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<FunctionDeclarationSyntax>(parent);
+	auto syntax = arena.emplace_obj<FunctionDeclarationSyntax>(parent);
 	syntax->set_declare_token(expect(reader, TokenType::FunctionKeyword, L"Expected 'func' keyword"));
 
 	if (try_match_identifier(reader, 5))
@@ -1445,7 +1445,7 @@ TypeSyntax* SourceParser::read_type(SourceProvider& reader, SyntaxNode* parent)
 	if (is_predefined_type(current.get_type()))
 	{
 		gmt::Arena& arena = m_syntaxTree.get_arena();
-		auto predefined = arena.emplace<PredefinedTypeSyntax>(parent);
+		auto predefined = arena.emplace_obj<PredefinedTypeSyntax>(parent);
 		predefined->set_type_token(current);
 
 		reader.consume();
@@ -1479,7 +1479,7 @@ TypeSyntax* SourceParser::read_type(SourceProvider& reader, SyntaxNode* parent)
 
 		if (reader.current().get_type() == TokenType::OpenSquare && reader.peek().get_type() == TokenType::CloseSquare)
 		{
-			auto arrayType = arena.emplace<ArrayTypeSyntax>(parent);
+			auto arrayType = arena.emplace_obj<ArrayTypeSyntax>(parent);
 			arrayType->set_underlaying_type(base);
 			arrayType->set_open_bracket(reader.current());
 
@@ -1491,7 +1491,7 @@ TypeSyntax* SourceParser::read_type(SourceProvider& reader, SyntaxNode* parent)
 		}
 		else if (reader.current().get_type() == TokenType::Question)
 		{
-			auto nullableType = arena.emplace<NullableTypeSyntax>(parent);
+			auto nullableType = arena.emplace_obj<NullableTypeSyntax>(parent);
 			nullableType->set_underlaying_type(base);
 			nullableType->set_question_token(reader.current());
 
@@ -1512,7 +1512,7 @@ TypeSyntax* SourceParser::read_identifier_name_type(SourceProvider& reader, Synt
 	gmt::Arena& arena = m_syntaxTree.get_arena();
 
 	// current is expected to be the identifier token
-	auto name = arena.emplace<IdentifierNameTypeSyntax>(parent);
+	auto name = arena.emplace_obj<IdentifierNameTypeSyntax>(parent);
 	name->set_identifier(reader.current());
 	reader.consume();
 
@@ -1528,7 +1528,7 @@ TypeSyntax* SourceParser::read_identifier_name_type(SourceProvider& reader, Synt
 			break;
 		}
 
-		auto qualified = arena.emplace<QualifiedNameTypeSyntax>(parent);
+		auto qualified = arena.emplace_obj<QualifiedNameTypeSyntax>(parent);
 		qualified->set_qualifier_token(reader.current());
 		qualified->set_left(identifier);
 		reader.consume();
@@ -1552,7 +1552,7 @@ TypeSyntax* SourceParser::read_identifier_name_type(SourceProvider& reader, Synt
 GenericTypeSyntax* SourceParser::read_generic_type(SourceProvider& reader, SyntaxNode* parent, TypeSyntax* underlayingType)
 {
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto generic = arena.emplace<GenericTypeSyntax>(parent);
+	auto generic = arena.emplace_obj<GenericTypeSyntax>(parent);
 	
 	generic->set_underlaying_type(underlayingType);
 	generic->set_type_arguments(read_type_arguments_list(reader, generic));
@@ -1620,7 +1620,7 @@ bool SourceParser::scan_generic_invokation(SourceProvider& reader)
 ParameterSyntax* SourceParser::read_parameter(SourceProvider& reader, SyntaxNode* parent)
 {
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<ParameterSyntax>(parent);
+	auto syntax = arena.emplace_obj<ParameterSyntax>(parent);
 
 	if (try_match_identifier(reader, 3))
 	{
@@ -1648,7 +1648,7 @@ ParametersListSyntax* SourceParser::read_method_parameters(SourceProvider& reade
 {
 	RecoveryContext::Guard parseContext(*this, SyntaxKind::ParametersList);
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<ParametersListSyntax>(parent);
+	auto syntax = arena.emplace_obj<ParametersListSyntax>(parent);
 	syntax->set_open_token(expect(reader, TokenType::OpenCurl, L"Expected '(' token"));
 
 	gmt::inline_ref_vector<ParameterSyntax, 4> parameters{};
@@ -1688,7 +1688,7 @@ ParametersListSyntax* SourceParser::read_indexer_parameters(SourceProvider& read
 {
 	RecoveryContext::Guard parseContext(*this, SyntaxKind::ParametersList);
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<ParametersListSyntax>(parent);
+	auto syntax = arena.emplace_obj<ParametersListSyntax>(parent);
 	syntax->set_open_token(expect(reader, TokenType::OpenSquare, L"Expected '[' token"));
 
 	gmt::inline_ref_vector<ParameterSyntax, 4> parameters{};
@@ -1727,7 +1727,7 @@ ParametersListSyntax* SourceParser::read_indexer_parameters(SourceProvider& read
 ParameterSyntax* SourceParser::read_lambda_parameter(SourceProvider& reader, SyntaxNode* parent)
 {
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<ParameterSyntax>(parent);
+	auto syntax = arena.emplace_obj<ParameterSyntax>(parent);
 
 	if (try_match_identifier(reader, 3))
 	{
@@ -1757,7 +1757,7 @@ ParametersListSyntax* SourceParser::read_lambda_parameters(SourceProvider& reade
 {
 	RecoveryContext::Guard parseContext(*this, SyntaxKind::ParametersList);
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<ParametersListSyntax>(parent);
+	auto syntax = arena.emplace_obj<ParametersListSyntax>(parent);
 	SyntaxToken openToken = expect(reader, TokenType::PipeOperator, L"Expected '|' token");
 	syntax->set_open_token(openToken);
 
@@ -1797,7 +1797,7 @@ ParametersListSyntax* SourceParser::read_lambda_parameters(SourceProvider& reade
 TypeParameterSyntax* SourceParser::read_type_parameter(SourceProvider& reader, SyntaxNode* parent)
 {
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<TypeParameterSyntax>(parent);
+	auto syntax = arena.emplace_obj<TypeParameterSyntax>(parent);
 
 	if (try_match_identifier(reader, 3))
 	{
@@ -1816,7 +1816,7 @@ TypeParametersListSyntax* SourceParser::read_generic_type_parameters(SourceProvi
 {
 	RecoveryContext::Guard parseContext(*this, SyntaxKind::TypeParametersList);
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<TypeParametersListSyntax>(parent);
+	auto syntax = arena.emplace_obj<TypeParametersListSyntax>(parent);
 	syntax->set_open_token(expect(reader, TokenType::LessOperator, L"Expected '<' token"));
 
 	gmt::inline_ref_vector<TypeParameterSyntax, 4> typeParameters{};
@@ -1855,7 +1855,7 @@ TypeParametersListSyntax* SourceParser::read_generic_type_parameters(SourceProvi
 ArgumentSyntax* SourceParser::read_argument(SourceProvider& reader, SyntaxNode* parent)
 {
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<ArgumentSyntax>(parent);
+	auto syntax = arena.emplace_obj<ArgumentSyntax>(parent);
 
 	syntax->set_expression(read_expression(reader, syntax));
 	if ((syntax->get_expression() == nullptr))
@@ -1868,7 +1868,7 @@ ArgumentsListSyntax* SourceParser::read_arguments_list(SourceProvider& reader, S
 {
 	RecoveryContext::Guard parseContext(*this, SyntaxKind::ArgumentsList);
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<ArgumentsListSyntax>(parent);
+	auto syntax = arena.emplace_obj<ArgumentsListSyntax>(parent);
 	syntax->set_open_token(expect(reader, TokenType::OpenCurl, L"Expected '(' token"));
 
 	gmt::inline_ref_vector<ArgumentSyntax, 4> arguments{};
@@ -1908,7 +1908,7 @@ TypeArgumentsListSyntax* SourceParser::read_type_arguments_list(SourceProvider& 
 {
 	RecoveryContext::Guard parseContext(*this, SyntaxKind::TypeArgumentsList);
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<TypeArgumentsListSyntax>(parent);
+	auto syntax = arena.emplace_obj<TypeArgumentsListSyntax>(parent);
 	syntax->set_open_token(expect(reader, TokenType::LessOperator, L"Expected '<' token"));
 
 	gmt::inline_ref_vector<TypeSyntax, 4> types{};
@@ -1948,7 +1948,7 @@ BaseTypesListSyntax* SourceParser::read_base_types(SourceProvider& reader, Synta
 {
 	RecoveryContext::Guard parseContext(*this, SyntaxKind::BaseTypesList);
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<BaseTypesListSyntax>(parent);
+	auto syntax = arena.emplace_obj<BaseTypesListSyntax>(parent);
 
 	gmt::inline_ref_vector<TypeSyntax, 4> baseTypes{};
 	while (reader.can_consume())
@@ -1975,7 +1975,7 @@ BaseTypesListSyntax* SourceParser::read_base_types(SourceProvider& reader, Synta
 WhereClauseSyntax* SourceParser::read_where_clause(SourceProvider& reader, SyntaxNode* parent)
 {
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<WhereClauseSyntax>(parent);
+	auto syntax = arena.emplace_obj<WhereClauseSyntax>(parent);
 	syntax->set_where_keyword(expect(reader, TokenType::WhereKeyword, L"Expected 'where' keyword"));
 
 	if (try_match_identifier(reader, 3))
@@ -2016,7 +2016,7 @@ WhereClausesListSyntax* SourceParser::read_where_clauses(SourceProvider& reader,
 {
 	RecoveryContext::Guard parseContext(*this, SyntaxKind::WhereClausesList);
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<WhereClausesListSyntax>(parent);
+	auto syntax = arena.emplace_obj<WhereClausesListSyntax>(parent);
 
 	gmt::inline_ref_vector<WhereClauseSyntax, 2> clauses{};
 	while (reader.can_consume() && reader.current().get_type() == TokenType::WhereKeyword)
@@ -2050,7 +2050,7 @@ StatementsBlockSyntax* SourceParser::read_statements_block(SourceProvider& reade
 {
 	RecoveryContext::Guard parseContext(*this, SyntaxKind::StatementsBlock);
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<StatementsBlockSyntax>(parent);
+	auto syntax = arena.emplace_obj<StatementsBlockSyntax>(parent);
 
 	++m_blockDepth;
 	if (m_blockDepth > max_block_depth)
@@ -2111,7 +2111,7 @@ StatementsBlockSyntax* SourceParser::read_statements_block(SourceProvider& reade
 ArrowClauseSyntax* SourceParser::read_arrow_clause(SourceProvider& reader, SyntaxNode* parent)
 {
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<ArrowClauseSyntax>(parent);
+	auto syntax = arena.emplace_obj<ArrowClauseSyntax>(parent);
 
 	syntax->set_arrow_token(reader.current());
 	reader.consume(); // consume '=>'
@@ -2132,7 +2132,7 @@ StatementSyntax* SourceParser::read_statement(SourceProvider& reader, SyntaxNode
 		{
 			// empty statement
 			gmt::Arena& arena = m_syntaxTree.get_arena();
-			auto syntax = arena.emplace<ExpressionStatementSyntax>(parent);
+			auto syntax = arena.emplace_obj<ExpressionStatementSyntax>(parent);
 			syntax->set_semicolon(reader.current());
 			reader.consume();
 			return syntax;
@@ -2195,7 +2195,7 @@ StatementSyntax* SourceParser::read_statement(SourceProvider& reader, SyntaxNode
 VariableStatementSyntax* SourceParser::read_variable_statement(SourceProvider& reader, SyntaxNode* parent)
 {
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<VariableStatementSyntax>(parent);
+	auto syntax = arena.emplace_obj<VariableStatementSyntax>(parent);
 
 	// current is the variable name, the caller confirmed ':' or ':=' via peek
 	syntax->set_identifier(reader.current());
@@ -2258,7 +2258,7 @@ StatementSyntax* SourceParser::read_defer(SourceProvider& reader, SyntaxNode* pa
 DeferStatementSyntax* SourceParser::read_defer_statement(SourceProvider& reader, SyntaxNode* parent)
 {
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<DeferStatementSyntax>(parent);
+	auto syntax = arena.emplace_obj<DeferStatementSyntax>(parent);
 
 	// defer expression;
 	syntax->set_defer_keyword(expect(reader, TokenType::DeferKeyword, L"Expected 'defer' keyword"));
@@ -2271,7 +2271,7 @@ DeferStatementSyntax* SourceParser::read_defer_statement(SourceProvider& reader,
 DeferBlockSyntax* SourceParser::read_defer_block(SourceProvider& reader, SyntaxNode* parent)
 {
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<DeferBlockSyntax>(parent);
+	auto syntax = arena.emplace_obj<DeferBlockSyntax>(parent);
 
 	// defer { statement1; statement2; }
 	syntax->set_defer_keyword(expect(reader, TokenType::DeferKeyword, L"Expected 'defer' keyword"));
@@ -2283,7 +2283,7 @@ DeferBlockSyntax* SourceParser::read_defer_block(SourceProvider& reader, SyntaxN
 DeferVariableSyntax* SourceParser::read_defer_variable(SourceProvider& reader, SyntaxNode* parent)
 {
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<DeferVariableSyntax>(parent);
+	auto syntax = arena.emplace_obj<DeferVariableSyntax>(parent);
 
 	// defer disposable: DisposableService = GetDisposable(); / defer disposable := GetDisposable();
 	syntax->set_defer_keyword(expect(reader, TokenType::DeferKeyword, L"Expected 'defer' keyword"));
@@ -2295,7 +2295,7 @@ DeferVariableSyntax* SourceParser::read_defer_variable(SourceProvider& reader, S
 ReturnStatementSyntax* SourceParser::read_return_statement(SourceProvider& reader, SyntaxNode* parent)
 {
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<ReturnStatementSyntax>(parent);
+	auto syntax = arena.emplace_obj<ReturnStatementSyntax>(parent);
 
 	// return expr; / return;
 	syntax->set_return_keyword(expect(reader, TokenType::ReturnKeyword, L"Expected 'return' keyword"));
@@ -2310,7 +2310,7 @@ ReturnStatementSyntax* SourceParser::read_return_statement(SourceProvider& reade
 BreakStatementSyntax* SourceParser::read_break_statement(SourceProvider& reader, SyntaxNode* parent)
 {
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<BreakStatementSyntax>(parent);
+	auto syntax = arena.emplace_obj<BreakStatementSyntax>(parent);
 
 	// break; / break tag;
 	syntax->set_break_keyword(expect(reader, TokenType::BreakKeyword, L"Expected 'break' keyword"));
@@ -2328,7 +2328,7 @@ BreakStatementSyntax* SourceParser::read_break_statement(SourceProvider& reader,
 ContinueStatementSyntax* SourceParser::read_continue_statement(SourceProvider& reader, SyntaxNode* parent)
 {
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<ContinueStatementSyntax>(parent);
+	auto syntax = arena.emplace_obj<ContinueStatementSyntax>(parent);
 
 	// continue; / continue tag;
 	syntax->set_continue_keyword(expect(reader, TokenType::ContinueKeyword, L"Expected 'continue' keyword"));
@@ -2370,13 +2370,13 @@ ConditionalClauseBaseSyntax* SourceParser::read_conditional_clause(SourceProvide
 
 		if (type == TokenType::IfKeyword)
 		{
-			auto syntax = arena.emplace<IfStatementSyntax>(parent);
+			auto syntax = arena.emplace_obj<IfStatementSyntax>(parent);
 			syntax->set_if_keyword(reader.current());
 			clause = syntax;
 		}
 		else
 		{
-			auto syntax = arena.emplace<UnlessStatementSyntax>(parent);
+			auto syntax = arena.emplace_obj<UnlessStatementSyntax>(parent);
 			syntax->set_unless_keyword(reader.current());
 			clause = syntax;
 		}
@@ -2400,7 +2400,7 @@ ConditionalClauseBaseSyntax* SourceParser::read_conditional_clause(SourceProvide
 		if (reader.current().get_type() == TokenType::IfKeyword || reader.current().get_type() == TokenType::UnlessKeyword)
 			return read_conditional_clause(reader, parent);
 
-		auto syntax = arena.emplace<ElseStatementSyntax>(parent);
+		auto syntax = arena.emplace_obj<ElseStatementSyntax>(parent);
 		syntax->set_else_keyword(elseKeyword);
 		syntax->set_block(read_statements_block(reader, syntax));
 		return syntax;
@@ -2413,7 +2413,7 @@ ConditionalClauseBaseSyntax* SourceParser::read_conditional_clause(SourceProvide
 ThrowStatementSyntax* SourceParser::read_throw_statement(SourceProvider& reader, SyntaxNode* parent)
 {
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<ThrowStatementSyntax>(parent);
+	auto syntax = arena.emplace_obj<ThrowStatementSyntax>(parent);
 
 	// throw expression; / throw;
 	syntax->set_throw_keyword(expect(reader, TokenType::ThrowKeyword, L"Expected 'throw' keyword"));
@@ -2428,7 +2428,7 @@ ThrowStatementSyntax* SourceParser::read_throw_statement(SourceProvider& reader,
 TryStatementSyntax* SourceParser::read_try_statement(SourceProvider& reader, SyntaxNode* parent)
 {
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<TryStatementSyntax>(parent);
+	auto syntax = arena.emplace_obj<TryStatementSyntax>(parent);
 
 	// try { } catch ex: Type { } catch Type { } catch { }
 	syntax->set_try_keyword(expect(reader, TokenType::TryKeyword, L"Expected 'try' keyword"));
@@ -2456,7 +2456,7 @@ TryStatementSyntax* SourceParser::read_try_statement(SourceProvider& reader, Syn
 CatchClauseSyntax* SourceParser::read_catch_clause(SourceProvider& reader, SyntaxNode* parent)
 {
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<CatchClauseSyntax>(parent);
+	auto syntax = arena.emplace_obj<CatchClauseSyntax>(parent);
 
 	// catch identifier: Type { } / catch Type { } / catch { }
 	syntax->set_catch_keyword(expect(reader, TokenType::CatchKeyword, L"Expected 'catch' keyword"));
@@ -2488,7 +2488,7 @@ CatchClauseSyntax* SourceParser::read_catch_clause(SourceProvider& reader, Synta
 WhileStatementSyntax* SourceParser::read_while_statement(SourceProvider& reader, SyntaxNode* parent)
 {
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<WhileStatementSyntax>(parent);
+	auto syntax = arena.emplace_obj<WhileStatementSyntax>(parent);
 
 	// while condition { }
 	syntax->set_while_keyword(expect(reader, TokenType::WhileKeyword, L"Expected 'while' keyword"));
@@ -2501,7 +2501,7 @@ WhileStatementSyntax* SourceParser::read_while_statement(SourceProvider& reader,
 UntilStatementSyntax* SourceParser::read_until_statement(SourceProvider& reader, SyntaxNode* parent)
 {
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<UntilStatementSyntax>(parent);
+	auto syntax = arena.emplace_obj<UntilStatementSyntax>(parent);
 
 	// until condition { }
 	syntax->set_until_keyword(expect(reader, TokenType::UntilKeyword, L"Expected 'until' keyword"));
@@ -2514,7 +2514,7 @@ UntilStatementSyntax* SourceParser::read_until_statement(SourceProvider& reader,
 ForInStatementSyntax* SourceParser::read_for_in_statement(SourceProvider& reader, SyntaxNode* parent)
 {
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<ForInStatementSyntax>(parent);
+	auto syntax = arena.emplace_obj<ForInStatementSyntax>(parent);
 
 	// for identifier in expression { }
 	syntax->set_for_keyword(expect(reader, TokenType::ForKeyword, L"Expected 'for' keyword"));
@@ -2539,7 +2539,7 @@ ForInStatementSyntax* SourceParser::read_for_in_statement(SourceProvider& reader
 ExpressionStatementSyntax* SourceParser::read_expression_statement(SourceProvider& reader, SyntaxNode* parent)
 {
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<ExpressionStatementSyntax>(parent);
+	auto syntax = arena.emplace_obj<ExpressionStatementSyntax>(parent);
 
 	syntax->set_expression(read_expression(reader, syntax));
 	if ((syntax->get_expression() == nullptr))
@@ -2595,7 +2595,7 @@ ExpressionSyntax* SourceParser::read_expression(SourceProvider& reader, SyntaxNo
 
 			if (operationType == TokenType::AsOperator)
 			{
-				auto cast = arena.emplace<CastExpressionSyntax>(parent);
+				auto cast = arena.emplace_obj<CastExpressionSyntax>(parent);
 				cast->set_operator_token(operation);
 				cast->set_expression(left);
 				cast->set_target_type(targetType);
@@ -2603,7 +2603,7 @@ ExpressionSyntax* SourceParser::read_expression(SourceProvider& reader, SyntaxNo
 			}
 			else
 			{
-				auto isExpression = arena.emplace<IsExpressionSyntax>(parent);
+				auto isExpression = arena.emplace_obj<IsExpressionSyntax>(parent);
 				isExpression->set_operator_token(operation);
 				isExpression->set_expression(left);
 				isExpression->set_target_type(targetType);
@@ -2622,7 +2622,7 @@ ExpressionSyntax* SourceParser::read_expression(SourceProvider& reader, SyntaxNo
 			if (right == nullptr)
 				break;
 
-			auto assignment = arena.emplace<BinaryExpressionSyntax>(parent);
+			auto assignment = arena.emplace_obj<BinaryExpressionSyntax>(parent);
 			assignment->set_left(left);
 			assignment->set_operator_token(operation);
 			assignment->set_right(right);
@@ -2645,7 +2645,7 @@ ExpressionSyntax* SourceParser::read_expression(SourceProvider& reader, SyntaxNo
 
 		if (operationType == TokenType::RangeOperator || operationType == TokenType::RangeInclusiveOperator)
 		{
-			auto range = arena.emplace<RangeExpressionSyntax>(parent);
+			auto range = arena.emplace_obj<RangeExpressionSyntax>(parent);
 			range->set_operator_token(operation);
 			range->set_left(left);
 			range->set_right(right);
@@ -2654,7 +2654,7 @@ ExpressionSyntax* SourceParser::read_expression(SourceProvider& reader, SyntaxNo
 			continue;
 		}
 
-		auto binary = arena.emplace<BinaryExpressionSyntax>(parent);
+		auto binary = arena.emplace_obj<BinaryExpressionSyntax>(parent);
 		binary->set_left(left);
 		binary->set_operator_token(operation);
 		binary->set_right(right);
@@ -2746,7 +2746,7 @@ ExpressionSyntax* SourceParser::read_operand(SourceProvider& reader, SyntaxNode*
 InvokationExpressionSyntax* SourceParser::read_invokation_expression(SourceProvider& reader, SyntaxNode* parent, ExpressionSyntax* previous, const SyntaxToken& identifier, const SyntaxToken& delimeter, TypeArgumentsListSyntax* typeArguments)
 {
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto invocation = arena.emplace<InvokationExpressionSyntax>(parent);
+	auto invocation = arena.emplace_obj<InvokationExpressionSyntax>(parent);
 
 	invocation->set_previous(previous);
 	invocation->set_identifier(identifier);
@@ -2759,7 +2759,7 @@ InvokationExpressionSyntax* SourceParser::read_invokation_expression(SourceProvi
 LiteralExpressionSyntax* SourceParser::read_literal_expression(SourceProvider& reader, SyntaxNode* parent)
 {
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<LiteralExpressionSyntax>(parent);
+	auto syntax = arena.emplace_obj<LiteralExpressionSyntax>(parent);
 
 	syntax->set_literal(reader.current());
 	reader.consume();
@@ -2770,7 +2770,7 @@ LiteralExpressionSyntax* SourceParser::read_literal_expression(SourceProvider& r
 DefaultExpressionSyntax* SourceParser::read_default_expression(SourceProvider& reader, SyntaxNode* parent)
 {
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<DefaultExpressionSyntax>(parent);
+	auto syntax = arena.emplace_obj<DefaultExpressionSyntax>(parent);
 
 	syntax->set_default_keyword(reader.current());
 	reader.consume();
@@ -2788,7 +2788,7 @@ DefaultExpressionSyntax* SourceParser::read_default_expression(SourceProvider& r
 UnaryExpressionSyntax* SourceParser::read_unary_expression(SourceProvider& reader, SyntaxNode* parent)
 {
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<UnaryExpressionSyntax>(parent);
+	auto syntax = arena.emplace_obj<UnaryExpressionSyntax>(parent);
 
 	syntax->set_operator_token(reader.current());
 	reader.consume();
@@ -2801,7 +2801,7 @@ UnaryExpressionSyntax* SourceParser::read_unary_expression(SourceProvider& reade
 AwaitExpressionSyntax* SourceParser::read_await_expression(SourceProvider& reader, SyntaxNode* parent)
 {
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<AwaitExpressionSyntax>(parent);
+	auto syntax = arena.emplace_obj<AwaitExpressionSyntax>(parent);
 
 	syntax->set_await_keyword(reader.current());
 	reader.consume();
@@ -2814,7 +2814,7 @@ AwaitExpressionSyntax* SourceParser::read_await_expression(SourceProvider& reade
 IfExpressionSyntax* SourceParser::read_if_expression(SourceProvider& reader, SyntaxNode* parent)
 {
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<IfExpressionSyntax>(parent);
+	auto syntax = arena.emplace_obj<IfExpressionSyntax>(parent);
 
 	syntax->set_if_keyword(reader.current());
 	reader.consume(); // consume 'if'
@@ -2836,7 +2836,7 @@ IfExpressionSyntax* SourceParser::read_if_expression(SourceProvider& reader, Syn
 CollectionExpressionSyntax* SourceParser::read_collection_expression(SourceProvider& reader, SyntaxNode* parent)
 {
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<CollectionExpressionSyntax>(parent);
+	auto syntax = arena.emplace_obj<CollectionExpressionSyntax>(parent);
 	syntax->set_open_bracket(expect(reader, TokenType::OpenSquare, L"Expected '['"));
 
 	gmt::inline_ref_vector<ExpressionSyntax, 8> values{};
@@ -2875,7 +2875,7 @@ CollectionExpressionSyntax* SourceParser::read_collection_expression(SourceProvi
 ObjectExpressionSyntax* SourceParser::read_object_expression(SourceProvider& reader, SyntaxNode* parent)
 {
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<ObjectExpressionSyntax>(parent);
+	auto syntax = arena.emplace_obj<ObjectExpressionSyntax>(parent);
 
 	syntax->set_new_token(expect(reader, TokenType::NewKeyword, L"Expected 'new' keyword"));
 	syntax->set_type(read_type(reader, syntax));
@@ -2904,7 +2904,7 @@ ObjectExpressionSyntax* SourceParser::read_object_expression(SourceProvider& rea
 LambdaExpressionSyntax* SourceParser::read_lambda_expression(SourceProvider& reader, SyntaxNode* parent)
 {
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<LambdaExpressionSyntax>(parent);
+	auto syntax = arena.emplace_obj<LambdaExpressionSyntax>(parent);
 
 	syntax->set_parameters(read_lambda_parameters(reader, syntax));
 
@@ -2979,7 +2979,7 @@ ExpressionSyntax* SourceParser::read_linked_expression(SourceProvider& reader, S
 				}
 				else
 				{
-					auto memberAccess = arena.emplace<MemberAccessExpressionSyntax>(parent);
+					auto memberAccess = arena.emplace_obj<MemberAccessExpressionSyntax>(parent);
 					memberAccess->set_previous(expression);
 					memberAccess->set_delimeter_token(delimeter);
 					memberAccess->set_identifier(memberName);
@@ -3032,7 +3032,7 @@ ExpressionSyntax* SourceParser::read_linked_expression(SourceProvider& reader, S
 
 			case TokenType::OpenSquare: // indexer access 'a[i]'
 			{
-				auto indexator = arena.emplace<IndexatorExpressionSyntax>(parent);
+				auto indexator = arena.emplace_obj<IndexatorExpressionSyntax>(parent);
 				indexator->set_previous(expression);
 				indexator->set_delimeter_token(reader.current());
 				indexator->set_arguments(read_indexer_arguments_list(reader, indexator));
@@ -3044,7 +3044,7 @@ ExpressionSyntax* SourceParser::read_linked_expression(SourceProvider& reader, S
 			case TokenType::IncrementOperator:
 			case TokenType::DecrementOperator: // postfix 'a++' / 'a--'
 			{
-				auto unary = arena.emplace<UnaryExpressionSyntax>(parent);
+				auto unary = arena.emplace_obj<UnaryExpressionSyntax>(parent);
 				unary->set_operand(expression);
 				unary->set_operator_token(reader.current());
 				unary->set_is_postfix(true);
@@ -3066,7 +3066,7 @@ ArgumentsListSyntax* SourceParser::read_indexer_arguments_list(SourceProvider& r
 {
 	RecoveryContext::Guard parseContext(*this, SyntaxKind::ArgumentsList);
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<ArgumentsListSyntax>(parent);
+	auto syntax = arena.emplace_obj<ArgumentsListSyntax>(parent);
 	syntax->set_open_token(expect(reader, TokenType::OpenSquare, L"Expected '[' token"));
 
 	gmt::inline_ref_vector<ArgumentSyntax, 4> arguments{};
@@ -3105,7 +3105,7 @@ ArgumentsListSyntax* SourceParser::read_indexer_arguments_list(SourceProvider& r
 AttributeSyntax* SourceParser::read_attribute(SourceProvider& reader, SyntaxNode* parent)
 {
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<AttributeSyntax>(parent);
+	auto syntax = arena.emplace_obj<AttributeSyntax>(parent);
 	syntax->set_open_bracket(expect(reader, TokenType::OpenSquare, L"Expected '['"));
 	syntax->set_name(expect(reader, TokenType::Identifier, L"Expected attribute name"));
 
@@ -3157,7 +3157,7 @@ AttributesListSyntax* SourceParser::read_attributes_list(SourceProvider& reader,
 		return nullptr;
 
 	gmt::Arena& arena = m_syntaxTree.get_arena();
-	auto syntax = arena.emplace<AttributesListSyntax>(parent);
+	auto syntax = arena.emplace_obj<AttributesListSyntax>(parent);
 
 	gmt::inline_ref_vector<AttributeSyntax, 5> attributes{};
 	while (reader.can_consume() && reader.current().get_type() == TokenType::OpenSquare)
@@ -3177,6 +3177,7 @@ static std::pair<int, uint32_t> get_modifier_meta(TokenType type) noexcept
 		case TokenType::InternalKeyword:  return { 1, 1u << 3 };
 		case TokenType::StaticKeyword:    return { 2, 1u << 4 };
 		case TokenType::AsyncKeyword:     return { 3, 1u << 5 };
+		case TokenType::WeakKeyword:      return { 4, 1u << 6 };
 		default:                          return { 0, 0 };
 	}
 };

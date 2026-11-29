@@ -1,0 +1,94 @@
+using stdio;
+
+// Every function below stores or forwards a parameter without annotating it.
+// The compiler infers retention from the body and places each caller value
+// accordingly; the source never names a memory strategy.
+
+struct Node
+{
+    Value: int;
+}
+
+struct Holder
+{
+    public Slot: Node?;
+    public Label: string;
+}
+
+struct Registry
+{
+    public static Root: Node?;
+}
+
+// keeps the parameter in the caller's object
+func Keep(holder: Holder, source: Node) -> void
+{
+    holder.Slot = source;
+}
+
+func KeepString(holder: Holder, text: string) -> void
+{
+    holder.Label = text;
+}
+
+// only reads: the caller's value can stay in its frame
+func Peek(source: Node) -> int
+{
+    return source.Value;
+}
+
+// forwards a value onward without retaining it
+func Forward(source: Node) -> int
+{
+    return Peek(source);
+}
+
+// stores into its own receiver
+struct Bag
+{
+    public Slot: Node?;
+
+    public func Bind(source: Node) -> void
+    {
+        this.Slot = source;
+    }
+}
+
+func PassOn(holder: Holder, source: Node) -> void
+{
+    Keep(holder, source);
+}
+
+// reaches a static slot, so the caller's value has to outlive the frame
+func Leak(source: Node) -> void
+{
+    Registry.Root = source;
+}
+
+public static func Main() -> void
+{
+    node: Node = new Node();
+    node.Value = 3;
+    holder: Holder = new Holder();
+
+    println(Peek(node));
+    println(Forward(node));
+
+    Keep(holder, node);
+    PassOn(holder, node);
+    KeepString(holder, "label");
+
+    bag: Bag = new Bag();
+    bag.Bind(node);
+
+    slot: Node? = holder.Slot;
+    if (slot != null)
+    {
+        println(slot.Value);
+    }
+
+    // one escaping use raises the whole frame's placement of `node`
+    Leak(node);
+    println(Peek(node));
+    println(holder.Label);
+}

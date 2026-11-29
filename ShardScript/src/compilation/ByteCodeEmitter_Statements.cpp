@@ -31,13 +31,16 @@
 #include <shard/pragmatic/PragmaticModel.hpp>
 
 #include <shard/semantic/SemanticModel.hpp>
+#include <shard/semantic/StandardTypes.hpp>
 #include <shard/semantic/SymbolTable.hpp>
 #include <shard/semantic/symbols/AccessorSymbol.hpp>
 #include <shard/semantic/symbols/FieldSymbol.hpp>
 #include <shard/semantic/symbols/IndexatorSymbol.hpp>
+#include <shard/semantic/symbols/InterfaceSymbol.hpp>
 #include <shard/semantic/symbols/MethodSymbol.hpp>
 #include <shard/semantic/symbols/PropertySymbol.hpp>
 #include <shard/semantic/symbols/StructSymbol.hpp>
+#include <shard/semantic/symbols/TypeParameterSymbol.hpp>
 #include <shard/semantic/symbols/VariableSymbol.hpp>
 
 #include <gmt/Containers.hpp>
@@ -125,13 +128,14 @@ void ByteCodeEmitter::visit_expression_statement(const ExpressionStatementSyntax
 	if (node == nullptr || (node->get_expression() == nullptr))
 		return;
 
-	std::optional<const ExpressionSyntax*> expressionRef = ref_from(node->get_expression());
-	if (expressionRef.has_value() && (*expressionRef)->get_kind() == SyntaxKind::InvokationExpression)
-		m_discardedCalls.insert(*expressionRef);
+	const ExpressionSyntax* expressionRef = node->get_expression();
+	if (expressionRef != nullptr && expressionRef->get_kind() == SyntaxKind::InvokationExpression)
+		m_discardedCalls.insert(expressionRef);
 
 	node->get_expression()->accept(*this);
-
-	StructSymbol* type = expressionRef.has_value() ? get_model().get_expression_type(*expressionRef) : nullptr;
+	StructSymbol* type = expressionRef != nullptr
+		? get_model().get_expression_type(expressionRef)
+		: nullptr;
 
 	bool discardable = type != nullptr && type != get_symbol_table().get_void_primitive();
 	if (discardable)
@@ -146,12 +150,12 @@ void ByteCodeEmitter::visit_variable_statement(const VariableStatementSyntax* no
 	if (node == nullptr)
 		return;
 
-	std::optional<const VariableStatementSyntax*> nodeRef = ref_from(node);
-	VariableSymbol* symbol = nodeRef.has_value() ? lookup_symbol<VariableSymbol>(*nodeRef) : nullptr;
+	const VariableStatementSyntax* nodeRef = node;
+	VariableSymbol* symbol = nodeRef != nullptr ? lookup_symbol<VariableSymbol>(nodeRef) : nullptr;
 
 	if (symbol == nullptr)
 	{
-		if (!(node->get_expression() == nullptr))
+		if (node->get_expression() != nullptr)
 		{
 			emit_converted(node->get_expression());
 			eval_pop();
@@ -232,6 +236,20 @@ void ByteCodeEmitter::visit_return_statement(const ReturnStatementSyntax* node)
 		emit_converted(expression);
 
 	emit_all_defers();
+
+	// a value the callee built inside its own frame has to travel into the caller's
+	// buffer: returning its address would hand out storage the frame pool recycles
+	// the moment this call ends
+	if (!hasConversion && returns_frame_resident(expression))
+	{
+		m_encoder.emit_copy_return();
+
+		if (expression != nullptr)
+			eval_pop();
+
+		return;
+	}
+
 	m_encoder.emit_return();
 
 	if (expression != nullptr)
@@ -406,7 +424,7 @@ void ByteCodeEmitter::emit_range_cursor(const ExpressionSyntax* rangeExpression,
 	eval_push(sizeof(void*));
 	m_encoder.emit_load_local(lowerSlot);
 	eval_push(sizeof(std::int64_t));
-	m_encoder.emit_store_field(fromField);
+	m_encoder.emit_store_field(fromField, ByteCodeEncoder::FieldStoreKind::Scalar);
 	eval_pop(2);
 
 	m_encoder.emit_load_slot_addr(slot);
@@ -423,7 +441,7 @@ void ByteCodeEmitter::emit_range_cursor(const ExpressionSyntax* rangeExpression,
 		eval_pop();
 	}
 
-	m_encoder.emit_store_field(toField);
+	m_encoder.emit_store_field(toField, ByteCodeEncoder::FieldStoreKind::Scalar);
 	eval_pop(2);
 
 	m_encoder.emit_load_slot_addr(slot);
@@ -434,7 +452,7 @@ void ByteCodeEmitter::emit_range_cursor(const ExpressionSyntax* rangeExpression,
 	eval_push(sizeof(std::int64_t));
 	m_encoder.emit_math_sub();
 	eval_pop();
-	m_encoder.emit_store_field(currentField);
+	m_encoder.emit_store_field(currentField, ByteCodeEncoder::FieldStoreKind::Scalar);
 	eval_pop(2);
 }
 
@@ -443,11 +461,7 @@ void ByteCodeEmitter::visit_for_in_statement(const ForInStatementSyntax* node)
 	if (node == nullptr)
 		return;
 
-	std::optional<const ForInStatementSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
-		return;
-
-	VariableSymbol* loopVariable = lookup_symbol<VariableSymbol>(*nodeRef);
+	VariableSymbol* loopVariable = lookup_symbol<VariableSymbol>(node);
 	StructSymbol* loopVariableType = (loopVariable == nullptr) ? nullptr : loopVariable->get_type();
 
 	std::optional<std::uint16_t> loopSlot;
@@ -460,8 +474,8 @@ void ByteCodeEmitter::visit_for_in_statement(const ForInStatementSyntax* node)
 	if ((node->get_range_expression() == nullptr))
 		return;
 
-	std::optional<const ExpressionSyntax*> rangeRef = ref_from(node->get_range_expression());
-	StructSymbol* rangeType = rangeRef.has_value() ? get_model().get_expression_type(*rangeRef) : nullptr;
+	const ExpressionSyntax* rangeRef = node->get_range_expression();
+	StructSymbol* rangeType = rangeRef != nullptr ? get_model().get_expression_type(rangeRef) : nullptr;
 
 	SymbolTable& table = get_symbol_table();
 	bool isLazyRange = rangeType != nullptr && rangeType == table.get_standard_type(StandardTypes::RangeEnumerable);
@@ -531,7 +545,7 @@ void ByteCodeEmitter::visit_for_in_statement(const ForInStatementSyntax* node)
 		eval_push(sizeof(std::int64_t));
 		m_encoder.emit_math_add();
 		eval_pop();
-		m_encoder.emit_store_field(currentField);
+		m_encoder.emit_store_field(currentField, ByteCodeEncoder::FieldStoreKind::Scalar);
 		eval_pop(2);
 
 		m_encoder.emit_load_local(rangeSlot);
@@ -651,11 +665,11 @@ void ByteCodeEmitter::visit_break_statement(const BreakStatementSyntax* node)
 	if (m_loops.empty())
 		return;
 
-	if (node->get_tag().get_type() == TokenType::Identifier)
+	if (!node->get_tag().is_missing())
 	{
-		std::optional<const BreakStatementSyntax*> nodeRef = ref_from(node);
-		if (nodeRef.has_value())
-			unsupported(*nodeRef, L"labeled break");
+		if (node != nullptr)
+			unsupported(node, L"labeled break");
+		
 		return;
 	}
 
@@ -674,11 +688,11 @@ void ByteCodeEmitter::visit_continue_statement(const ContinueStatementSyntax* no
 	if (m_loops.empty())
 		return;
 
-	if (node->get_tag().get_type() == TokenType::Identifier)
+	if (!node->get_tag().is_missing())
 	{
-		std::optional<const ContinueStatementSyntax*> nodeRef = ref_from(node);
-		if (nodeRef.has_value())
-			unsupported(*nodeRef, L"labeled continue");
+		if (node != nullptr)
+			unsupported(node, L"labeled continue");
+
 		return;
 	}
 
@@ -757,8 +771,7 @@ void ByteCodeEmitter::visit_try_statement(const TryStatementSyntax* node)
 			eval_pop();
 		}
 
-		std::optional<const CatchClauseSyntax*> clauseNodeRef = ref_from(clause);
-		VariableSymbol* variable = clauseNodeRef.has_value() ? lookup_symbol<VariableSymbol>(*clauseNodeRef) : nullptr;
+		VariableSymbol* variable = lookup_symbol<VariableSymbol>(clause);
 
 		std::optional<std::uint16_t> slot;
 		if (variable != nullptr)
@@ -811,8 +824,10 @@ void ByteCodeEmitter::visit_defer_statement(const DeferStatementSyntax* node)
 	patch_jump(deferAt);
 	node->get_expression()->accept(*this);
 
-	std::optional<const ExpressionSyntax*> expressionRef = ref_from(node->get_expression());
-	StructSymbol* type = expressionRef.has_value() ? get_model().get_expression_type(*expressionRef) : nullptr;
+	const ExpressionSyntax* expressionRef = node->get_expression();
+	StructSymbol* type = expressionRef != nullptr
+		? get_model().get_expression_type(expressionRef)
+		: nullptr;
 
 	bool discardable = type != nullptr && type != get_symbol_table().get_void_primitive();
 	if (discardable)
@@ -833,6 +848,37 @@ void ByteCodeEmitter::visit_defer_block(const DeferBlockSyntax* node)
 	emit_defer_region(node->get_block());
 }
 
+MethodSymbol* ByteCodeEmitter::resolve_dispose_method(StructSymbol* type)
+{
+	SymbolTable& table = get_symbol_table();
+	InterfaceSymbol* disposable = static_cast<InterfaceSymbol*>(table.get_standard_type(StandardTypes::IDisposable));
+	MethodSymbol* interfaceDispose = static_cast<MethodSymbol*>(table.get_standard_type(StandardTypes::IDisposable_Dispose));
+	
+	if ((type == nullptr) || (disposable == nullptr) || (interfaceDispose == nullptr))
+		return nullptr;
+
+	// an interface-typed slot has no concrete implementation to name: the call has to be dispatched through the vtable
+	if ((type == disposable) || (type->get_kind() == SyntaxKind::InterfaceDeclaration))
+		return interfaceDispose;
+
+	// the same holds for a type parameter whose constraint promises the interface
+	if (type->get_kind() == SyntaxKind::TypeParameter)
+	{
+		for (StructSymbol* constraint : static_cast<TypeParameterSymbol*>(type)->get_constraints())
+		{
+			if (constraint == disposable)
+				return interfaceDispose;
+		}
+
+		return nullptr;
+	}
+
+	if (!get_model().type_implements_interface(type, disposable))
+		return nullptr;
+
+	return get_model().find_interface_implementation(type, interfaceDispose);
+}
+
 void ByteCodeEmitter::visit_defer_variable(const DeferVariableSyntax* node)
 {
 	if (node == nullptr || (node->get_variable() == nullptr))
@@ -840,26 +886,22 @@ void ByteCodeEmitter::visit_defer_variable(const DeferVariableSyntax* node)
 
 	visit_variable_statement(node->get_variable());
 
-	std::optional<const VariableStatementSyntax*> variableRef = ref_from(node->get_variable());
-	VariableSymbol* symbol = variableRef.has_value() ? lookup_symbol<VariableSymbol>(*variableRef) : nullptr;
+	const VariableStatementSyntax* variableRef = node->get_variable();
+	VariableSymbol* symbol = variableRef != nullptr
+		? lookup_symbol<VariableSymbol>(variableRef)
+		: nullptr;
+
 	if ((symbol == nullptr) || (symbol->get_type() == nullptr))
 		return;
 
-	MethodSymbol* dispose = nullptr;
-	for (MethodSymbol* candidate : symbol->get_type()->methods)
-	{
-		if ((candidate == nullptr) || candidate->get_name() != L"Dispose")
-			continue;
-
-		if (!candidate->get_parameters().empty())
-			continue;
-
-		dispose = candidate;
-		break;
-	}
-
+	MethodSymbol* dispose = resolve_dispose_method(symbol->get_type());
 	if (dispose == nullptr)
+	{
+		// nothing else would release the resource: the collector never runs a
+		// finalizer, so a defer that resolves to nothing would silently leak
+		get_diagnostics().report_error(node->get_defer_keyword(), L"'defer' on a variable requires a type that implements IDisposable");
 		return;
+	}
 
 	std::optional<std::uint16_t> slot = slot_of(symbol);
 	if (!slot.has_value())

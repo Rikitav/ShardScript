@@ -4,8 +4,8 @@ include("cmake/libuv.cmake")
 include("cmake/mimalloc.cmake")
 include("cmake/string-intern.cmake")
 
-file(GLOB_RECURSE SHARDSCRIPT_SOURCES "src/*.cpp")
-file(GLOB_RECURSE SHARDSCRIPT_HEADERS "include/*.hpp")
+file(GLOB_RECURSE SHARDSCRIPT_SOURCES CONFIGURE_DEPENDS "src/*.cpp")
+file(GLOB_RECURSE SHARDSCRIPT_HEADERS CONFIGURE_DEPENDS "include/*.hpp")
 
 add_library(${PROJECT_NAME} SHARED
     ${SHARDSCRIPT_SOURCES}

@@ -205,7 +205,10 @@
 #include <shard/pragmatic/PlacementVerdict.hpp>
 #include <shard/pragmatic/EscapeChannels.hpp>
 #include <shard/pragmatic/EscapeSummary.hpp>
-#include <shard/pragmatic/EscapeAnalyzer.hpp>
+#include <shard/pragmatic/SinkSet.hpp>
+#include <shard/pragmatic/SinkSummary.hpp>
+#include <shard/pragmatic/SinkAnalyzer.hpp>
+#include <shard/pragmatic/PlacementAnalyzer.hpp>
 #include <shard/pragmatic/TypeShape.hpp>
 #include <shard/pragmatic/TypeShapeCache.hpp>
 #include <shard/pragmatic/FrameLayout.hpp>

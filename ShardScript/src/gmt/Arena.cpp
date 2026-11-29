@@ -1,5 +1,6 @@
 #include <gmt/Arena.hpp>
 #include <gmt/Allocator.hpp>
+#include <gmt/Alignment.hpp>
 
 #include <algorithm>
 #include <mutex>
@@ -78,7 +79,27 @@ void Arena::grow(std::size_t required)
 	m_capacity += chunkSize;
 }
 
-void* Arena::resolve(std::size_t offset) const
+std::byte* Arena::emplace(std::size_t size, std::size_t alignment)
+{
+	std::size_t aligned = align_up(m_cursor, alignment);
+	if (aligned + size > m_capacity)
+	{
+		// the object must not straddle a chunk boundary: the tail of the
+		// previous chunk stays unused and the object lands in the new chunk
+		grow(m_capacity + size);
+		aligned = align_up(m_chunkBases.back(), alignment);
+	}
+
+	// the cursor only moves forward and grow() only appends chunks, so the
+	// new object always lands in the last chunk; resolve() is only needed
+	// for offsets that may belong to older chunks
+	std::byte* address = m_chunks.back() + (aligned - m_chunkBases.back());
+	m_cursor = aligned + size;
+
+	return address;
+}
+
+std::byte* Arena::resolve(std::size_t offset) const
 {
 	// chunk bases are sorted ascending and partition [0, capacity); the
 	// previous linear scan ran on every T*::operator-> and dominated

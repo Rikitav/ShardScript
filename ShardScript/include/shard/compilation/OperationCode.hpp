@@ -325,6 +325,7 @@ namespace shard
 
 		/// <summary>
 		/// Pops an object instance and a value, then stores the value into the instance's field at the given slot.
+		/// Generic form: the runtime inspects the field kind and the previous value.
 		/// <para>Includes 1 parameter :</para>
 		/// <para>> std::uint32_t Slot - zero-based field slot inside the instance's TypeShape.</para>
 		/// </summary>
@@ -551,6 +552,44 @@ namespace shard
 		/// Pops a pointer, raises InvalidOperationException if it is null, and pushes
 		/// the same pointer otherwise.
 		/// </summary>
-		ASSERT_NONNULL
+		ASSERT_NONNULL,
+
+		/// <summary>
+		/// Specialized field writes: the emitter proves the case so the dispatcher
+		/// runs no reference-counting probe the generic STOREFIELD would repeat.
+		/// <para>Each pops the value and the instance, like STOREFIELD.</para>
+		/// <para>Includes 1 parameter :</para>
+		/// <para>> std::uint32_t Slot - zero-based field slot inside the instance's TypeShape.</para>
+		/// </summary>
+
+		/// <summary>
+		/// Stores a scalar into the field's value cell; no reference count changes.
+		/// </summary>
+		SET_FIELD_SCALAR,
+
+		/// <summary>
+		/// First store into a reference field of a freshly created object: the
+		/// previous value is null, so only the incoming reference is counted.
+		/// </summary>
+		INIT_FIELD_PTR,
+
+		/// <summary>
+		/// Clears a reference field: nothing is counted, the outgoing value is released.
+		/// </summary>
+		SET_FIELD_NULL,
+
+		/// <summary>
+		/// Full write barrier: counts the incoming reference and releases the outgoing one.
+		/// </summary>
+		SET_FIELD_PTR,
+
+		/// <summary>
+		/// Returns a value the callee built inside its own frame: the body is copied
+		/// into the caller's return buffer, whose memory-state bits stay untouched,
+		/// and the copy's reference fields are counted. Completes the call exactly
+		/// like RETURN.
+		/// <para>Includes no additional parameters.</para>
+		/// </summary>
+		COPY_RETURN
 	};
 }

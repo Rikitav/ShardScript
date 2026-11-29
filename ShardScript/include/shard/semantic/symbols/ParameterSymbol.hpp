@@ -19,7 +19,7 @@ namespace shard
 	class SHARD_API ParameterSymbol : public SyntaxSymbol
 	{
 		StructSymbol* m_type = nullptr;
-		EscapeContract m_escapeContract = EscapeContract::Global;
+		EscapeContract m_escapeContract = EscapeContract::GLOBAL;
 
 	public:
 		ParameterSymbol(std::wstring_view name, SyntaxSymbol* parent);
@@ -38,5 +38,6 @@ namespace shard
 
 		EscapeContract get_escape_contract() const;
 		void set_escape_contract(EscapeContract escapeContract);
+
 	};
 }

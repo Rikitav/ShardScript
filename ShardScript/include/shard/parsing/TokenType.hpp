@@ -99,6 +99,7 @@ namespace shard
 		InternalKeyword,	  // internal
 		StaticKeyword,		  // static
 		AsyncKeyword,		  // async
+		WeakKeyword,	      // weak
 
 		// Property accessor keywords
 		GetKeyword,			  // get

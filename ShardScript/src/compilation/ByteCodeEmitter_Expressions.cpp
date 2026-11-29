@@ -113,50 +113,22 @@ namespace
 
 		void visit_member_access_expression(const MemberAccessExpressionSyntax* node) override
 		{
-			std::optional<const MemberAccessExpressionSyntax*> nodeRef = ref_from(node);
-			if (nodeRef.has_value())
-				check_bound(*nodeRef, node->get_previous());
-
+			check_bound(node, node->get_previous());
 			SyntaxVisitor::visit_member_access_expression(node);
 		}
 
 		void visit_identifier_name_type(const IdentifierNameTypeSyntax* node) override
 		{
-			std::optional<const IdentifierNameTypeSyntax*> nodeRef = ref_from(node);
-			if (nodeRef.has_value())
-				check_bound(*nodeRef, nullptr);
-
+			check_bound(node, nullptr);
 			SyntaxVisitor::visit_identifier_name_type(node);
 		}
 
 		void visit_invokation_expression(const InvokationExpressionSyntax* node) override
 		{
-			std::optional<const InvokationExpressionSyntax*> nodeRef = ref_from(node);
-			if (nodeRef.has_value())
-				check_bound(*nodeRef, node->get_previous());
-
+			check_bound(node, node->get_previous());
 			SyntaxVisitor::visit_invokation_expression(node);
 		}
 	};
-
-	std::int64_t parse_integer(std::wstring_view lexeme)
-	{
-		return std::wcstoll(gmt::wstring(lexeme).c_str(), nullptr, 0);
-	}
-
-	double parse_float(std::wstring_view lexeme)
-	{
-		return std::wcstod(gmt::wstring(lexeme).c_str(), nullptr);
-	}
-
-	wchar_t parse_char_literal(std::wstring_view lexeme)
-	{
-		// the lexer stores the literal content already unescaped, without quotes
-		if (lexeme.empty())
-			return L'\0';
-
-		return lexeme[0];
-	}
 
 	bool is_assignment_token(TokenType type)
 	{
@@ -217,7 +189,13 @@ void ByteCodeEmitter::visit_literal_expression(const LiteralExpressionSyntax* no
 
 		case TokenType::NumberLiteral:
 		{
-			m_encoder.emit_load_const_int64(parse_integer(literal.get_lexeme()));
+			std::int64_t value = 0;
+			LiteralSymbol* symbol = lookup_symbol<LiteralSymbol>(node);
+
+			if (symbol != nullptr)
+				value = symbol->get_integer_value();
+
+			m_encoder.emit_load_const_int64(value);
 			eval_push(sizeof(std::int64_t));
 			return;
 		}
@@ -227,13 +205,10 @@ void ByteCodeEmitter::visit_literal_expression(const LiteralExpressionSyntax* no
 			// the binder already parsed and validated the value locale-independently;
 			// re-parsing the lexeme here would be sensitive to the process locale
 			double value = 0.0;
-			std::optional<const LiteralExpressionSyntax*> nodeRef = ref_from(node);
-			LiteralSymbol* symbol = nodeRef.has_value() ? lookup_symbol<LiteralSymbol>(*nodeRef) : nullptr;
+			LiteralSymbol* symbol = lookup_symbol<LiteralSymbol>(node);
 
 			if (symbol != nullptr)
 				value = symbol->get_float_value();
-			else
-				value = parse_float(literal.get_lexeme());
 
 			m_encoder.emit_load_const_float64(value);
 			eval_push(sizeof(double));
@@ -242,7 +217,11 @@ void ByteCodeEmitter::visit_literal_expression(const LiteralExpressionSyntax* no
 
 		case TokenType::CharLiteral:
 		{
-			m_encoder.emit_load_const_char16(parse_char_literal(literal.get_lexeme()));
+			wchar_t value = L'\0';
+			if (!literal.get_lexeme().empty())
+				value = literal.get_lexeme()[0];
+
+			m_encoder.emit_load_const_char16(value);
 			eval_push(sizeof(wchar_t));
 			return;
 		}
@@ -625,25 +604,21 @@ void ByteCodeEmitter::visit_binary_expression(const BinaryExpressionSyntax* node
 		return;
 
 	TokenType op = node->get_operator_token().get_type();
-	std::optional<const BinaryExpressionSyntax*> nodeRef = ref_from(node);
-	if (nodeRef.has_value())
+	OperatorSymbol* overload = lookup_symbol<OperatorSymbol>(node);
+	if (overload != nullptr)
 	{
-		OperatorSymbol* overload = lookup_symbol<OperatorSymbol>(*nodeRef);
-		if (overload != nullptr)
-		{
-			StructSymbol* receiverType = owner_type_of(overload);
-			MethodSymbol* target = resolve_call_target(*nodeRef, overload, receiverType);
-			if (target == nullptr)
-				return;
-
-			node->get_right()->accept(*this);
-			node->get_left()->accept(*this);
-
-			emit_call_method(target);
-			eval_pop(2);
-			eval_push_type(target->get_return_type());
+		StructSymbol* receiverType = owner_type_of(overload);
+		MethodSymbol* target = resolve_call_target(node, overload, receiverType);
+		if (target == nullptr)
 			return;
-		}
+
+		node->get_right()->accept(*this);
+		node->get_left()->accept(*this);
+
+		emit_call_method(target);
+		eval_pop(2);
+		eval_push_type(target->get_return_type());
+		return;
 	}
 
 	if (is_assignment_token(op))
@@ -709,7 +684,7 @@ void ByteCodeEmitter::visit_binary_expression(const BinaryExpressionSyntax* node
 		{
 			if (!emit_arithmetic_op(op))
 			{
-				unsupported(*nodeRef, L"bitwise operators");
+				unsupported(node, L"bitwise operators");
 				m_encoder.emit_pop();
 				eval_pop();
 				return;
@@ -748,30 +723,25 @@ void ByteCodeEmitter::visit_unary_expression(const UnaryExpressionSyntax* node)
 		return;
 
 	TokenType op = node->get_operator_token().get_type();
-	std::optional<const UnaryExpressionSyntax*> nodeRef = ref_from(node);
-
 	if (op == TokenType::TryKeyword)
 	{
 		node->get_operand()->accept(*this);
 		return;
 	}
 
-	if (nodeRef.has_value())
+	OperatorSymbol* overload = lookup_symbol<OperatorSymbol>(node);
+	if (overload != nullptr)
 	{
-		OperatorSymbol* overload = lookup_symbol<OperatorSymbol>(*nodeRef);
-		if (overload != nullptr)
-		{
-			StructSymbol* receiverType = owner_type_of(overload);
-			MethodSymbol* target = resolve_call_target(*nodeRef, overload, receiverType);
-			if (target == nullptr)
-				return;
-
-			node->get_operand()->accept(*this);
-			emit_call_method(target);
-			eval_pop(1);
-			eval_push_type(target->get_return_type());
+		StructSymbol* receiverType = owner_type_of(overload);
+		MethodSymbol* target = resolve_call_target(node, overload, receiverType);
+		if (target == nullptr)
 			return;
-		}
+
+		node->get_operand()->accept(*this);
+		emit_call_method(target);
+		eval_pop(1);
+		eval_push_type(target->get_return_type());
+		return;
 	}
 
 	if (op == TokenType::NotOperator)
@@ -795,7 +765,7 @@ void ByteCodeEmitter::visit_unary_expression(const UnaryExpressionSyntax* node)
 
 		if (!is_identifier_target(operand))
 		{
-			unsupported(*nodeRef, L"increment of non-variable targets");
+			unsupported(node, L"increment of non-variable targets");
 			return;
 		}
 
@@ -807,7 +777,7 @@ void ByteCodeEmitter::visit_unary_expression(const UnaryExpressionSyntax* node)
 
 		if (!slot.has_value())
 		{
-			unsupported(*nodeRef, L"increment of non-variable targets");
+			unsupported(node, L"increment of non-variable targets");
 			return;
 		}
 
@@ -842,7 +812,7 @@ void ByteCodeEmitter::visit_unary_expression(const UnaryExpressionSyntax* node)
 		return;
 	}
 
-	unsupported(*nodeRef, L"this unary operator");
+	unsupported(node, L"this unary operator");
 }
 
 void ByteCodeEmitter::visit_member_access_expression(const MemberAccessExpressionSyntax* node)
@@ -850,19 +820,15 @@ void ByteCodeEmitter::visit_member_access_expression(const MemberAccessExpressio
 	if (node == nullptr)
 		return;
 
-	std::optional<const MemberAccessExpressionSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
-		return;
-
 	// only a binder-bound access operator makes this a dynamic access
-	SyntaxSymbol* bound = get_symbol_table().lookup_symbol(*nodeRef);
+	SyntaxSymbol* bound = get_symbol_table().lookup_symbol(node);
 	if (bound != nullptr && bound->get_kind() == SyntaxKind::OperatorDeclaration)
 	{
-		emit_dynamic_access(*nodeRef, node->get_previous(), node->get_identifier());
+		emit_dynamic_access(node, node->get_previous(), node->get_identifier());
 		return;
 	}
 
-	emit_identifier_load(*nodeRef, node->get_previous());
+	emit_identifier_load(node, node->get_previous());
 }
 
 void ByteCodeEmitter::visit_qualified_name_type(const QualifiedNameTypeSyntax* node)
@@ -881,11 +847,7 @@ void ByteCodeEmitter::visit_identifier_name_type(const IdentifierNameTypeSyntax*
 	if (node == nullptr)
 		return;
 
-	std::optional<const IdentifierNameTypeSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
-		return;
-
-	emit_identifier_load(*nodeRef, nullptr);
+	emit_identifier_load(node, nullptr);
 }
 
 bool ByteCodeEmitter::is_identifier_target(const ExpressionSyntax* expression)
@@ -1261,11 +1223,8 @@ MethodSymbol* ByteCodeEmitter::into_call_method(const ExpressionSyntax* expressi
 		return nullptr;
 
 	const InvokationExpressionSyntax* invokation = static_cast<const InvokationExpressionSyntax*>(expression);
-	std::optional<const InvokationExpressionSyntax*> invokationRef = ref_from(invokation);
-	if (!invokationRef.has_value())
-		return nullptr;
+	SyntaxSymbol* bound = get_symbol_table().lookup_symbol(invokation);
 
-	SyntaxSymbol* bound = get_symbol_table().lookup_symbol(*invokationRef);
 	if ((bound == nullptr) || !bound->is_method())
 		return nullptr;
 
@@ -1275,7 +1234,7 @@ MethodSymbol* ByteCodeEmitter::into_call_method(const ExpressionSyntax* expressi
 	if (!(invokation->get_previous() == nullptr))
 		receiverType = get_model().get_expression_type(invokation->get_previous());
 
-	method = resolve_call_target(*invokationRef, method, receiverType);
+	method = resolve_call_target(invokation, method, receiverType);
 	if (method == nullptr)
 		return nullptr;
 
@@ -1304,10 +1263,6 @@ void ByteCodeEmitter::visit_invokation_expression(const InvokationExpressionSynt
 	if (node == nullptr)
 		return;
 
-	std::optional<const InvokationExpressionSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
-		return;
-
 	// direct callee expression form: (callee)(arguments)
 	if (node->get_identifier().get_type() == TokenType::Unknown && !(node->get_previous() == nullptr))
 	{
@@ -1316,7 +1271,7 @@ void ByteCodeEmitter::visit_invokation_expression(const InvokationExpressionSynt
 
 		if (delegateType == nullptr)
 		{
-			unsupported(*nodeRef, L"invokation of a non-delegate expression");
+			unsupported(node, L"invokation of a non-delegate expression");
 			return;
 		}
 
@@ -1335,7 +1290,7 @@ void ByteCodeEmitter::visit_invokation_expression(const InvokationExpressionSynt
 		return;
 	}
 
-	SyntaxSymbol* bound = get_symbol_table().lookup_symbol(*nodeRef);
+	SyntaxSymbol* bound = get_symbol_table().lookup_symbol(node);
 	if (bound == nullptr)
 		return;
 
@@ -1347,7 +1302,7 @@ void ByteCodeEmitter::visit_invokation_expression(const InvokationExpressionSynt
 		if (!(node->get_previous() == nullptr))
 			receiverType = get_model().get_expression_type(node->get_previous());
 
-		method = resolve_call_target(*nodeRef, method, receiverType);
+		method = resolve_call_target(node, method, receiverType);
 		if (method == nullptr)
 			return;
 
@@ -1370,7 +1325,7 @@ void ByteCodeEmitter::visit_invokation_expression(const InvokationExpressionSynt
 
 	if (delegateType == nullptr)
 	{
-		unsupported(*nodeRef, L"this invokation shape");
+		unsupported(node, L"this invokation shape");
 		return;
 	}
 
@@ -1405,7 +1360,7 @@ void ByteCodeEmitter::visit_invokation_expression(const InvokationExpressionSynt
 		std::optional<std::uint16_t> slot = slot_of(bound);
 		if (!slot.has_value())
 		{
-			unsupported(*nodeRef, L"unresolved delegate callee");
+			unsupported(node, L"unresolved delegate callee");
 			return;
 		}
 
@@ -1429,22 +1384,18 @@ void ByteCodeEmitter::visit_indexator_expression(const IndexatorExpressionSyntax
 	if (node == nullptr)
 		return;
 
-	std::optional<const IndexatorExpressionSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
-		return;
-
-	IndexatorSymbol* indexator = lookup_symbol<IndexatorSymbol>(*nodeRef);
+	IndexatorSymbol* indexator = lookup_symbol<IndexatorSymbol>(node);
 	if (indexator != nullptr)
 	{
 		MethodSymbol* getter = indexator->get_getter();
 		if (getter == nullptr)
 		{
-			unsupported(*nodeRef, L"indexator without a getter");
+			unsupported(node, L"indexator without a getter");
 			return;
 		}
 
 		StructSymbol* receiverType = (node->get_previous() == nullptr) ? nullptr : get_model().get_expression_type(node->get_previous());
-		getter = resolve_call_target(*nodeRef, getter, receiverType);
+		getter = resolve_call_target(node, getter, receiverType);
 		if (getter == nullptr)
 			return;
 
@@ -1457,7 +1408,7 @@ void ByteCodeEmitter::visit_indexator_expression(const IndexatorExpressionSyntax
 			eval_push(sizeof(void*));
 		}
 
-		StructSymbol* valueType = get_model().get_expression_type(*nodeRef);
+		StructSymbol* valueType = get_model().get_expression_type(node);
 
 		emit_call_method(getter, ReturnSlotSentinel, valueType);
 
@@ -1598,11 +1549,7 @@ void ByteCodeEmitter::visit_await_expression(const AwaitExpressionSyntax* node)
 	m_encoder.emit_await();
 	eval_pop();
 
-	StructSymbol* resultType = nullptr;
-	std::optional<const AwaitExpressionSyntax*> nodeRef = ref_from(node);
-	if (nodeRef.has_value())
-		resultType = get_model().get_expression_type(*nodeRef);
-
+	StructSymbol* resultType = get_model().get_expression_type(node);
 	if (resultType != nullptr && resultType != get_symbol_table().get_void_primitive())
 		eval_push_type(resultType);
 }
@@ -1630,14 +1577,13 @@ void ByteCodeEmitter::visit_collection_expression(const CollectionExpressionSynt
 	if (node == nullptr)
 		return;
 
-	std::optional<const CollectionExpressionSyntax*> nodeRef = ref_from(node);
-	ArrayTypeSymbol* boundArray = nodeRef.has_value() ? lookup_symbol<ArrayTypeSymbol>(*nodeRef) : nullptr;
-
+	ArrayTypeSymbol* boundArray = lookup_symbol<ArrayTypeSymbol>(node);
 	StructSymbol* elementType = (boundArray == nullptr) ? nullptr : boundArray->get_underlaying_type();
+
 	elementType = substitute_type(elementType);
 	if (elementType == nullptr)
 	{
-		unsupported(*nodeRef, L"collection expression without a bound element type");
+		unsupported(node, L"collection expression without a bound element type");
 		return;
 	}
 
@@ -1657,17 +1603,13 @@ void ByteCodeEmitter::visit_object_creation_expression(const ObjectExpressionSyn
 	if (node == nullptr)
 		return;
 
-	std::optional<const ObjectExpressionSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
-		return;
-
 	// fixed-size array creation: new Type[size]
 	if (!(node->get_array_size() == nullptr))
 	{
-		ArrayTypeSymbol* arrayType = lookup_symbol<ArrayTypeSymbol>(*nodeRef);
+		ArrayTypeSymbol* arrayType = lookup_symbol<ArrayTypeSymbol>(node);
 		if (arrayType == nullptr)
 		{
-			unsupported(*nodeRef, L"array creation without a bound type");
+			unsupported(node, L"array creation without a bound type");
 			return;
 		}
 
@@ -1687,35 +1629,34 @@ void ByteCodeEmitter::visit_object_creation_expression(const ObjectExpressionSyn
 
 void ByteCodeEmitter::emit_object_construction(const ObjectExpressionSyntax* node, std::optional<std::uint16_t> directSlot)
 {
-	std::optional<const ObjectExpressionSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return;
 
-	SyntaxSymbol* boundSymbol = get_symbol_table().lookup_symbol(*nodeRef);
+	SyntaxSymbol* boundSymbol = get_symbol_table().lookup_symbol(node);
 	ConstructorSymbol* constructor = nullptr;
 	if (boundSymbol != nullptr && boundSymbol->get_kind() == SyntaxKind::ConstructorDeclaration)
 		constructor = static_cast<ConstructorSymbol*>(boundSymbol);
 
-	StructSymbol* type = get_model().get_expression_type(*nodeRef);
+	StructSymbol* type = get_model().get_expression_type(node);
 	if ((type == nullptr) && constructor != nullptr)
 		type = gmt::as<StructSymbol>(constructor->get_parent());
 
 	type = substitute_type(type);
 	if (type == nullptr)
 	{
-		unsupported(*nodeRef, L"object creation without a bound type");
+		unsupported(node, L"object creation without a bound type");
 		return;
 	}
 
 	MethodSymbol* constructorCall = nullptr;
 	if (constructor != nullptr)
 	{
-		constructorCall = resolve_call_target(*nodeRef, constructor, type);
+		constructorCall = resolve_call_target(node, constructor, type);
 		if (constructorCall == nullptr)
 			return;
 	}
 
-	PlacementVerdict verdict = site_verdict(*nodeRef);
+	PlacementVerdict verdict = site_verdict(node);
 	bool direct = directSlot.has_value() && verdict == PlacementVerdict::Stack;
 
 	if (verdict == PlacementVerdict::Stack)
@@ -1769,11 +1710,7 @@ void ByteCodeEmitter::visit_lambda_expression(const LambdaExpressionSyntax* node
 	if (node == nullptr)
 		return;
 
-	std::optional<const LambdaExpressionSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
-		return;
-
-	DelegateTypeSymbol* delegateType = lookup_symbol<DelegateTypeSymbol>(*nodeRef);
+	DelegateTypeSymbol* delegateType = lookup_symbol<DelegateTypeSymbol>(node);
 	if (delegateType == nullptr)
 		return;
 
@@ -1822,7 +1759,7 @@ void ByteCodeEmitter::visit_lambda_expression(const LambdaExpressionSyntax* node
 
 		if (typeParameterBound)
 		{
-			unsupported(*nodeRef, L"lambdas using type-parameter typed signatures or captures");
+			unsupported(node, L"lambdas using type-parameter typed signatures or captures");
 			return;
 		}
 	}
@@ -1833,18 +1770,18 @@ void ByteCodeEmitter::visit_lambda_expression(const LambdaExpressionSyntax* node
 
 	if (checker.get_captured())
 	{
-		unsupported(*nodeRef, L"capturing instance members");
+		unsupported(node, L"capturing instance members");
 		return;
 	}
 
-	m_pendingLambdaBodies.emplace_back(*nodeRef, anonymousMethod);
+	m_pendingLambdaBodies.emplace_back(node, anonymousMethod);
 
 	// construct the capture box and store the captured values into its fields
 	const gmt::vector<SyntaxSymbol*>* captures = m_pragmatic.get_lambda_captures(anonymousMethod);
 
 	// an in-place box lives in its own slot: nothing is materialized here, the
 	// trailing load hands out the slot address
-	const PlacementVerdict boxVerdict = site_verdict(*nodeRef);
+	const PlacementVerdict boxVerdict = site_verdict(node);
 	const bool stackBorn = boxVerdict == PlacementVerdict::Stack;
 	std::uint16_t boxSlot = allocate_temporary(captureBox, boxVerdict);
 
@@ -1868,7 +1805,7 @@ void ByteCodeEmitter::visit_lambda_expression(const LambdaExpressionSyntax* node
 
 			if (!capturedSlot.has_value() && (outerField == nullptr))
 			{
-				unsupported(*nodeRef, L"unresolvable lambda capture");
+				unsupported(node, L"unresolvable lambda capture");
 				return;
 			}
 
@@ -1904,5 +1841,6 @@ void ByteCodeEmitter::visit_lambda_expression(const LambdaExpressionSyntax* node
 		m_encoder.emit_load_slot_addr(boxSlot);
 	else
 		m_encoder.emit_load_local(boxSlot);
+
 	eval_push(sizeof(void*));
 }

@@ -44,26 +44,26 @@ void SymbolTable::resolve_equality()
 
 	// registered in the root namespace, which doubles as the extension surface:
 	// 'Equals(left, right)' and 'left.Equals(right)' both resolve
-	MethodSymbol* equals = m_arena.emplace<MethodSymbol>(L"Equals", m_rootNamespace);
-	equals->set_calling_convention(CallingConvention::ShardDecl);
+	MethodSymbol* equals = m_arena.emplace_obj<MethodSymbol>(L"Equals", m_rootNamespace);
+	equals->set_calling_convention(CallingConvention::NativeSync);
 	equals->set_function_pointer(reinterpret_cast<void*>(&equality_equals));
 	equals->set_return_type(m_boolean);
 	equals->set_linking(LINK_STATIC);
 	equals->set_accesibility(ACS_PUBLIC);
 	equals->set_effects_computed(true);
 
-	TypeParameterSymbol* key = m_arena.emplace<TypeParameterSymbol>(L"T", equals);
+	TypeParameterSymbol* key = m_arena.emplace_obj<TypeParameterSymbol>(L"T", equals);
 	equals->on_symbol_declared(key);
 
 	std::array<StructSymbol*, 1> arguments = { key };
 	GenericTypeSymbol* comparableOfT = find_or_create_generic_type(comparable, arguments);
 	key->add_constraint(comparableOfT);
 
-	ParameterSymbol* left = m_arena.emplace<ParameterSymbol>(L"left", equals);
+	ParameterSymbol* left = m_arena.emplace_obj<ParameterSymbol>(L"left", equals);
 	left->set_type(key);
 	equals->on_symbol_declared(left);
 
-	ParameterSymbol* right = m_arena.emplace<ParameterSymbol>(L"right", equals);
+	ParameterSymbol* right = m_arena.emplace_obj<ParameterSymbol>(L"right", equals);
 	right->set_type(key);
 	equals->on_symbol_declared(right);
 

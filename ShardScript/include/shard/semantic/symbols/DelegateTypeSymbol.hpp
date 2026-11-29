@@ -44,5 +44,7 @@ namespace shard
 
 		bool get_is_async() const;
 		void set_is_async(bool is_async);
+
+		void on_symbol_declared(SyntaxSymbol* symbol) override;
 	};
 }

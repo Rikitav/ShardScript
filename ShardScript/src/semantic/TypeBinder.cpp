@@ -364,8 +364,7 @@ void TypeBinder::visit_translation_unit(const TranslationUnitSyntax* node)
 
 void TypeBinder::visit_using_directive(const UsingDirectiveSyntax* node)
 {
-	std::optional<const UsingDirectiveSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return;
 
 	NamespaceSymbol* current = get_symbol_table().get_root_namespace();
@@ -381,19 +380,16 @@ void TypeBinder::visit_using_directive(const UsingDirectiveSyntax* node)
 		current = next;
 	}
 
-	if (nodeRef.has_value())
-		get_symbol_table().bind_symbol<NamespaceSymbol>(*nodeRef, current);
-
-	import_namespace(*nodeRef, current);
+	get_symbol_table().bind_symbol<NamespaceSymbol>(node, current);
+	import_namespace(node, current);
 }
 
 void TypeBinder::visit_struct_declaration(const StructDeclarationSyntax* node)
 {
-	std::optional<const StructDeclarationSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return;
 
-	StructSymbol* symbol = lookup_symbol<StructSymbol>(*nodeRef);
+	StructSymbol* symbol = lookup_symbol<StructSymbol>(node);
 	if (symbol == nullptr)
 		throw std::runtime_error("struct symbol not found");
 
@@ -493,11 +489,10 @@ void TypeBinder::validate_interface_conformance(StructSymbol* symbol, const Stru
 
 void TypeBinder::visit_interface_declaration(const InterfaceDeclarationSyntax* node)
 {
-	std::optional<const InterfaceDeclarationSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return;
 
-	InterfaceSymbol* symbol = lookup_symbol<InterfaceSymbol>(*nodeRef);
+	InterfaceSymbol* symbol = lookup_symbol<InterfaceSymbol>(node);
 	if (symbol == nullptr)
 		throw std::runtime_error("interface symbol not found");
 
@@ -523,11 +518,10 @@ void TypeBinder::visit_interface_declaration(const InterfaceDeclarationSyntax* n
 
 void TypeBinder::visit_delegate_declaration(const DelegateDeclarationSyntax* node)
 {
-	std::optional<const DelegateDeclarationSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return;
 
-	DelegateTypeSymbol* symbol = lookup_symbol<DelegateTypeSymbol>(*nodeRef);
+	DelegateTypeSymbol* symbol = lookup_symbol<DelegateTypeSymbol>(node);
 	if (symbol == nullptr)
 		throw std::runtime_error("delegate symbol not found");
 
@@ -547,11 +541,10 @@ void TypeBinder::visit_delegate_declaration(const DelegateDeclarationSyntax* nod
 
 void TypeBinder::visit_enum_declaration(const EnumDeclarationSyntax* node)
 {
-	std::optional<const EnumDeclarationSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return;
 
-	EnumSymbol* symbol = lookup_symbol<EnumSymbol>(*nodeRef);
+	EnumSymbol* symbol = lookup_symbol<EnumSymbol>(node);
 	if (symbol == nullptr)
 		throw std::runtime_error("enum symbol not found");
 
@@ -565,11 +558,10 @@ void TypeBinder::visit_enum_declaration(const EnumDeclarationSyntax* node)
 
 void TypeBinder::visit_constructor_declaration(const ConstructorDeclarationSyntax* node)
 {
-	std::optional<const ConstructorDeclarationSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return;
 
-	ConstructorSymbol* symbol = lookup_symbol<ConstructorSymbol>(*nodeRef);
+	ConstructorSymbol* symbol = lookup_symbol<ConstructorSymbol>(node);
 	if (symbol == nullptr)
 		throw std::runtime_error("constructor symbol not found");
 
@@ -586,11 +578,10 @@ void TypeBinder::visit_constructor_declaration(const ConstructorDeclarationSynta
 
 void TypeBinder::visit_function_declaration(const FunctionDeclarationSyntax* node)
 {
-	std::optional<const FunctionDeclarationSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return;
 
-	MethodSymbol* symbol = lookup_symbol<MethodSymbol>(*nodeRef);
+	MethodSymbol* symbol = lookup_symbol<MethodSymbol>(node);
 	if (symbol == nullptr)
 		throw std::runtime_error("method symbol not found");
 
@@ -615,11 +606,10 @@ void TypeBinder::visit_function_declaration(const FunctionDeclarationSyntax* nod
 
 void TypeBinder::visit_operator_declaration(const OperatorDeclarationSyntax* node)
 {
-	std::optional<const OperatorDeclarationSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return;
 
-	OperatorSymbol* symbol = lookup_symbol<OperatorSymbol>(*nodeRef);
+	OperatorSymbol* symbol = lookup_symbol<OperatorSymbol>(node);
 	if (symbol == nullptr)
 		throw std::runtime_error("operator symbol not found");
 
@@ -648,11 +638,10 @@ void TypeBinder::visit_operator_declaration(const OperatorDeclarationSyntax* nod
 
 void TypeBinder::visit_field_declaration(const FieldDeclarationSyntax* node)
 {
-	std::optional<const FieldDeclarationSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return;
 
-	FieldSymbol* symbol = lookup_symbol<FieldSymbol>(*nodeRef);
+	FieldSymbol* symbol = lookup_symbol<FieldSymbol>(node);
 	if (symbol == nullptr)
 		throw std::runtime_error("field symbol not found");
 
@@ -664,11 +653,10 @@ void TypeBinder::visit_field_declaration(const FieldDeclarationSyntax* node)
 
 void TypeBinder::visit_property_declaration(const PropertyDeclarationSyntax* node)
 {
-	std::optional<const PropertyDeclarationSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return;
 
-	PropertySymbol* symbol = lookup_symbol<PropertySymbol>(*nodeRef);
+	PropertySymbol* symbol = lookup_symbol<PropertySymbol>(node);
 	if (symbol == nullptr)
 		throw std::runtime_error("property symbol not found");
 
@@ -705,11 +693,10 @@ void TypeBinder::visit_property_declaration(const PropertyDeclarationSyntax* nod
 
 void TypeBinder::visit_indexator_declaration(const IndexatorDeclarationSyntax* node)
 {
-	std::optional<const IndexatorDeclarationSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return;
 
-	IndexatorSymbol* symbol = lookup_symbol<IndexatorSymbol>(*nodeRef);
+	IndexatorSymbol* symbol = lookup_symbol<IndexatorSymbol>(node);
 	if (symbol == nullptr)
 		throw std::runtime_error("indexator symbol not found");
 
@@ -739,11 +726,10 @@ void TypeBinder::visit_indexator_declaration(const IndexatorDeclarationSyntax* n
 
 void TypeBinder::visit_accessor_declaration(const AccessorDeclarationSyntax* node)
 {
-	std::optional<const AccessorDeclarationSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return;
 
-	AccessorSymbol* symbol = lookup_symbol<AccessorSymbol>(*nodeRef);
+	AccessorSymbol* symbol = lookup_symbol<AccessorSymbol>(node);
 	if (symbol == nullptr)
 		throw std::runtime_error("accessor symbol not found");
 
@@ -773,7 +759,7 @@ void TypeBinder::visit_accessor_declaration(const AccessorDeclarationSyntax* nod
 			symbol->set_return_type(property->get_return_type());
 	}
 
-	if (!(node->get_body() == nullptr))
+	if (node->get_body() != nullptr)
 	{
 		push_scope(symbol);
 		node->get_body()->accept(*this);
@@ -783,11 +769,10 @@ void TypeBinder::visit_accessor_declaration(const AccessorDeclarationSyntax* nod
 
 void TypeBinder::visit_variable_statement(const VariableStatementSyntax* node)
 {
-	std::optional<const VariableStatementSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return;
 
-	VariableSymbol* symbol = lookup_symbol<VariableSymbol>(*nodeRef);
+	VariableSymbol* symbol = lookup_symbol<VariableSymbol>(node);
 	if (symbol == nullptr)
 		throw std::runtime_error("variable symbol not found");
 
@@ -802,12 +787,13 @@ void TypeBinder::visit_try_statement(const TryStatementSyntax* node)
 	if (node == nullptr)
 		return;
 
-	if (!(node->get_try_block() == nullptr))
+	if (node->get_try_block() != nullptr)
 		node->get_try_block()->accept(*this);
 
 	for (CatchClauseSyntax* const& clause : node->get_catch_clauses())
 	{
-		StructSymbol* exceptionType = nullptr;		if (!(clause->get_exception_type() == nullptr))
+		StructSymbol* exceptionType = nullptr;
+		if (clause->get_exception_type() != nullptr)
 			exceptionType = resolve_type(clause->get_exception_type());
 
 		if (exceptionType != nullptr)
@@ -828,8 +814,7 @@ void TypeBinder::visit_try_statement(const TryStatementSyntax* node)
 
 void TypeBinder::visit_lambda_expression(const LambdaExpressionSyntax* node)
 {
-	std::optional<const LambdaExpressionSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return;
 
 	if ((node->get_parameters() == nullptr))
@@ -864,8 +849,7 @@ void TypeBinder::visit_lambda_expression(const LambdaExpressionSyntax* node)
 
 void TypeBinder::visit_object_creation_expression(const ObjectExpressionSyntax* node)
 {
-	std::optional<const ObjectExpressionSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return;
 
 	if ((node->get_type() == nullptr))
@@ -876,16 +860,15 @@ void TypeBinder::visit_object_creation_expression(const ObjectExpressionSyntax* 
 	bind_expression(node->get_array_size());
 	bind_arguments(node->get_arguments());
 
-	get_symbol_table().bind_symbol<StructSymbol>(*nodeRef, createdType);
+	get_symbol_table().bind_symbol<StructSymbol>(node, createdType);
 }
 
 void TypeBinder::visit_parameter(const ParameterSyntax* node)
 {
-	std::optional<const ParameterSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return;
 
-	ParameterSymbol* symbol = lookup_symbol<ParameterSymbol>(*nodeRef);
+	ParameterSymbol* symbol = lookup_symbol<ParameterSymbol>(node);
 	if (symbol == nullptr)
 		throw std::runtime_error("parameter symbol not found");
 
@@ -895,8 +878,7 @@ void TypeBinder::visit_parameter(const ParameterSyntax* node)
 
 void TypeBinder::visit_predefined_type(const PredefinedTypeSyntax* node)
 {
-	std::optional<const PredefinedTypeSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return;
 
 	SymbolTable& table = get_symbol_table();
@@ -932,13 +914,12 @@ void TypeBinder::visit_predefined_type(const PredefinedTypeSyntax* node)
 		return;
 	}
 
-	get_symbol_table().bind_symbol<StructSymbol>(*nodeRef, symbol);
+	get_symbol_table().bind_symbol<StructSymbol>(node, symbol);
 }
 
 void TypeBinder::visit_identifier_name_type(const IdentifierNameTypeSyntax* node)
 {
-	std::optional<const IdentifierNameTypeSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return;
 
 	const std::wstring_view name = node->get_identifier().get_lexeme();
@@ -954,7 +935,7 @@ void TypeBinder::visit_identifier_name_type(const IdentifierNameTypeSyntax* node
 
 		if (ownerType->type_parameters.empty())
 		{
-			get_symbol_table().bind_symbol<StructSymbol>(*nodeRef, ownerType);
+			get_symbol_table().bind_symbol<StructSymbol>(node, ownerType);
 			return;
 		}
 
@@ -963,7 +944,7 @@ void TypeBinder::visit_identifier_name_type(const IdentifierNameTypeSyntax* node
 			arguments.push_back(typeParameter);
 
 		GenericTypeSymbol* selfType = get_symbol_table().find_or_create_generic_type(ownerType, arguments.get_vector());
-		get_symbol_table().bind_symbol<StructSymbol>(*nodeRef, selfType);
+		get_symbol_table().bind_symbol<StructSymbol>(node, selfType);
 		return;
 	}
 
@@ -998,9 +979,9 @@ void TypeBinder::visit_identifier_name_type(const IdentifierNameTypeSyntax* node
 	if (symbol->get_kind() == SyntaxKind::TypeParameter)
 	{
 		TypeParameterSymbol* typeParameter = static_cast<TypeParameterSymbol*>(symbol);
-		get_symbol_table().bind_symbol<StructSymbol>(*nodeRef, typeParameter);
+		get_symbol_table().bind_symbol<StructSymbol>(node, typeParameter);
 
-		if (!is_symbol_accessible(typeParameter, get_symbol_table().lookup_node(typeParameter), *nodeRef))
+		if (!is_symbol_accessible(typeParameter, get_symbol_table().lookup_node(typeParameter), node))
 			get_diagnostics().report_error(node->get_location(), L"Symbol inaccessible");
 
 		return;
@@ -1013,9 +994,9 @@ void TypeBinder::visit_identifier_name_type(const IdentifierNameTypeSyntax* node
 	}
 
 	StructSymbol* typeSymbol = static_cast<StructSymbol*>(symbol);
-	get_symbol_table().bind_symbol<StructSymbol>(*nodeRef, typeSymbol);
+	get_symbol_table().bind_symbol<StructSymbol>(node, typeSymbol);
 
-	if (!is_symbol_accessible(typeSymbol, get_symbol_table().lookup_node(typeSymbol), *nodeRef))
+	if (!is_symbol_accessible(typeSymbol, get_symbol_table().lookup_node(typeSymbol), node))
 		get_diagnostics().report_error(node->get_location(), L"Symbol inaccessible");
 }
 
@@ -1045,8 +1026,7 @@ NamespaceSymbol* TypeBinder::resolve_namespace_type(const TypeSyntax* type)
 
 void TypeBinder::visit_qualified_name_type(const QualifiedNameTypeSyntax* node)
 {
-	std::optional<const QualifiedNameTypeSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return;
 
 	NamespaceSymbol* namespaceSymbol = resolve_namespace_type(node->get_left());
@@ -1064,7 +1044,7 @@ void TypeBinder::visit_qualified_name_type(const QualifiedNameTypeSyntax* node)
 		if (!member->is_type())
 			continue;
 
-		get_symbol_table().bind_symbol<StructSymbol>(*nodeRef, static_cast<StructSymbol*>(member));
+		get_symbol_table().bind_symbol<StructSymbol>(node, static_cast<StructSymbol*>(member));
 		return;
 	}
 
@@ -1082,8 +1062,8 @@ void TypeBinder::visit_qualified_name_type(const QualifiedNameTypeSyntax* node)
 				return;
 			}
 
-			get_symbol_table().bind_symbol<OperatorSymbol>(*nodeRef, op);
-			get_model().set_expression_type(*nodeRef, op->get_return_type());
+			get_symbol_table().bind_symbol<OperatorSymbol>(node, op);
+			get_model().set_expression_type(node, op->get_return_type());
 			return;
 		}
 	}
@@ -1093,8 +1073,7 @@ void TypeBinder::visit_qualified_name_type(const QualifiedNameTypeSyntax* node)
 
 void TypeBinder::visit_array_type(const ArrayTypeSyntax* node)
 {
-	std::optional<const ArrayTypeSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return;
 
 	StructSymbol* underlaying = resolve_type(node->get_underlaying_type());
@@ -1102,13 +1081,12 @@ void TypeBinder::visit_array_type(const ArrayTypeSyntax* node)
 		return;
 
 	// the registry makes every reoccurring 'int[]' share one symbol
-	m_factory.create_array_type(*nodeRef, underlaying);
+	m_factory.create_array_type(node, underlaying);
 }
 
 void TypeBinder::visit_nullable_type(const NullableTypeSyntax* node)
 {
-	std::optional<const NullableTypeSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return;
 
 	StructSymbol* underlaying = resolve_type(node->get_underlaying_type());
@@ -1121,7 +1099,7 @@ void TypeBinder::visit_nullable_type(const NullableTypeSyntax* node)
 	if (underlaying == get_symbol_table().get_void_primitive())
 		get_diagnostics().report_error(node->get_question_token().get_location(), L"Nullable of 'void' is not a valid type");
 
-	m_factory.create_nullable_type(*nodeRef, underlaying);
+	m_factory.create_nullable_type(node, underlaying);
 }
 
 void TypeBinder::visit_default_expression(const DefaultExpressionSyntax* node)
@@ -1135,8 +1113,7 @@ void TypeBinder::visit_default_expression(const DefaultExpressionSyntax* node)
 
 void TypeBinder::visit_generic_type(const GenericTypeSyntax* node)
 {
-	std::optional<const GenericTypeSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return;
 
 	StructSymbol* underlaying = resolve_type(node->get_underlaying_type());
@@ -1181,7 +1158,7 @@ void TypeBinder::visit_generic_type(const GenericTypeSyntax* node)
 	// Resolve fully before creation so the registry never sees partially substituted symbols.
 	// Refs are shared, so mutating one would corrupt every occurrence of the same shape.
 	GenericTypeSymbol* symbol = get_symbol_table().find_or_create_generic_type(underlaying, arguments.get_vector());
-	get_symbol_table().bind_symbol<StructSymbol>(*nodeRef, symbol);
+	get_symbol_table().bind_symbol<StructSymbol>(node, symbol);
 
 	for (std::size_t i = 0; i < argumentCount; ++i)
 	{

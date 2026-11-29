@@ -155,11 +155,13 @@ void DiagnosticsContext::report_error(const TextLocation& location, string_t des
 
 void DiagnosticsContext::report_warning(const SyntaxToken& token, const gmt::wstring& description)
 {
+	m_anyWarns = true;
 	m_diagnostics.push_back(Diagnostic(token, DiagnosticSeverity::Warning, description));
 }
 
 void DiagnosticsContext::report_warning(const SyntaxToken& token, string_t description)
 {
+	m_anyWarns = true;
 	m_diagnostics.push_back(Diagnostic(token, DiagnosticSeverity::Warning, description));
 }
 

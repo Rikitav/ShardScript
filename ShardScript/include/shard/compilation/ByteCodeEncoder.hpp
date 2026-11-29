@@ -97,7 +97,20 @@ namespace shard
 		void emit_alloc_heap(StructSymbol* type);
 		void emit_new_delegate(DelegateTypeSymbol* type, MethodSymbol* method);
 		void emit_load_field(std::uint32_t slot);
-		void emit_store_field(std::uint32_t slot);
+
+		// which specialized store the emitter proved for a field write; Generic
+		// keeps the runtime classification of the value and the field kind
+		enum class FieldStoreKind : std::uint8_t
+		{
+			Generic,
+			Scalar,
+			InitializeReference,
+			ClearReference,
+			Reference
+		};
+
+		void emit_store_field(std::uint32_t slot, FieldStoreKind kind = FieldStoreKind::Generic);
+		void emit_copy_return();
 
 		void emit_new_array(ArrayTypeSymbol* type);
 		void emit_new_array_dynamic(ArrayTypeSymbol* type);

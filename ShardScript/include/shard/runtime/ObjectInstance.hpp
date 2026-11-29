@@ -29,22 +29,31 @@ namespace shard
 		ObjectInstance();
 		ObjectInstance(const TypeShape* shape, std::byte* memory, GarbageCollector* collector = nullptr);
 
-		static ObjectInstance null();
+		static ObjectInstance null() { return ObjectInstance(nullptr, nullptr); }
 
-		bool is_null() const;
-
+		bool is_null() const { return m_memory == nullptr; }
 		friend bool operator==(const ObjectInstance& value, std::nullptr_t) noexcept { return value.is_null(); }
 		friend bool operator!=(const ObjectInstance& value, std::nullptr_t) noexcept { return !value.is_null(); }
 		friend bool operator==(std::nullptr_t, const ObjectInstance& value) noexcept { return value.is_null(); }
 		friend bool operator!=(std::nullptr_t, const ObjectInstance& value) noexcept { return !value.is_null(); }
-		const TypeShape* get_shape() const;
-		std::byte* get_memory() const;
+
+		const TypeShape* get_shape() const { return m_shape; }
+		std::byte* get_memory() const { return m_memory; }
 		GarbageCollector* get_collector() const { return m_collector; }
+
+		// The type behind a reference instance: the slot may be declared wider than the
+		// value, and the header is the authority (a scalar has none).
+		const TypeShape* get_concrete_shape() const;
+
+		ObjectInstance retype(const TypeShape* shape) const { return ObjectInstance(shape, m_memory, m_collector); }
 
 		ObjectInstance get_field(std::uint32_t slot) const;
 		ObjectInstance get_field(FieldSymbol* field) const;
 		void set_field(std::uint32_t slot, const ObjectInstance& value);
 		void set_field(FieldSymbol* field, const ObjectInstance& value);
+
+		void set_scalar_field(std::uint32_t slot, const ObjectInstance& value);
+		void init_reference_field(std::uint32_t slot, const ObjectInstance& value);
 
 		bool as_boolean() const;
 		std::int64_t as_integer() const;
@@ -53,6 +62,11 @@ namespace shard
 		std::uintptr_t as_nint() const;
 		std::byte* as_pointer() const;
 		std::wstring_view as_string() const;
+
+		// Value equality as the language defines it for containers: primitives by value
+		// (with int/float widening), references by identity, structs by their bytes.
+		// Promoted from the two library copies that had to agree on it.
+		bool equals(const ObjectInstance& other) const;
 
 		// the length header of a variable length object (string, array)
 		std::int64_t as_length() const;

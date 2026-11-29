@@ -435,7 +435,6 @@ void ExpressionBinder::rebind_collection_arguments(const ArgumentsListSyntax* ar
 		if (bestElemType == nullptr)
 			continue;
 
-		std::optional<const CollectionExpressionSyntax*> colRef = ref_from(colNode);
 		StructSymbol* currentArrayType = get_expression_type(colNode);
 		StructSymbol* currentElemType = nullptr;
 		if (currentArrayType != nullptr && currentArrayType->get_kind() == SyntaxKind::ArrayType)
@@ -444,11 +443,8 @@ void ExpressionBinder::rebind_collection_arguments(const ArgumentsListSyntax* ar
 		if (currentElemType == nullptr || (!SemanticModel::are_types_equal(currentElemType, bestElemType) && get_model().is_assignable_to(bestElemType, currentElemType)))
 		{
 			ArrayTypeSymbol* arrayType = m_factory.create_array_type(bestElemType, colNode->get_values().size());
-			if (colRef.has_value())
-			{
-				get_symbol_table().bind_symbol<ArrayTypeSymbol>(*colRef, arrayType);
-				set_expression_type(*colRef, arrayType);
-			}
+			get_symbol_table().bind_symbol<ArrayTypeSymbol>(colNode, arrayType);
+			set_expression_type(colNode, arrayType);
 
 			for (ExpressionSyntax* const& val : colNode->get_values())
 			{
@@ -1152,8 +1148,7 @@ MethodSymbol* ExpressionBinder::resolve_method(const InvokationExpressionSyntax*
 }
 ConstructorSymbol* ExpressionBinder::resolve_constructor(const ObjectExpressionSyntax* node)
 {
-	std::optional<const ObjectExpressionSyntax*> nodeRef = ref_from(node);
-	StructSymbol* createdType = nodeRef.has_value() ? lookup_symbol<StructSymbol>(*nodeRef) : nullptr;
+	StructSymbol* createdType = lookup_symbol<StructSymbol>(node);
 	if (createdType == nullptr)
 		return nullptr;
 
@@ -1289,7 +1284,14 @@ ConstructorSymbol* ExpressionBinder::resolve_constructor(const ObjectExpressionS
 
 	if (best == nullptr)
 	{
-		get_diagnostics().report_error(node->get_new_token(), gmt::wconcat(L"No constructor of '", get_model().get_type_display_name(createdType), L"' accepts the supplied arguments (", format_argument_list(argTypes.get_vector(), get_model()), L")"));
+		get_diagnostics().report_error(node->get_new_token(), gmt::wconcat(
+			L"No constructor of '",
+			get_model().get_type_display_name(createdType),
+			L"' accepts the supplied arguments (",
+			format_argument_list(argTypes.get_vector(), get_model()),
+			L")")
+		);
+
 		return nullptr;
 	}
 
@@ -1299,18 +1301,16 @@ ConstructorSymbol* ExpressionBinder::resolve_constructor(const ObjectExpressionS
 }
 StructSymbol* ExpressionBinder::analyze_object_expression(const ObjectExpressionSyntax* node)
 {
-	std::optional<const ObjectExpressionSyntax*> nodeRef = ref_from(node);
-
 	// expression nodes are analyzed repeatedly (member chains, overload
 	// resolution); once the constructor is bound the type is already resolved
-	if (nodeRef.has_value())
+	if (node != nullptr)
 	{
-		SyntaxSymbol* bound = get_symbol_table().lookup_symbol(*nodeRef);
+		SyntaxSymbol* bound = get_symbol_table().lookup_symbol(node);
 		if (bound != nullptr && bound->get_kind() == SyntaxKind::ConstructorDeclaration)
-			return get_expression_type(*nodeRef);
+			return get_expression_type(node);
 	}
 
-	StructSymbol* createdType = nodeRef.has_value() ? lookup_symbol<StructSymbol>(*nodeRef) : nullptr;
+	StructSymbol* createdType = lookup_symbol<StructSymbol>(node);
 	if (createdType == nullptr)
 		return nullptr;
 
@@ -1328,16 +1328,13 @@ StructSymbol* ExpressionBinder::analyze_object_expression(const ObjectExpression
 		record_argument_conversions(constructor, genericType, {}, node->get_arguments());
 	}
 
-	if (nodeRef.has_value())
-		get_symbol_table().bind_symbol<ConstructorSymbol>(*nodeRef, constructor);
-
+	get_symbol_table().bind_symbol<ConstructorSymbol>(node, constructor);
 	return createdType;
 }
 
 void ExpressionBinder::visit_object_creation_expression(const ObjectExpressionSyntax* node)
 {
-	std::optional<const ObjectExpressionSyntax*> nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
+	if (node == nullptr)
 		return;
 
 	if (node->is_array_creation())
@@ -1345,7 +1342,7 @@ void ExpressionBinder::visit_object_creation_expression(const ObjectExpressionSy
 		if (!(node->get_array_size() == nullptr))
 			visit_expression(node->get_array_size());
 
-		StructSymbol* elementType = lookup_symbol<StructSymbol>(*nodeRef);
+		StructSymbol* elementType = lookup_symbol<StructSymbol>(node);
 		if (elementType == nullptr)
 			elementType = get_symbol_table().get_void_primitive();
 
@@ -1358,13 +1355,13 @@ void ExpressionBinder::visit_object_creation_expression(const ObjectExpressionSy
 		}
 
 		ArrayTypeSymbol* arrayType = m_factory.create_array_type(elementType);
-		get_symbol_table().bind_symbol<ArrayTypeSymbol>(*nodeRef, arrayType);
-		set_expression_type(*nodeRef, arrayType);
+		get_symbol_table().bind_symbol<ArrayTypeSymbol>(node, arrayType);
+		set_expression_type(node, arrayType);
 		return;
 	}
 
 	StructSymbol* type = analyze_object_expression(node);
-	set_expression_type(*nodeRef, type);
+	set_expression_type(node, type);
 }
 
 NamespaceSymbol* ExpressionBinder::resolve_namespace_name(const TypeSyntax* type)
@@ -1546,24 +1543,20 @@ StructSymbol* ExpressionBinder::analyze_qualified_invokation_expression(const In
 		return nullptr;
 	}
 
-	std::optional<const InvokationExpressionSyntax*> nodeRef = ref_from(node);
-	if (nodeRef.has_value())
+	const SyntaxNode* declaringNode = get_symbol_table().lookup_node(best);
+	if (!is_symbol_accessible(best, declaringNode, node))
 	{
-		const SyntaxNode* declaringNode = get_symbol_table().lookup_node(best);
-		if (!is_symbol_accessible(best, declaringNode, *nodeRef))
-		{
-			get_diagnostics().report_error(node->get_identifier(), gmt::wconcat(L"Method '", methodName, L"' is not accessible"));
-			return nullptr;
-		}
-
-		if (!bestTypeArgs.empty() && !check_method_type_constraints(best, bestTypeArgs, node->get_identifier()))
-			return nullptr;
-
-		get_symbol_table().bind_symbol<MethodSymbol>(*nodeRef, best);
-		bind_invocation_type_arguments(*nodeRef, best, nullptr, bestTypeArgs);
-		rebind_collection_arguments(node->get_arguments(), best->get_parameters(), nullptr, best, bestTypeArgs, 0);
-		record_argument_conversions(best, nullptr, bestTypeArgs, node->get_arguments());
+		get_diagnostics().report_error(node->get_identifier(), gmt::wconcat(L"Method '", methodName, L"' is not accessible"));
+		return nullptr;
 	}
+
+	if (!bestTypeArgs.empty() && !check_method_type_constraints(best, bestTypeArgs, node->get_identifier()))
+		return nullptr;
+
+	get_symbol_table().bind_symbol<MethodSymbol>(node, best);
+	bind_invocation_type_arguments(node, best, nullptr, bestTypeArgs);
+	rebind_collection_arguments(node->get_arguments(), best->get_parameters(), nullptr, best, bestTypeArgs, 0);
+	record_argument_conversions(best, nullptr, bestTypeArgs, node->get_arguments());
 
 	if ((best->get_return_type() == nullptr))
 	{
@@ -1590,7 +1583,6 @@ StructSymbol* ExpressionBinder::analyze_invokation_expression(const InvokationEx
 	gmt::inline_vector<StructSymbol*, 4> methodTypeArgs;
 	GenericTypeSymbol* genericType = nullptr;
 	MethodSymbol* method = resolve_method(node, currentType, methodTypeArgs.get_vector(), genericType);
-	std::optional<const InvokationExpressionSyntax*> nodeRef = ref_from(node);
 
 	if (method == nullptr)
 	{
@@ -1616,27 +1608,20 @@ StructSymbol* ExpressionBinder::analyze_invokation_expression(const InvokationEx
 		}
 
 		StructSymbol* delegateReturn = substitute_type_parameters(delegate->get_return_type(), delegateInstantiation);
-		if (nodeRef.has_value())
-		{
-			get_symbol_table().bind_symbol(*nodeRef, lookup);
-			set_expression_type(*nodeRef, delegateReturn);
-		}
-
+		get_symbol_table().bind_symbol(node, lookup);
+		set_expression_type(node, delegateReturn);
 		return delegateReturn;
 	}
 
-	if (nodeRef.has_value())
+	const SyntaxNode* declaringNode = get_symbol_table().lookup_node(method);
+	if (!is_symbol_accessible(method, declaringNode, node))
 	{
-		const SyntaxNode* declaringNode = get_symbol_table().lookup_node(method);
-		if (!is_symbol_accessible(method, declaringNode, *nodeRef))
-		{
-			get_diagnostics().report_error(node->get_identifier(), gmt::wconcat(L"Method '", methodName, L"' is not accessible"));
-			return nullptr;
-		}
-
-		get_symbol_table().bind_symbol<MethodSymbol>(*nodeRef, method);
-		bind_invocation_type_arguments(*nodeRef, method, genericType, methodTypeArgs.get_vector());
+		get_diagnostics().report_error(node->get_identifier(), gmt::wconcat(L"Method '", methodName, L"' is not accessible"));
+		return nullptr;
 	}
+
+	get_symbol_table().bind_symbol<MethodSymbol>(node, method);
+	bind_invocation_type_arguments(node, method, genericType, methodTypeArgs.get_vector());
 
 	if ((method->get_return_type() == nullptr))
 	{
@@ -1674,7 +1659,9 @@ StructSymbol* ExpressionBinder::wrap_async_return_type(MethodSymbol* method, Str
 
 void ExpressionBinder::visit_invokation_expression(const InvokationExpressionSyntax* node)
 {
-	std::optional<const InvokationExpressionSyntax*> nodeRef = ref_from(node);
+	if (node == nullptr)
+		return;
+
 	const ExpressionSyntax* previous = node->get_previous();
 
 	// call of a direct callee expression: (callee)(arguments)
@@ -1698,9 +1685,7 @@ void ExpressionBinder::visit_invokation_expression(const InvokationExpressionSyn
 			gmt::wstring calleeName = (calleeType == nullptr) ? L"<error>" : get_model().get_type_display_name(calleeType);
 			get_diagnostics().report_error(node->get_location(), gmt::wconcat(L"Cannot invoke expression of type '", calleeName, L"'"));
 
-			if (nodeRef.has_value())
-				set_expression_type(*nodeRef, nullptr);
-
+			set_expression_type(node, nullptr);
 			return;
 		}
 
@@ -1723,11 +1708,8 @@ void ExpressionBinder::visit_invokation_expression(const InvokationExpressionSyn
 		}
 
 		StructSymbol* delegateReturn = substitute_type_parameters(delegate->get_return_type(), delegateInstantiation);
-		if (nodeRef.has_value())
-		{
-			get_symbol_table().bind_symbol<DelegateTypeSymbol>(*nodeRef, delegate);
-			set_expression_type(*nodeRef, delegateReturn);
-		}
+		get_symbol_table().bind_symbol<DelegateTypeSymbol>(node, delegate);
+		set_expression_type(node, delegateReturn);
 
 		return;
 	}
@@ -1738,18 +1720,17 @@ void ExpressionBinder::visit_invokation_expression(const InvokationExpressionSyn
 	if (namespaceQualifier != nullptr)
 	{
 		StructSymbol* type = analyze_qualified_invokation_expression(node, namespaceQualifier);
-		if (nodeRef.has_value())
-			set_expression_type(*nodeRef, type);
-
+		set_expression_type(node, type);
 		return;
 	}
 
 	if (previous != nullptr)
 		visit_expression(previous);
 
-	StructSymbol* currentType = (previous == nullptr) ? get_owner_type() : get_expression_type(previous);
-	StructSymbol* type = analyze_invokation_expression(node, currentType);
+	StructSymbol* currentType = (previous == nullptr)
+		? get_owner_type()
+		: get_expression_type(previous);
 
-	if (nodeRef.has_value())
-		set_expression_type(*nodeRef, type);
+	StructSymbol* type = analyze_invokation_expression(node, currentType);
+	set_expression_type(node, type);
 }

@@ -113,7 +113,7 @@ namespace gmt
 
 		if (size <= 0)
 			return { };
-
+		
 		gmt::string result(static_cast<std::size_t>(size), '\0');
 		::WideCharToMultiByte(
 			CP_ACP, 0,

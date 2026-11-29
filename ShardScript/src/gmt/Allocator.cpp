@@ -8,16 +8,22 @@
 	#include <mimalloc.h>
 #endif
 
-static int shard_replace_allocator()
+static int shard_ensure_allocators_replaced()
 {
+	static bool replaced = false;
+	if (replaced)
+		return 0;
+
 #ifndef SHARD_NO_MIMALLOC
 	uv_replace_allocator(mi_malloc, mi_realloc, mi_calloc, mi_free);
 	rs::stringintern::replace_allocator(mi_malloc, mi_realloc, mi_calloc, mi_free);
 #endif
+
+	replaced = true;
 	return 0;
 }
 
-static int shard_replace_allocators_dummy = shard_replace_allocator();
+static int shard_replace_allocators_dummy = shard_ensure_allocators_replaced();
 
 void* gmt::mem_alloc(std::size_t bytes)
 {

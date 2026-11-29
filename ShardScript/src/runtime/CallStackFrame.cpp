@@ -20,6 +20,19 @@
 
 using namespace shard;
 
+namespace
+{
+	// Frame-resident storage carries the same header a heap object does, marked
+	// pinned: nothing in the frame is ever reference counted or reclaimed.
+	void write_frame_object_header(std::byte* block, const TypeShape* shape)
+	{
+		auto* header = reinterpret_cast<ObjectHeader*>(block);
+		header->shape = shape;
+		header->control = ObjectHeader::STACK_PINNED;
+		header->payloadBytes = shape != nullptr ? static_cast<std::uint32_t>(shape->get_size()) : 0;
+	}
+}
+
 std::size_t FrameBlockPool::class_of(std::size_t bytes)
 {
 	if (bytes <= 16)
@@ -176,15 +189,15 @@ CallStackFrame* CallStackFrame::create(MethodSymbol* method, const FrameLayout* 
 		if (shape == nullptr)
 			return 0;
 
-		std::size_t bytes = gmt::align_up(shape->get_size(), sizeof(void*));
-		if (!shape->is_reference())
+		std::size_t bytes = OBJECT_HEADER_BYTES + gmt::align_up(shape->get_size(), sizeof(void*));
+		if (!shape->is_reference() || shape->is_native_layout())
 			return bytes;
 
 		for (std::size_t i = 0; i < shape->get_slot_count(); ++i)
 		{
 			const TypeShape::SlotInfo& field = shape->get_slot(static_cast<std::uint32_t>(i));
 			if (field.fieldShape != nullptr && !field.fieldShape->is_reference() && !field.isNullable)
-				bytes += gmt::align_up(field.fieldShape->get_size(), sizeof(void*));
+				bytes += OBJECT_HEADER_BYTES + gmt::align_up(field.fieldShape->get_size(), sizeof(void*));
 		}
 
 		return bytes;
@@ -273,24 +286,33 @@ CallStackFrame* CallStackFrame::create(MethodSymbol* method, const FrameLayout* 
 
 		if (owns_local_data(i, local.shape))
 		{
-			local.dataAddress = frame->m_localsRegion + cursor;
-			cursor += data_bytes(local.shape);
+			// in-place storage: the object keeps its own header, so a reference to
+			// it identifies itself as frame storage wherever it travels
+			std::byte* block = frame->m_localsRegion + cursor;
+			const std::size_t blockBytes = data_bytes(local.shape);
+			write_frame_object_header(block, local.shape);
+
+			local.dataAddress = block + OBJECT_HEADER_BYTES;
+			cursor += blockBytes;
 
 			if (!local.isNullable)
 				frame->m_variableSlots[i] = local.dataAddress;
 
-			if (local.shape->is_reference())
+			if (local.shape->is_reference() && !local.shape->is_native_layout())
 			{
-				std::size_t fieldCursor = cursor - data_bytes(local.shape) + gmt::align_up(local.shape->get_size(), sizeof(void*));
+				std::size_t fieldCursor = OBJECT_HEADER_BYTES + gmt::align_up(local.shape->get_size(), sizeof(void*));
 				for (std::size_t j = 0; j < local.shape->get_slot_count(); ++j)
 				{
 					const TypeShape::SlotInfo& field = local.shape->get_slot(static_cast<std::uint32_t>(j));
 					if (field.fieldShape == nullptr || field.fieldShape->is_reference() || field.isNullable)
 						continue;
 
-					std::byte* cell = frame->m_localsRegion + fieldCursor;
-					fieldCursor += gmt::align_up(field.fieldShape->get_size(), sizeof(void*));
-					std::memcpy(local.dataAddress + field.offset, &cell, sizeof(std::byte*));
+					std::byte* cell = frame->m_localsRegion + cursor - blockBytes + fieldCursor;
+					write_frame_object_header(cell, field.fieldShape);
+					fieldCursor += OBJECT_HEADER_BYTES + gmt::align_up(field.fieldShape->get_size(), sizeof(void*));
+
+					std::byte* cellPayload = cell + OBJECT_HEADER_BYTES;
+					std::memcpy(local.dataAddress + field.offset, &cellPayload, sizeof(std::byte*));
 				}
 			}
 

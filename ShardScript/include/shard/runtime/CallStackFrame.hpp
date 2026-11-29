@@ -2,6 +2,7 @@
 #include <shard/Definitions.hpp>
 
 #include <shard/pragmatic/TypeShape.hpp>
+#include <shard/runtime/ObjectHeader.hpp>
 #include <shard/runtime/ObjectInstance.hpp>
 
 #include <gmt/Containers.hpp>
@@ -66,13 +67,18 @@ namespace shard
 	class SHARD_API CallStackFrame
 	{
 	public:
-		static constexpr std::size_t EntryHeaderSize = sizeof(std::uintptr_t);
-		static constexpr std::uintptr_t ReferenceTag = 1;
+		// the eval region reserves one ObjectHeader per entry, so the entry header
+		// and the header of the value it holds are the same bytes
+		static constexpr std::size_t EntryHeaderSize = OBJECT_HEADER_BYTES;
 
 	private:
 		MethodSymbol* m_method = nullptr;
 		CallStackFrame* m_previous = nullptr;
 		GarbageCollector* m_collector = nullptr;
+
+		// intrusive membership in the collector's active frame list
+		CallStackFrame* m_activePrevious = nullptr;
+		CallStackFrame* m_activeNext = nullptr;
 
 		std::byte* m_evalRegion = nullptr;
 		std::size_t m_evalStride = 0;
@@ -114,25 +120,8 @@ namespace shard
 
 		CallStackFrame() = default;
 		
-		SHARD_FORCE_INLINE static std::uintptr_t pack_header(const TypeShape* shape, bool isReferenceStorage)
-		{
-			std::uintptr_t header = reinterpret_cast<std::uintptr_t>(shape);
-			if (isReferenceStorage)
-				header |= ReferenceTag;
-
-			return header;
-		}
-
-		SHARD_FORCE_INLINE static const TypeShape* unpack_shape(std::uintptr_t header)
-		{
-			return reinterpret_cast<const TypeShape*>(header & ~ReferenceTag);
-		}
-
-		SHARD_FORCE_INLINE static bool unpack_is_reference(std::uintptr_t header)
-		{
-			return (header & ReferenceTag) != 0;
-		}
-
+		// an eval entry is frame storage whose ObjectHeader is the entry header
+		// itself; payloadBytes and the reference tag live in the control word
 		SHARD_FORCE_INLINE FrameEntryView entry_view(std::byte* entry) const
 		{
 			return peek_entry(entry);
@@ -149,12 +138,11 @@ namespace shard
 	public:
 		SHARD_FORCE_INLINE static FrameEntryView peek_entry(std::byte* entry)
 		{
-			std::uintptr_t header;
-			std::memcpy(&header, entry, EntryHeaderSize);
+			const auto* objectHeader = reinterpret_cast<const ObjectHeader*>(entry);
 
 			FrameEntryView view{};
-			view.shape = unpack_shape(header);
-			view.isReferenceStorage = unpack_is_reference(header);
+			view.shape = objectHeader->shape;
+			view.isReferenceStorage = (objectHeader->control & ObjectHeader::ENTRY_TAG) != 0;
 			view.payloadAddress = entry + EntryHeaderSize;
 			return view;
 		}
@@ -167,6 +155,11 @@ namespace shard
 
 		SHARD_FORCE_INLINE MethodSymbol* get_method() const { return m_method; }
 		SHARD_FORCE_INLINE CallStackFrame* get_previous() const { return m_previous; }
+
+		SHARD_FORCE_INLINE CallStackFrame* get_active_previous() const { return m_activePrevious; }
+		SHARD_FORCE_INLINE CallStackFrame* get_active_next() const { return m_activeNext; }
+		SHARD_FORCE_INLINE void set_active_previous(CallStackFrame* frame) { m_activePrevious = frame; }
+		SHARD_FORCE_INLINE void set_active_next(CallStackFrame* frame) { m_activeNext = frame; }
 
 		SHARD_FORCE_INLINE std::size_t get_instruction_pointer() const { return m_instructionPointer; }
 		SHARD_FORCE_INLINE void set_instruction_pointer(std::size_t offset) { m_instructionPointer = offset; }
@@ -205,8 +198,14 @@ namespace shard
 				throw std::overflow_error("eval stack overflow");
 
 			std::byte* entry = entry_at(m_evalDepth);
-			std::uintptr_t header = pack_header(shape, isReferenceStorage);
-			std::memcpy(entry, &header, EntryHeaderSize);
+
+			// the entry header doubles as the header of the value it holds: the
+			// region is frame storage, so nothing here is ever reference counted
+			auto* objectHeader = reinterpret_cast<ObjectHeader*>(entry);
+			objectHeader->shape = shape;
+			objectHeader->control = ObjectHeader::STACK_PINNED
+				| (isReferenceStorage ? ObjectHeader::ENTRY_TAG : 0u);
+			objectHeader->payloadBytes = static_cast<std::uint32_t>(payloadBytes);
 
 			if (payloadBytes > 0)
 				std::memcpy(entry + EntryHeaderSize, payload, payloadBytes);
@@ -263,8 +262,15 @@ namespace shard
 			return ObjectInstance(view.shape, view.payloadAddress, m_collector);
 		}
 
-		SHARD_FORCE_INLINE std::size_t get_eval_depth() const { return m_evalDepth; }
-		SHARD_FORCE_INLINE void reset_eval_depth(std::size_t depth) { m_evalDepth = static_cast<std::uint32_t>(depth); }
+		SHARD_FORCE_INLINE std::size_t get_eval_depth() const
+		{
+			return m_evalDepth;
+		}
+
+		SHARD_FORCE_INLINE void reset_eval_depth(std::size_t depth)
+		{
+			m_evalDepth = static_cast<std::uint32_t>(depth);
+		}
 
 		SHARD_FORCE_INLINE ObjectInstance get_local(std::uint16_t slot) const
 		{

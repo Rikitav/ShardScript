@@ -1,0 +1,23 @@
+using stdio;
+using collections;
+
+// Every comparison and predicate below is a script lambda, so this measures the cost of
+// a managed call made from native code: List.Sort and List.FindAll drive a DelegateRef.
+
+func Main() -> void
+{
+	list: List<int> = new List<int>();
+	i: int = 0;
+	while (i < 400)
+	{
+		list.Add(400 - i);
+		i = i + 1;
+	}
+
+	list.Sort(|left: int, right: int| => left - right);
+	println(list[0]);
+	println(list[399]);
+
+	big: List<int> = list.FindAll(|value: int| => value >= 200);
+	println(big.Count);
+}

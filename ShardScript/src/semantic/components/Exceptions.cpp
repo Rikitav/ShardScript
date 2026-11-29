@@ -84,7 +84,7 @@ namespace
 		getter->set_return_type(table.get_string_primitive());
 		getter->set_linking(LINK_INSTANCE);
 		getter->set_accesibility(ACS_PUBLIC);
-		getter->set_calling_convention(CallingConvention::ShardDecl);
+		getter->set_calling_convention(CallingConvention::NativeSync);
 		getter->set_function_pointer(reinterpret_cast<void*>(getterCallback));
 		getter->set_effects_computed(true);
 
@@ -96,7 +96,7 @@ namespace
 			setter->set_return_type(table.get_void_primitive());
 			setter->set_linking(LINK_INSTANCE);
 			setter->set_accesibility(ACS_PUBLIC);
-			setter->set_calling_convention(CallingConvention::ShardDecl);
+			setter->set_calling_convention(CallingConvention::NativeSync);
 			setter->set_function_pointer(reinterpret_cast<void*>(setterCallback));
 			setter->set_effects_computed(true);
 
@@ -117,7 +117,7 @@ void SymbolTable::resolve_exceptions()
 
 	// RuntimeException
 	{
-		StructSymbol* exception = m_arena.emplace<StructSymbol>(L"RuntimeException", SyntaxKind::StructDeclaration, m_rootNamespace);
+		StructSymbol* exception = m_arena.emplace_obj<StructSymbol>(L"RuntimeException", SyntaxKind::StructDeclaration, m_rootNamespace);
 		exception->interfaces.push_back(throwable);
 
 		FieldSymbol* messageField = make_backing_field(*this, exception, L"_message");
@@ -134,7 +134,7 @@ void SymbolTable::resolve_exceptions()
 
 	// UndefinedBehaviour — the managed face of native contract violations
 	{
-		StructSymbol* undefined = m_arena.emplace<StructSymbol>(L"UndefinedBehaviour", SyntaxKind::StructDeclaration, m_rootNamespace);
+		StructSymbol* undefined = m_arena.emplace_obj<StructSymbol>(L"UndefinedBehaviour", SyntaxKind::StructDeclaration, m_rootNamespace);
 		undefined->interfaces.push_back(throwable);
 
 		FieldSymbol* messageField = make_backing_field(*this, undefined, L"_message");

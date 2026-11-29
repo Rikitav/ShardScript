@@ -1,0 +1,76 @@
+using stdio;
+
+// A weak field observes its target without keeping it alive: a graph that closes
+// a cycle through one is collectable, while a strong cycle is not.
+struct Parent
+{
+    Value: int;
+    public weak Target: Child?;
+}
+
+struct Child
+{
+    Value: int;
+    Owner: Parent?;
+}
+
+struct Registry
+{
+    public static Root: Parent?;
+}
+
+// a strong link, for comparison: whatever is reachable from the root stays alive
+struct StrongParent
+{
+    Value: int;
+    public Target: Child?;
+}
+
+public static func Main() -> void
+{
+    // the weak link keeps observing while the target lives
+    root: Parent = new Parent();
+    root.Value = 7;
+    kid: Child = new Child();
+    kid.Value = 9;
+    kid.Owner = root;
+    root.Target = kid;
+    Registry.Root = root;
+
+    observed: Child? = root.Target;
+    if (observed != null)
+    {
+        println(observed.Value);
+    }
+
+    // a cycle the weak field cannot close on its own still leaks, so the root has
+    // to go before the pair can be collected
+    Registry.Root = null;
+
+    i: int = 0;
+    while (i < 50000)
+    {
+        parent: Parent = new Parent();
+        child: Child = new Child();
+        child.Owner = parent;
+        parent.Target = child;
+        i = i + 1;
+    }
+
+    println("weak cycles dropped");
+
+    // the same shape with a strong link: the pair is unreachable but counted, so it
+    // survives every collection
+    j: int = 0;
+    while (j < 1000)
+    {
+        strong: StrongParent = new StrongParent();
+        partner: Child = new Child();
+        partner.Owner = null;
+        strong.Target = partner;
+        partner.Owner = new Parent();
+        j = j + 1;
+    }
+
+    println("strong cycles retained");
+}

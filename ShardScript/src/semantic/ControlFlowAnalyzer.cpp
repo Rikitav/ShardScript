@@ -72,11 +72,7 @@ void ControlFlowAnalyzer::visit_function_declaration(const FunctionDeclarationSy
 	if (node == nullptr)
 		return;
 
-	auto nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
-		return;
-
-	MethodSymbol* symbol = lookup_symbol<MethodSymbol>(*nodeRef);
+	MethodSymbol* symbol = lookup_symbol<MethodSymbol>(node);
 	if (symbol == nullptr)
 		return;
 
@@ -99,11 +95,7 @@ void ControlFlowAnalyzer::visit_operator_declaration(const OperatorDeclarationSy
 	if (node == nullptr)
 		return;
 
-	auto nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
-		return;
-
-	MethodSymbol* symbol = lookup_symbol<MethodSymbol>(*nodeRef);
+	MethodSymbol* symbol = lookup_symbol<MethodSymbol>(node);
 	if (symbol == nullptr)
 		return;
 
@@ -126,11 +118,7 @@ void ControlFlowAnalyzer::visit_constructor_declaration(const ConstructorDeclara
 	if (node == nullptr)
 		return;
 
-	auto nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
-		return;
-
-	ConstructorSymbol* symbol = lookup_symbol<ConstructorSymbol>(*nodeRef);
+	ConstructorSymbol* symbol = lookup_symbol<ConstructorSymbol>(node);
 	if (symbol == nullptr)
 		return;
 
@@ -153,12 +141,8 @@ void ControlFlowAnalyzer::visit_accessor_declaration(const AccessorDeclarationSy
 {
 	if (node == nullptr)
 		return;
-
-	auto nodeRef = ref_from(node);
-	if (!nodeRef.has_value())
-		return;
-
-	AccessorSymbol* symbol = lookup_symbol<AccessorSymbol>(*nodeRef);
+	
+	AccessorSymbol* symbol = lookup_symbol<AccessorSymbol>(node);
 	if (symbol == nullptr)
 		return;
 
@@ -1282,17 +1266,13 @@ void ControlFlowAnalyzer::visit_invokation_expression(const InvokationExpression
 		MethodSymbol* callee = nullptr;
 		bool isTryWrapped = false;
 
-		auto nodeRef = ref_from(node);
-		if (nodeRef.has_value())
-		{
-			// delegate invokations bind the callee variable or field rather
-			// than a method; those flow through the unknown-callee path below
-			SyntaxSymbol* bound = get_symbol_table().lookup_symbol(*nodeRef);
-			if (bound != nullptr && bound->is_method())
-				callee = static_cast<MethodSymbol*>(bound);
+		// delegate invokations bind the callee variable or field rather
+		// than a method; those flow through the unknown-callee path below
+		SyntaxSymbol* bound = get_symbol_table().lookup_symbol(node);
+		if (bound != nullptr && bound->is_method())
+			callee = static_cast<MethodSymbol*>(bound);
 
-			isTryWrapped = is_try_wrapped(*nodeRef);
-		}
+		isTryWrapped = is_try_wrapped(node);
 
 		if (callee != nullptr)
 		{
@@ -1311,7 +1291,7 @@ void ControlFlowAnalyzer::visit_invokation_expression(const InvokationExpression
 			{
 				m_currentMethod->get_effect_summary().mayThrow = true;
 			}
-			else if (nodeRef.has_value())
+			else
 			{
 				record_callee_effects(nullptr, node->get_identifier());
 			}
@@ -1329,15 +1309,12 @@ void ControlFlowAnalyzer::visit_object_creation_expression(const ObjectExpressio
 	if (m_currentMethod != nullptr)
 	{
 		ConstructorSymbol* ctor = nullptr;
-		auto nodeRef = ref_from(node);
-		if (nodeRef.has_value())
-		{
-			// an unresolved constructor (value-initialization) leaves the created
-			// type bound to the node; only real constructors record a call edge
-			SyntaxSymbol* bound = get_symbol_table().lookup_symbol(*nodeRef);
-			if (bound != nullptr && bound->is_method())
-				ctor = static_cast<ConstructorSymbol*>(bound);
-		}
+
+		// an unresolved constructor (value-initialization) leaves the created
+		// type bound to the node; only real constructors record a call edge
+		SyntaxSymbol* bound = get_symbol_table().lookup_symbol(node);
+		if (bound != nullptr && bound->is_method())
+			ctor = static_cast<ConstructorSymbol*>(bound);
 
 		if (ctor != nullptr)
 			record_callee_effects(ctor, node->get_new_token());

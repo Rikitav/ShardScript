@@ -30,6 +30,16 @@ void FieldSymbol::set_is_enum_value(bool isEnumValue)
 	m_isEnumValue = isEnumValue;
 }
 
+bool FieldSymbol::get_is_weak() const
+{
+	return m_isWeak;
+}
+
+void FieldSymbol::set_is_weak(bool isWeak)
+{
+	m_isWeak = isWeak;
+}
+
 std::int64_t FieldSymbol::get_enum_value() const
 {
 	return m_enumValue;
