@@ -76,7 +76,6 @@ namespace shard
 		ObjectInstance invoke_native(MethodSymbol* method, std::span<const ObjectInstance> arguments, std::byte* destination, std::size_t destinationBytes);
 		ObjectInstance invoke_native_callback(FuncHandler callback, MethodSymbol* method, std::span<const ObjectInstance> arguments, std::byte* destination, std::size_t destinationBytes);
 		ObjectInstance invoke_native_async(MethodSymbol* method, std::span<const ObjectInstance> arguments, std::byte* destination, std::size_t destinationBytes);
-		void copy_return_into_destination(CallStackFrame* frame);
 
 		void throw_value(CallStackFrame* frame, ObjectInstance value);
 		void propagate_exception(CallStackFrame* into, ObjectInstance exception);

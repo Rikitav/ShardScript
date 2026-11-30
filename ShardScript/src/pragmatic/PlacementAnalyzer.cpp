@@ -92,6 +92,20 @@ namespace
 		return kind == SyntaxKind::InterfaceDeclaration || kind == SyntaxKind::DelegateType;
 	}
 
+	// the same comparison over a resolved type, for nodes whose expression is gone
+	bool same_shape_of_type(SemanticModel& model, PragmaticModel& pragmatic, const StructSymbol* declared, const StructSymbol* valueType)
+	{
+		if (declared == nullptr || valueType == nullptr)
+			return true;
+
+		if (declared == valueType)
+			return true;
+
+		const TypeShape* declaredShape = pragmatic.find_type_shape(model, const_cast<StructSymbol*>(declared));
+		const TypeShape* valueShape = pragmatic.find_type_shape(model, const_cast<StructSymbol*>(valueType));
+		return declaredShape != nullptr && declaredShape == valueShape;
+	}
+
 	// True when the slot and the value it receives resolve to the same shape, so an
 	// in-place copy would keep the object's header identical to the value's
 	bool same_shape(SemanticModel& model, PragmaticModel& pragmatic, const StructSymbol* declared, const ExpressionSyntax* value)
@@ -144,8 +158,9 @@ namespace
 				break;
 
 			case PlacementAnalyzer::State::NRVO_BUFFER:
+				// the value is built where the caller will read it
 				verdict.level = EscapeLevel::ArgEscape;
-				verdict.verdict = PlacementVerdict::Stack;
+				verdict.verdict = PlacementVerdict::ReturnSlot;
 				break;
 
 			default:
@@ -155,7 +170,7 @@ namespace
 		}
 
 		// arrays are always materialized by the collector, whatever the verdict
-		if (isArray && verdict.verdict == PlacementVerdict::Stack)
+		if (isArray && is_frame_storage(verdict.verdict))
 			verdict.verdict = PlacementVerdict::Heap;
 
 		return verdict;
@@ -502,27 +517,68 @@ void PlacementAnalyzer::record_return(const ExpressionSyntax* expression)
 	MethodSymbol* method = frame != nullptr ? frame->method : nullptr;
 	const StructSymbol* returnType = method != nullptr ? method->get_return_type() : nullptr;
 
-	// the copy lands in the caller's buffer, whose header carries the declared return
+	// the value lands in the caller's buffer, whose header carries the declared return
 	// type, so a value of a wider type has to travel as a reference
-	bool widerReturn = is_open_storage(returnType);
-	if (!widerReturn)
-		widerReturn = !same_shape(model, m_pragmatic, returnType, expression);
+	bool travelAsReference = is_open_storage(returnType);
+	if (!travelAsReference)
+		travelAsReference = !same_shape(model, m_pragmatic, returnType, expression);
 
+	// a nullable result is a pointer to the value, and a pointer slot cannot hold the
+	// object itself
+	if (!travelAsReference && returnType != nullptr && returnType->get_kind() == SyntaxKind::NullableType)
+		travelAsReference = true;
+
+	// the returned value itself may be built in the caller's buffer; a local or a
+	// literal the expression merely *names* owns storage of its own and cannot
+	const State placed = travelAsReference ? State::HEAP : State::NRVO_BUFFER;
+
+	switch (expression->get_kind())
+	{
+		case SyntaxKind::IdentifierNameType:
+		{
+			SyntaxSymbol* symbol = get_symbol_table().lookup_symbol(expression);
+
+			// returning a parameter hands the caller back its own object
+			if (symbol != nullptr && symbol->get_kind() != SyntaxKind::Parameter)
+				raise_local(symbol, placed);
+
+			return;
+		}
+
+		case SyntaxKind::ObjectExpression:
+		case SyntaxKind::CollectionExpression:
+		case SyntaxKind::LambdaExpression:
+		{
+			raise_site(expression, placed);
+			return;
+		}
+
+		default:
+			break;
+	}
+
+	// anything else the expression builds has to reach the caller on its own: a
+	// frame address would outlive this frame
 	gmt::vector<SyntaxSymbol*> locals;
 	gmt::vector<const ExpressionSyntax*> sites;
 	collect_expression_nodes(expression, false, locals, sites);
 
 	for (SyntaxSymbol* local : locals)
 	{
-		// returning a parameter hands the caller back its own object
-		if (local != nullptr && local->get_kind() == SyntaxKind::Parameter)
+		if (local == nullptr || local->get_kind() == SyntaxKind::Parameter)
 			continue;
 
-		raise_local(local, widerReturn ? State::HEAP : State::NRVO_BUFFER);
+		const Node* node = node_of(local);
+		if (node != nullptr && same_shape_of_type(model, m_pragmatic, returnType, node->type))
+			raise_local(local, State::HEAP);
 	}
 
 	for (const ExpressionSyntax* site : sites)
-		raise_site(site, widerReturn ? State::HEAP : State::NRVO_BUFFER);
+	{
+		const Node* node = site_node(site);
+		if (node != nullptr && same_shape_of_type(model, m_pragmatic, returnType, node->type))
+			raise_site(site, State::HEAP);
+	}
 }
 
 bool PlacementAnalyzer::receiver_is_parameter_zero(const MethodSymbol* callee, const ExpressionSyntax* receiver,
@@ -933,6 +989,41 @@ void PlacementAnalyzer::publish(Frame& frame)
 	MethodSymbol* method = frame.method;
 	if (method != nullptr)
 		m_pragmatic.set_local_order(method, frame.orderedLocals);
+
+	// one return buffer per frame, and only for a value of the returned type; anything
+	// else keeps its own storage
+	SemanticModel& model = get_model();
+	StructSymbol* returnType = method != nullptr ? method->get_return_type() : nullptr;
+	std::int32_t returnGroup = -1;
+
+	auto consider_return_group = [&](Node& node)
+	{
+		if (node.state != State::NRVO_BUFFER || node.group < 0 || is_array_type(node.type))
+			return;
+
+		if (!same_shape_of_type(model, m_pragmatic, returnType, node.type))
+		{
+			node.state = State::LOCAL_STACK;
+			return;
+		}
+
+		const std::int32_t group = find_group(frame, node.group);
+		if (returnGroup < 0)
+		{
+			returnGroup = group;
+			return;
+		}
+
+		// a second group would alias the first in the same buffer
+		if (group != returnGroup)
+			node.state = State::HEAP;
+	};
+
+	for (auto& [symbol, node] : frame.locals)
+		consider_return_group(node);
+
+	for (auto& [site, node] : frame.sites)
+		consider_return_group(node);
 
 	for (auto& [symbol, node] : frame.locals)
 	{

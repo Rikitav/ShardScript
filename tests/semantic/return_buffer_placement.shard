@@ -1,0 +1,105 @@
+using stdio;
+
+// A value the callee builds and returns is built in the caller's own slot: the
+// returned object never lives in the frame that is about to be recycled, and no
+// copy moves it afterwards.
+
+struct Point
+{
+    public X: int;
+    public Y: int;
+
+    public new(x: int, y: int)
+    {
+        this.X = x;
+        this.Y = y;
+    }
+
+    public Sum -> int
+    {
+        get
+        {
+            return this.X + this.Y;
+        }
+    }
+}
+
+// a named local, returned as is
+func FromLocal(x: int) -> Point
+{
+    p: Point = new Point(x, x * 2);
+    return p;
+}
+
+// a fresh literal, returned inline
+func FromLiteral(x: int) -> Point
+{
+    return new Point(x, x * 3);
+}
+
+// a literal returned through a branch
+func FromBranch(flag: bool, x: int) -> Point
+{
+    if flag
+    {
+        local: Point = new Point(x, 1);
+        return local;
+    }
+
+    return new Point(x, 2);
+}
+
+struct Pair
+{
+    public First: Point;
+    public Second: Point;
+
+    public new(first: Point, second: Point)
+    {
+        this.First = first;
+        this.Second = second;
+    }
+}
+
+// two returned values in one frame: only one can own the return buffer, the other
+// has to travel on its own
+func TwoValues(flag: bool) -> Point
+{
+    left: Point = new Point(1, 10);
+    right: Point = new Point(2, 20);
+
+    if flag
+    {
+        return left;
+    }
+
+    return right;
+}
+
+func PairOf(x: int) -> Pair
+{
+    return new Pair(FromLocal(x), FromLiteral(x));
+}
+
+func Main() -> void
+{
+    total: int = 0;
+    i: int = 0;
+    while i < 500
+    {
+        local: Point = FromLocal(i);
+        literal: Point = FromLiteral(i);
+        branch: Point = FromBranch(i % 2 == 0, i);
+        chosen: Point = TwoValues(i % 3 == 0);
+        total = total + local.Sum + literal.Sum + branch.Sum + chosen.Sum;
+        i = i + 1;
+    }
+
+    println(total);
+
+    pair: Pair = PairOf(7);
+    println(pair.First.Sum);
+    println(pair.Second.Sum);
+    println(pair.First.X);
+    println(pair.Second.Y);
+}

@@ -286,6 +286,32 @@ CallStackFrame* CallStackFrame::create(MethodSymbol* method, const FrameLayout* 
 		StructSymbol* type = local_type(i);
 		local.isNullable = type != nullptr && type->get_kind() == SyntaxKind::NullableType;
 
+		// a returned value is built where the caller reads it: the frame's return slot,
+		// which already carries the declared shape's header
+		if (i >= argumentCount && local.shape != nullptr && !local.isNullable
+			&& frame->m_layout != nullptr
+			&& frame->m_layout->get_variable_slots()[i - argumentCount].verdict == PlacementVerdict::ReturnSlot)
+		{
+			if (frame->m_returnEntry != nullptr)
+			{
+				local.dataAddress = frame->m_returnEntry;
+				frame->m_variableSlots[i] = local.dataAddress;
+				continue;
+			}
+
+			// no return storage to borrow (a zero-size or void return): the value
+			// travels as a heap object instead of landing in a recycled frame
+			if (collector != nullptr)
+			{
+				ObjectInstance cell = collector->allocate_instance(local.shape);
+				collector->pin(cell);
+				++initializationPins;
+				frame->m_variableSlots[i] = cell.get_memory();
+			}
+
+			continue;
+		}
+
 		if (owns_local_data(i, local.shape))
 		{
 			// in-place storage: the object keeps its own header, so a reference to

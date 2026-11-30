@@ -256,36 +256,6 @@ PlacementVerdict ByteCodeEmitter::site_verdict(const ExpressionSyntax* site) con
 	return verdict.has_value() ? verdict->verdict : PlacementVerdict::Heap;
 }
 
-bool ByteCodeEmitter::returns_frame_resident(const ExpressionSyntax* expression)
-{
-	if (expression == nullptr)
-		return false;
-
-	const TypeShape* shape = shape_of(get_model().get_expression_type(expression));
-	if (shape == nullptr || !shape->is_reference())
-		return false;
-
-	switch (expression->get_kind())
-	{
-		case SyntaxKind::IdentifierNameType:
-		{
-			SyntaxSymbol* symbol = get_symbol_table().lookup_symbol(expression);
-			if (symbol == nullptr || symbol->get_kind() != SyntaxKind::VariableStatement)
-				return false;
-
-			return local_verdict(symbol) == PlacementVerdict::Stack;
-		}
-
-		case SyntaxKind::ObjectExpression:
-		case SyntaxKind::CollectionExpression:
-		case SyntaxKind::LambdaExpression:
-			return site_verdict(expression) == PlacementVerdict::Stack;
-
-		default:
-			return false;
-	}
-}
-
 ByteCodeEncoder::FieldStoreKind ByteCodeEmitter::classify_field_store(FieldSymbol* field, const ExpressionSyntax* value, bool freshReceiver)
 {
 	if (field == nullptr)

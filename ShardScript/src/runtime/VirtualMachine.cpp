@@ -880,27 +880,6 @@ namespace
 	}
 }
 
-void VirtualMachine::copy_return_into_destination(CallStackFrame* frame)
-{
-	// the emitter placed a returned object in the callee's own frame, so the body
-	// has to travel into the caller's buffer rather than the address of a frame
-	// that is about to be recycled
-	ObjectInstance source = frame->pop_entry();
-	const TypeShape* shape = frame->get_return_destination().get_shape();
-	std::byte* destination = frame->get_return_entry();
-
-	if ((source == nullptr) || (shape == nullptr) || (destination == nullptr)
-		|| !shape->is_reference() || source.get_memory() == destination)
-	{
-		// nothing to move: the plain return protocol takes the value as it is
-		push_instance(frame, source);
-		return;
-	}
-
-	m_collector.copy_payload(destination, source.get_memory(), shape, !header_of(destination)->is_stack_pinned());
-	push_instance(frame, ObjectInstance(shape, destination, &m_collector));
-}
-
 void VirtualMachine::process_code(CallStackFrame* frame, ByteCodeDecoder& decoder, OpCode opcode)
 {
 	switch (opcode)
@@ -1053,12 +1032,8 @@ void VirtualMachine::process_code(CallStackFrame* frame, ByteCodeDecoder& decode
 			break;
 		}
 
-		case OpCode::COPY_RETURN:
 		case OpCode::RETURN:
 		{
-			if (opcode == OpCode::COPY_RETURN)
-				copy_return_into_destination(frame);
-
 			if (frame->get_async_state() != nullptr)
 			{
 				if (frame->get_pending_children() > 0)

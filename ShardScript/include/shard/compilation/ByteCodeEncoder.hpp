@@ -110,7 +110,6 @@ namespace shard
 		};
 
 		void emit_store_field(std::uint32_t slot, FieldStoreKind kind = FieldStoreKind::Generic);
-		void emit_copy_return();
 
 		void emit_new_array(ArrayTypeSymbol* type);
 		void emit_new_array_dynamic(ArrayTypeSymbol* type);

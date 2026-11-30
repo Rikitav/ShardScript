@@ -108,7 +108,6 @@ namespace shard
 
 		// true when the returned value lives in this frame, so the return has to
 		// copy it into the caller's buffer instead of handing out its address
-		bool returns_frame_resident(const ExpressionSyntax* expression);
 
 		void begin_method(MethodSymbol* method);
 		void end_method();

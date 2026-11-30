@@ -434,11 +434,6 @@ void ByteCodeEncoder::emit_store_field(std::uint32_t slot, FieldStoreKind kind)
 	append_data_value(m_image.get_text_section(), slot);
 }
 
-void ByteCodeEncoder::emit_copy_return()
-{
-	append_data_value(m_image.get_text_section(), OpCode::COPY_RETURN);
-}
-
 void ByteCodeEncoder::emit_new_array(ArrayTypeSymbol* type)
 {
 	append_data_value(m_image.get_text_section(), OpCode::NEWARRAY);

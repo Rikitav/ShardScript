@@ -174,7 +174,7 @@ void ByteCodeEmitter::visit_variable_statement(const VariableStatementSyntax* no
 	PlacementVerdict verdict = local_verdict(symbol);
 	const ExpressionSyntax* initializer = node->get_expression();
 
-	bool stackPlaced = verdict == PlacementVerdict::Stack;
+	bool stackPlaced = is_frame_storage(verdict);
 	bool hasConversion = get_model().get_nullable_conversion(initializer).kind != NullableConversionKind::NONE;
 	bool specialPlacement = !hasConversion && stackPlaced;
 
@@ -236,20 +236,6 @@ void ByteCodeEmitter::visit_return_statement(const ReturnStatementSyntax* node)
 		emit_converted(expression);
 
 	emit_all_defers();
-
-	// a value the callee built inside its own frame has to travel into the caller's
-	// buffer: returning its address would hand out storage the frame pool recycles
-	// the moment this call ends
-	if (!hasConversion && returns_frame_resident(expression))
-	{
-		m_encoder.emit_copy_return();
-
-		if (expression != nullptr)
-			eval_pop();
-
-		return;
-	}
-
 	m_encoder.emit_return();
 
 	if (expression != nullptr)

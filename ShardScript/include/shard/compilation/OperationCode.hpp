@@ -581,15 +581,6 @@ namespace shard
 		/// <summary>
 		/// Full write barrier: counts the incoming reference and releases the outgoing one.
 		/// </summary>
-		SET_FIELD_PTR,
-
-		/// <summary>
-		/// Returns a value the callee built inside its own frame: the body is copied
-		/// into the caller's return buffer, whose memory-state bits stay untouched,
-		/// and the copy's reference fields are counted. Completes the call exactly
-		/// like RETURN.
-		/// <para>Includes no additional parameters.</para>
-		/// </summary>
-		COPY_RETURN
+		SET_FIELD_PTR
 	};
 }

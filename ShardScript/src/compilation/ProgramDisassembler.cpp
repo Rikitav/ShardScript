@@ -322,12 +322,6 @@ namespace
 				break;
 			}
 
-			case OpCode::COPY_RETURN:
-			{
-				opcode = L"retcopy";
-				break;
-			}
-
 			case OpCode::LOADSTATICFIELD:
 			{
 				opcode = L"ldsfld";

@@ -1657,11 +1657,11 @@ void ByteCodeEmitter::emit_object_construction(const ObjectExpressionSyntax* nod
 	}
 
 	PlacementVerdict verdict = site_verdict(node);
-	bool direct = directSlot.has_value() && verdict == PlacementVerdict::Stack;
+	bool direct = directSlot.has_value() && is_frame_storage(verdict);
 
-	if (verdict == PlacementVerdict::Stack)
+	if (is_frame_storage(verdict))
 	{
-		std::uint16_t slot = direct ? *directSlot : allocate_temporary(type, PlacementVerdict::Stack);
+		std::uint16_t slot = direct ? *directSlot : allocate_temporary(type, verdict);
 
 		emit_arguments_reversed(node->get_arguments());
 
@@ -1782,7 +1782,7 @@ void ByteCodeEmitter::visit_lambda_expression(const LambdaExpressionSyntax* node
 	// an in-place box lives in its own slot: nothing is materialized here, the
 	// trailing load hands out the slot address
 	const PlacementVerdict boxVerdict = site_verdict(node);
-	const bool stackBorn = boxVerdict == PlacementVerdict::Stack;
+	const bool stackBorn = is_frame_storage(boxVerdict);
 	std::uint16_t boxSlot = allocate_temporary(captureBox, boxVerdict);
 
 	if (!stackBorn)
