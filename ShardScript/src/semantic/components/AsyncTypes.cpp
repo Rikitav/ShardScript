@@ -11,6 +11,7 @@
 
 #include <shard/libframework/FuncCallState.hpp>
 #include <shard/runtime/ObjectInstance.hpp>
+#include <shard/runtime/AsyncRuntime.hpp>
 #include <shard/runtime/VirtualMachine.hpp>
 
 #include <span>
@@ -44,33 +45,33 @@ namespace
 	{
 		ObjectInstance self = state.get_argument(0);
 		ObjectInstance value = state.get_argument(1);
-		state.get_vm().complete_task_state(task_state_of(state, self, StandardTypes::TaskCompletionSource_StateField), value);
+		state.get_vm().get_async().complete_state(task_state_of(state, self, StandardTypes::TaskCompletionSource_StateField), value);
 	}
 
 	void task_completion_source_set_exception(FuncCallState& state)
 	{
 		ObjectInstance self = state.get_argument(0);
 		ObjectInstance exception = state.get_argument(1);
-		state.get_vm().fail_task_state(task_state_of(state, self, StandardTypes::TaskCompletionSource_StateField), exception);
+		state.get_vm().get_async().fail_state(task_state_of(state, self, StandardTypes::TaskCompletionSource_StateField), exception);
 	}
 
 	void task_completion_source_task_get(FuncCallState& state)
 	{
 		ObjectInstance self = state.get_argument(0);
 		ObjectInstance taskState = task_state_of(state, self, StandardTypes::TaskCompletionSource_StateField);
-		state.set_return(state.get_vm().create_task_wrapper(taskState));
+		state.set_return(state.get_vm().get_async().create_wrapper(taskState));
 	}
 
 	void task_delay(FuncCallState& state)
 	{
-		state.set_return(state.get_vm().delay_task(state.get_integer_argument(0)));
+		state.set_return(state.get_vm().get_async().delay(state.get_integer_argument(0)));
 	}
 
 	void task_continue_with(FuncCallState& state)
 	{
 		ObjectInstance self = state.get_argument(0);
 		ObjectInstance continuation = state.get_argument(1);
-		state.set_return(state.get_vm().continue_task(self, continuation));
+		state.set_return(state.get_vm().get_async().continue_with(self, continuation));
 	}
 }
 

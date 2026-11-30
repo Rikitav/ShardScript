@@ -104,6 +104,7 @@ namespace shard
 		const TypeShape* m_returnShape = nullptr;
 		std::byte* m_returnEntry = nullptr;
 		ObjectInstance m_returnSlot;
+
 		std::size_t m_blockBytes = 0;
 		const FrameLayout* m_layout = nullptr;
 		std::size_t m_instructionPointer = 0;

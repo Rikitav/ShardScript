@@ -171,7 +171,7 @@ namespace
 	void delay_timer_elapsed(void* context)
 	{
 		auto* delay = static_cast<DelayContext*>(context);
-		delay->vm->complete_task_state(delay->state, ObjectInstance::null());
+		delay->vm->get_async().complete_state(delay->state, ObjectInstance::null());
 		gmt::mem_free(delay);
 	}
 
@@ -190,49 +190,59 @@ AsyncRuntime::AsyncRuntime(VirtualMachine& virtualMachine)
 
 AsyncRuntime::~AsyncRuntime() = default;
 
-EventLoop& VirtualMachine::get_event_loop()
+EventLoop& AsyncRuntime::get_event_loop()
 {
-	return *m_async->eventLoop;
+	return *eventLoop;
 }
 
-ObjectInstance VirtualMachine::create_task_wrapper(ObjectInstance state)
+AsyncRuntime& VirtualMachine::get_async()
+{
+	return *m_async;
+}
+
+const AsyncRuntime& VirtualMachine::get_async() const
+{
+	return *m_async;
+}
+
+ObjectInstance AsyncRuntime::create_wrapper(ObjectInstance state)
 {
 	if (state == nullptr)
 		return ObjectInstance::null();
 
-	StructSymbol* taskType = task_type_for_state(m_model.get_table(), state);
-	const TypeShape* shape = resolve_shape(taskType);
-	ObjectInstance wrapper = m_collector.allocate_instance(shape);
+	StructSymbol* taskType = task_type_for_state(vm.get_model().get_table(), state);
+	const TypeShape* shape = vm.resolve_shape(taskType);
+	ObjectInstance wrapper = vm.get_collector().allocate_instance(shape);
 	wrapper.set_field(0u, state);
 	return wrapper;
 }
 
-TaskRuntime& VirtualMachine::ensure_task_record(ObjectInstance state)
+TaskRuntime& AsyncRuntime::ensure_record(ObjectInstance state)
 {
 	std::byte* key = state.get_memory();
 
-	auto existing = m_async->tasks.find(key);
-	if (existing != m_async->tasks.end())
+	auto existing = tasks.find(key);
+	if (existing != tasks.end())
 		return existing->second;
 
 	TaskRuntime record{};
 	record.state = state;
-	record.taskType = task_type_for_state(m_model.get_table(), state);
+	record.taskType = task_type_for_state(vm.get_model().get_table(), state);
 	record.status = static_cast<TaskStatus>(read_task_status(state));
 	record.completed = record.status != TaskStatus::Pending;
 
 	// waiters need the state to survive while they are suspended
-	m_collector.add_root(state);
+	vm.get_collector().add_root(state);
 
-	return m_async->tasks.emplace(key, std::move(record)).first->second;
+	return tasks.emplace(key, std::move(record)).first->second;
 }
 
-void VirtualMachine::complete_task_status(ObjectInstance state, int status, ObjectInstance result, ObjectInstance exception)
+void AsyncRuntime::complete_status(ObjectInstance state, int status, ObjectInstance result, ObjectInstance exception)
 {
 	if (state == nullptr)
 		return;
 
-	TaskRuntime& record = ensure_task_record(state);
+	TaskRuntime& record = ensure_record(state);
 	if (record.completed)
 		return;
 
@@ -252,17 +262,17 @@ void VirtualMachine::complete_task_status(ObjectInstance state, int status, Obje
 	for (CallStackFrame* waiter : waiters)
 	{
 		waiter->set_awaited_state(state.get_memory());
-		enqueue_runnable(waiter);
+		vm.enqueue_runnable(waiter);
 	}
 
 	gmt::vector<TaskContinuation> continuations = std::move(record.continuations);
 	record.continuations.clear();
 	for (const TaskContinuation& continuation : continuations)
 	{
-		m_collector.add_root(continuation.continuation);
-		m_collector.add_root(state);
-		m_collector.add_root(continuation.resultState);
-		m_async->pendingContinuations.push_back({ continuation.continuation, state, continuation.resultState });
+		vm.get_collector().add_root(continuation.continuation);
+		vm.get_collector().add_root(state);
+		vm.get_collector().add_root(continuation.resultState);
+		pendingContinuations.push_back({ continuation.continuation, state, continuation.resultState });
 	}
 
 	bool frameOwned = record.frameOwned;
@@ -270,41 +280,41 @@ void VirtualMachine::complete_task_status(ObjectInstance state, int status, Obje
 	{
 		// waiters fall back to the state fields; a job keeps the state rooted
 		// through the extra roots taken above
-		auto current = m_async->tasks.find(state.get_memory());
-		if (current != m_async->tasks.end())
+		auto current = tasks.find(state.get_memory());
+		if (current != tasks.end())
 		{
-			m_collector.remove_root(current->second.state);
-			m_async->tasks.erase(current);
+			vm.get_collector().remove_root(current->second.state);
+			tasks.erase(current);
 		}
 	}
 }
 
-void VirtualMachine::complete_task_state(ObjectInstance state, ObjectInstance result)
+void AsyncRuntime::complete_state(ObjectInstance state, ObjectInstance result)
 {
-	complete_task_status(state, static_cast<int>(TaskStatus::Completed), result, ObjectInstance::null());
+	complete_status(state, static_cast<int>(TaskStatus::Completed), result, ObjectInstance::null());
 }
 
-void VirtualMachine::fail_task_state(ObjectInstance state, ObjectInstance exception)
+void AsyncRuntime::fail_state(ObjectInstance state, ObjectInstance exception)
 {
-	complete_task_status(state, static_cast<int>(TaskStatus::Faulted), ObjectInstance::null(), exception);
+	complete_status(state, static_cast<int>(TaskStatus::Faulted), ObjectInstance::null(), exception);
 }
 
-void VirtualMachine::complete_task(ObjectInstance task, ObjectInstance result)
+void AsyncRuntime::complete(ObjectInstance task, ObjectInstance result)
 {
-	complete_task_state(task_state_of(task), result);
+	complete_state(task_state_of(task), result);
 }
 
-void VirtualMachine::complete_task(ObjectInstance task)
+void AsyncRuntime::complete(ObjectInstance task)
 {
-	complete_task_state(task_state_of(task), ObjectInstance::null());
+	complete_state(task_state_of(task), ObjectInstance::null());
 }
 
-void VirtualMachine::fail_task(ObjectInstance task, ObjectInstance exception)
+void AsyncRuntime::fail(ObjectInstance task, ObjectInstance exception)
 {
-	fail_task_state(task_state_of(task), exception);
+	fail_state(task_state_of(task), exception);
 }
 
-bool VirtualMachine::is_task_completed(ObjectInstance task)
+bool AsyncRuntime::is_completed(ObjectInstance task)
 {
 	ObjectInstance state = task_state_of(task);
 	if (state == nullptr)
@@ -313,25 +323,25 @@ bool VirtualMachine::is_task_completed(ObjectInstance task)
 	return read_task_status(state) != static_cast<int>(TaskStatus::Pending);
 }
 
-ObjectInstance VirtualMachine::await_task(ObjectInstance task)
+ObjectInstance AsyncRuntime::await(ObjectInstance task)
 {
 	ObjectInstance state = task_state_of(task);
 	if (state == nullptr)
 	{
-		raise_runtime_exception(L"await target is not a Task");
+		vm.raise_runtime_exception(L"await target is not a Task");
 		return ObjectInstance::null();
 	}
 
-	wait_for_task(state);
+	vm.wait_for_task(state);
 
 	int status = read_task_status(state);
-	auto record = m_async->tasks.find(state.get_memory());
-	if (record != m_async->tasks.end())
+	auto record = tasks.find(state.get_memory());
+	if (record != tasks.end())
 		record->second.observed = true;
 
 	if (status == static_cast<int>(TaskStatus::Faulted))
 	{
-		raise_exception(read_task_exception(m_collector, state));
+		vm.raise_exception(read_task_exception(vm.get_collector(), state));
 		return ObjectInstance::null();
 	}
 
@@ -339,7 +349,7 @@ ObjectInstance VirtualMachine::await_task(ObjectInstance task)
 	const TypeShape* shape = result.get_shape();
 	if ((shape != nullptr) && !shape->is_reference() && result != nullptr)
 	{
-		ObjectInstance copy = m_collector.allocate_instance(shape);
+		ObjectInstance copy = vm.get_collector().allocate_instance(shape);
 		std::memcpy(copy.get_memory(), result.get_memory(), shape->get_size());
 		result = copy;
 	}
@@ -347,9 +357,9 @@ ObjectInstance VirtualMachine::await_task(ObjectInstance task)
 	return result;
 }
 
-ObjectInstance VirtualMachine::launch_async_method(MethodSymbol* method, std::span<const ObjectInstance> arguments)
+ObjectInstance AsyncRuntime::launch(MethodSymbol* method, std::span<const ObjectInstance> arguments)
 {
-	return invoke_async_method(method, arguments, nullptr);
+	return vm.invoke_async_method(method, arguments, nullptr);
 }
 
 ObjectInstance VirtualMachine::invoke_native_async(MethodSymbol* method, std::span<const ObjectInstance> arguments, std::byte* destination, std::size_t destinationBytes)
@@ -378,13 +388,20 @@ ObjectInstance VirtualMachine::invoke_native_async(MethodSymbol* method, std::sp
 
 	ObjectInstance taskState = m_collector.allocate_instance(resolve_shape(stateType));
 	m_collector.add_root(taskState);
-	ObjectInstance wrapper = create_task_wrapper(taskState);
+	ObjectInstance wrapper = m_async->create_wrapper(taskState);
 
 	// the arguments only need pinning until the frame's own slots hold them
 	for (const ObjectInstance& argument : arguments)
 		m_collector.pin(argument);
 
 	FrameLayout& layout = m_pragmatic.get_or_create_native_layout(m_model, method);
+	const TypeShape* returnShape = layout.has_return_shape() ? layout.get_return_shape() : nullptr;
+	if (returnShape != nullptr && returnShape->get_size() > destinationBytes)
+	{
+		destination = nullptr;
+		destinationBytes = 0;
+	}
+
 	CallStackFrame* frame = push_frame(method, &layout, destination, destinationBytes);
 	for (std::size_t i = 0; i < arguments.size(); ++i)
 		frame->set_argument(static_cast<std::uint16_t>(i), arguments[i]);
@@ -430,43 +447,43 @@ ObjectInstance VirtualMachine::invoke_native_async(MethodSymbol* method, std::sp
 	return wrapper;
 }
 
-ObjectInstance VirtualMachine::delay_task(std::int64_t milliseconds)
+ObjectInstance AsyncRuntime::delay(std::int64_t milliseconds)
 {
-	SymbolTable& table = m_model.get_table();
+	SymbolTable& table = vm.get_model().get_table();
 	StructSymbol* stateType = static_cast<StructSymbol*>(table.get_standard_type(StandardTypes::TaskState));
 
-	ObjectInstance state = m_collector.allocate_instance(resolve_shape(stateType));
-	m_collector.add_root(state);
-	ObjectInstance wrapper = create_task_wrapper(state);
+	ObjectInstance state = vm.get_collector().allocate_instance(vm.resolve_shape(stateType));
+	vm.get_collector().add_root(state);
+	ObjectInstance wrapper = create_wrapper(state);
 
 	auto* delay = static_cast<DelayContext*>(gmt::mem_alloc(sizeof(DelayContext)));
-	delay->vm = this;
+	delay->vm = &vm;
 	delay->state = state;
 
 	std::uint64_t timeout = milliseconds > 0 ? static_cast<std::uint64_t>(milliseconds) : 0;
-	m_async->eventLoop->schedule_timer(timeout, &delay_timer_elapsed, delay, &delay_timer_cancelled);
+	eventLoop->schedule_timer(timeout, &delay_timer_elapsed, delay, &delay_timer_cancelled);
 
 	return wrapper;
 }
 
-ObjectInstance VirtualMachine::continue_task(ObjectInstance task, ObjectInstance continuation)
+ObjectInstance AsyncRuntime::continue_with(ObjectInstance task, ObjectInstance continuation)
 {
 	ObjectInstance sourceState = task_state_of(task);
 	if (sourceState == nullptr)
 	{
-		raise_runtime_exception(L"ContinueWith target is not a Task");
+		vm.raise_runtime_exception(L"ContinueWith target is not a Task");
 		return ObjectInstance::null();
 	}
 
 	// the continuation result shares the source state shape: Task -> Task,
 	// Task<T> -> Task<T>
-	ObjectInstance resultState = m_collector.allocate_instance(sourceState.get_shape());
-	ObjectInstance resultTask = create_task_wrapper(resultState);
+	ObjectInstance resultState = vm.get_collector().allocate_instance(sourceState.get_shape());
+	ObjectInstance resultTask = create_wrapper(resultState);
 
-	m_collector.add_root(resultState);
-	m_collector.add_root(continuation);
+	vm.get_collector().add_root(resultState);
+	vm.get_collector().add_root(continuation);
 
-	TaskRuntime& source = ensure_task_record(sourceState);
+	TaskRuntime& source = ensure_record(sourceState);
 	source.continuations.push_back({ continuation, resultState });
 
 	if (source.completed)
@@ -476,10 +493,10 @@ ObjectInstance VirtualMachine::continue_task(ObjectInstance task, ObjectInstance
 
 		for (const TaskContinuation& pending : continuations)
 		{
-			m_collector.add_root(pending.continuation);
-			m_collector.add_root(sourceState);
-			m_collector.add_root(pending.resultState);
-			m_async->pendingContinuations.push_back({ pending.continuation, sourceState, pending.resultState });
+			vm.get_collector().add_root(pending.continuation);
+			vm.get_collector().add_root(sourceState);
+			vm.get_collector().add_root(pending.resultState);
+			pendingContinuations.push_back({ pending.continuation, sourceState, pending.resultState });
 		}
 	}
 
@@ -514,7 +531,7 @@ ObjectInstance VirtualMachine::invoke_async_method(MethodSymbol* method, std::sp
 
 	ObjectInstance state = m_collector.allocate_instance(resolve_shape(stateType));
 	m_collector.add_root(state);
-	ObjectInstance wrapper = create_task_wrapper(state);
+	ObjectInstance wrapper = m_async->create_wrapper(state);
 
 	if (layout == nullptr)
 		layout = m_pragmatic.find_frame_layout(method);
@@ -618,7 +635,7 @@ void VirtualMachine::finish_async_frame(CallStackFrame* frame)
 		if (ownRecord != m_async->tasks.end())
 			ownRecord->second.child = nullptr;
 
-		complete_task_status(ownState,
+		m_async->complete_status(ownState,
 			static_cast<int>(faulted ? TaskStatus::Faulted : TaskStatus::Completed),
 			value,
 			faulted ? exception : ObjectInstance::null());
@@ -718,7 +735,7 @@ void VirtualMachine::execute_await(CallStackFrame* frame, ByteCodeDecoder& decod
 		bool asyncFrame = frame->get_async_state() != nullptr;
 		if (asyncFrame)
 		{
-			TaskRuntime& record = ensure_task_record(state);
+			TaskRuntime& record = m_async->ensure_record(state);
 			record.waiters.push_back(frame);
 			frame->set_awaited_state(state.get_memory());
 			frame->set_instruction_pointer(decoder.get_cursor());
@@ -863,7 +880,7 @@ void VirtualMachine::abandon_children(CallStackFrame* frame)
 		if (!record->second.completed)
 		{
 			ObjectInstance exception = build_runtime_exception(L"async operation was abandoned");
-			complete_task_status(state, static_cast<int>(TaskStatus::Faulted), ObjectInstance::null(), exception);
+			m_async->complete_status(state, static_cast<int>(TaskStatus::Faulted), ObjectInstance::null(), exception);
 		}
 
 		// a queued continuation keeps the state rooted until the job runs
@@ -968,17 +985,17 @@ void VirtualMachine::run_pending_continuation()
 		{
 			MethodSymbol* target = boxType->methods.front();
 			ObjectInstance arguments[1] = { delegate };
-			ObjectInstance result = try_invoke_method(target, std::span<const ObjectInstance>(arguments, 1), thrown);
+			ObjectInstance result = try_invoke(target, std::span<const ObjectInstance>(arguments, 1), thrown);
 			(void)result;
 		}
 	}
 
 	if (thrown != nullptr)
-		fail_task_state(job.resultState, thrown);
+		m_async->fail_state(job.resultState, thrown);
 	else if (status == static_cast<int>(TaskStatus::Faulted))
-		fail_task_state(job.resultState, sourceException);
+		m_async->fail_state(job.resultState, sourceException);
 	else
-		complete_task_state(job.resultState, sourceResult);
+		m_async->complete_state(job.resultState, sourceResult);
 
 	m_collector.remove_root(job.continuation);
 	m_collector.remove_root(job.sourceState);
@@ -992,12 +1009,12 @@ void VirtualMachine::run_pending_continuation()
 	}
 }
 
-NativeAsyncResource* VirtualMachine::add_native_resource(std::unique_ptr<NativeAsyncResource> resource)
+NativeAsyncResource* AsyncRuntime::add_resource(std::unique_ptr<NativeAsyncResource> resource)
 {
 	if (resource == nullptr)
 		return nullptr;
 
 	NativeAsyncResource* result = resource.get();
-	m_async->nativeResources.push_back(std::move(resource));
+	nativeResources.push_back(std::move(resource));
 	return result;
 }

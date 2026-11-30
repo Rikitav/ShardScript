@@ -55536,7 +55536,7 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_VirtualMachine_invoke_method(shard_VirtualMachine_t self, const void* p0, const void* p1, shard_ObjectInstance_t* out_value)
+	SHARD_API shard_status_t shard_VirtualMachine_invoke(shard_VirtualMachine_t self, const void* p0, const void* p1, shard_ObjectInstance_t* out_value)
 	{
 		if (!self)
 		{
@@ -55549,7 +55549,7 @@ extern "C"
 		*out_value = nullptr;
 		try
 		{
-			auto result = self->invoke_method(*static_cast<shard::MethodSymbol* const*>(p0), *static_cast<const std::span<const shard::ObjectInstance>*>(p1));
+			auto result = self->invoke(*static_cast<shard::MethodSymbol* const*>(p0), *static_cast<const std::span<const shard::ObjectInstance>*>(p1));
 			auto* boxed = shard_box_value<shard::ObjectInstance>(std::move(result));
 			if (!boxed)
 			{
@@ -55702,7 +55702,7 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_VirtualMachine_try_invoke_method(shard_VirtualMachine_t self, const void* p0, const void* p1, shard_ObjectInstance_t p2, shard_ObjectInstance_t* out_value)
+	SHARD_API shard_status_t shard_VirtualMachine_try_invoke(shard_VirtualMachine_t self, const void* p0, const void* p1, shard_ObjectInstance_t p2, shard_ObjectInstance_t* out_value)
 	{
 		if (!self)
 		{
@@ -55715,7 +55715,7 @@ extern "C"
 		*out_value = nullptr;
 		try
 		{
-			auto result = self->try_invoke_method(*static_cast<shard::MethodSymbol* const*>(p0), *static_cast<const std::span<const shard::ObjectInstance>*>(p1), *p2);
+			auto result = self->try_invoke(*static_cast<shard::MethodSymbol* const*>(p0), *static_cast<const std::span<const shard::ObjectInstance>*>(p1), *p2);
 			auto* boxed = shard_box_value<shard::ObjectInstance>(std::move(result));
 			if (!boxed)
 			{

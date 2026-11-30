@@ -2,6 +2,7 @@
 
 
 #include <shard/runtime/GarbageCollector.hpp>
+#include <shard/runtime/AsyncRuntime.hpp>
 #include <shard/runtime/VirtualMachine.hpp>
 
 #include <shard/pragmatic/PragmaticModel.hpp>
@@ -149,7 +150,7 @@ ObjectInstance DelegateRef::operator()(std::initializer_list<ObjectInstance> arg
 	MethodSymbol* target = nullptr;
 	gmt::inline_vector<ObjectInstance, 8> arguments;
 	prepare_delegate_call(m_delegate, args, target, arguments);
-	return m_vm->invoke_method(target, arguments.get_vector());
+	return m_vm->invoke(target, arguments.get_vector());
 }
 
 ObjectInstance DelegateRef::operator()(ObjectInstance destination, std::initializer_list<ObjectInstance> args) const
@@ -160,7 +161,8 @@ ObjectInstance DelegateRef::operator()(ObjectInstance destination, std::initiali
 	MethodSymbol* target = nullptr;
 	gmt::inline_vector<ObjectInstance, 8> arguments;
 	prepare_delegate_call(m_delegate, args, target, arguments);
-	return m_vm->invoke_method_into(target, arguments.get_vector(), destination);
+	const TypeShape* shape = destination.get_shape();
+	return m_vm->invoke(target, arguments.get_vector(), destination.get_memory(), shape != nullptr ? shape->get_size() : 0);
 }
 
 std::optional<std::int64_t> DelegateRef::call_integer(std::initializer_list<ObjectInstance> args) const
@@ -189,7 +191,7 @@ std::optional<T> DelegateRef::call_scalar(std::initializer_list<ObjectInstance> 
 	if (expected != nullptr && target->get_return_type() == expected)
 	{
 		ObjectInstance exception = ObjectInstance::null();
-		ObjectInstance result = m_vm->try_invoke_method_into(target, span, m_scratch.payload(), InvokeScratch::PayloadBytes, exception);
+		ObjectInstance result = m_vm->try_invoke(target, span, exception, m_scratch.payload(), InvokeScratch::PayloadBytes);
 		if (exception != nullptr)
 			return std::nullopt;
 
@@ -203,7 +205,7 @@ std::optional<T> DelegateRef::call_scalar(std::initializer_list<ObjectInstance> 
 
 	// anything else keeps the ordinary call, which also raises the usual kind error when
 	// the caller asked for the wrong scalar
-	ObjectInstance value = m_vm->invoke_method(target, span);
+	ObjectInstance value = m_vm->invoke(target, span);
 	if (value == nullptr)
 		return std::nullopt;
 
@@ -487,7 +489,7 @@ void FuncCallState::throw_argument_out_of_range(std::wstring_view message)
 InvokeResult FuncCallState::try_invoke_method(MethodSymbol* method, std::span<const ObjectInstance> args)
 {
 	ObjectInstance exception = ObjectInstance::null();
-	ObjectInstance result = m_vm.try_invoke_method(method, args, exception);
+	ObjectInstance result = m_vm.try_invoke(method, args, exception);
 	return InvokeResult(result, exception);
 }
 
@@ -524,7 +526,8 @@ InvokeResult FuncCallState::try_invoke_into(MethodSymbol* method, std::span<cons
 	}
 
 	ObjectInstance exception = ObjectInstance::null();
-	ObjectInstance result = m_vm.try_invoke_method_into(method, args, destination, exception);
+	const TypeShape* shape = destination != nullptr ? destination.get_shape() : nullptr;
+	ObjectInstance result = m_vm.try_invoke(method, args, exception, destination.get_memory(), shape != nullptr ? shape->get_size() : 0);
 	return InvokeResult(result, exception);
 }
 
@@ -536,7 +539,7 @@ std::optional<T> FuncCallState::invoke_scalar(MethodSymbol* method, std::span<co
 	if (expected != nullptr && method != nullptr && method->get_return_type() == expected)
 	{
 		ObjectInstance exception = ObjectInstance::null();
-		ObjectInstance result = m_vm.try_invoke_method_into(method, args, invoke_scratch_payload(), InvokeScratch::PayloadBytes, exception);
+		ObjectInstance result = m_vm.try_invoke(method, args, exception, invoke_scratch_payload(), InvokeScratch::PayloadBytes);
 		if (exception != nullptr)
 		{
 			outException = exception;
@@ -612,7 +615,7 @@ InvokeResult FuncCallState::new_object(StructSymbol* type, ConstructorSymbol* ct
 		fullArgs.push_back(arg);
 
 	ObjectInstance exception = ObjectInstance::null();
-	m_vm.try_invoke_method(ctor, fullArgs.get_vector(), exception);
+	m_vm.try_invoke(ctor, fullArgs.get_vector(), exception);
 
 	if (exception != nullptr)
 		return InvokeResult(ObjectInstance::null(), exception);
@@ -652,7 +655,7 @@ DelegateRef FuncCallState::wrap_delegate(ObjectInstance delegate)
 
 ObjectInstance FuncCallState::launch_async(MethodSymbol* method, std::span<const ObjectInstance> args)
 {
-	return m_vm.launch_async_method(method, args);
+	return m_vm.get_async().launch(method, args);
 }
 
 ObjectInstance FuncCallState::launch_async(MethodSymbol* method, std::initializer_list<ObjectInstance> args)
@@ -662,25 +665,25 @@ ObjectInstance FuncCallState::launch_async(MethodSymbol* method, std::initialize
 
 ObjectInstance FuncCallState::await(ObjectInstance task)
 {
-	return m_vm.await_task(task);
+	return m_vm.get_async().await(task);
 }
 
 bool FuncCallState::is_task_completed(ObjectInstance task)
 {
-	return m_vm.is_task_completed(task);
+	return m_vm.get_async().is_completed(task);
 }
 
 void FuncCallState::complete(ObjectInstance task, ObjectInstance result)
 {
-	m_vm.complete_task(task, result);
+	m_vm.get_async().complete(task, result);
 }
 
 void FuncCallState::complete(ObjectInstance task)
 {
-	m_vm.complete_task(task);
+	m_vm.get_async().complete(task);
 }
 
 void FuncCallState::fail(ObjectInstance task, ObjectInstance exception)
 {
-	m_vm.fail_task(task, exception);
+	m_vm.get_async().fail(task, exception);
 }

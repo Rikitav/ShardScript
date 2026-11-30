@@ -5,16 +5,27 @@
 #include <shard/runtime/ObjectInstance.hpp>
 
 #include <gmt/Containers.hpp>
+#include <gmt/Ref.hpp>
 
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
 
 namespace shard
 {
 	class EventLoop;
+	class MethodSymbol;
 	class VirtualMachine;
 	class StructSymbol;
+
+	// Opaque handle a library keeps for as long as a native async resource must
+	// live; the runtime owns the object and destroys it with the VM.
+	class SHARD_API NativeAsyncResource
+	{
+	public:
+		virtual ~NativeAsyncResource() = default;
+	};
 
 	enum class TaskStatus
 	{
@@ -57,8 +68,11 @@ namespace shard
 
 	// All async state owned by the VM. Kept out of the public header so libuv
 	// and the task bookkeeping stay implementation details.
-	struct AsyncRuntime
+	struct SHARD_API AsyncRuntime
 	{
+		// the VM drives the frames; the runtime owns the tables they live in
+		friend class VirtualMachine;
+
 		explicit AsyncRuntime(VirtualMachine& virtualMachine);
 		~AsyncRuntime();
 
@@ -72,5 +86,27 @@ namespace shard
 		std::size_t runnableHead = 0;
 		gmt::vector<ContinuationJob> pendingContinuations;
 		gmt::vector<std::unique_ptr<NativeAsyncResource>> nativeResources;
+
+		// ---- the surface native libraries drive async work through ----------
+		ObjectInstance launch(MethodSymbol* method, std::span<const ObjectInstance> arguments);
+		ObjectInstance await(ObjectInstance task);
+		bool is_completed(ObjectInstance task);
+		void complete(ObjectInstance task, ObjectInstance result);
+		void complete(ObjectInstance task);
+		void fail(ObjectInstance task, ObjectInstance exception);
+
+		// the state-level settle paths: what a task-backed native and AsyncToken use
+		void complete_state(ObjectInstance state, ObjectInstance result);
+		void fail_state(ObjectInstance state, ObjectInstance exception);
+		ObjectInstance create_wrapper(ObjectInstance state);
+		ObjectInstance delay(std::int64_t milliseconds);
+		ObjectInstance continue_with(ObjectInstance task, ObjectInstance continuation);
+
+		EventLoop& get_event_loop();
+		NativeAsyncResource* add_resource(std::unique_ptr<NativeAsyncResource> resource);
+
+	private:
+		TaskRuntime& ensure_record(ObjectInstance state);
+		void complete_status(ObjectInstance state, int status, ObjectInstance result, ObjectInstance exception);
 	};
 }

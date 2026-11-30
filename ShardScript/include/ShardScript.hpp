@@ -229,6 +229,7 @@
 #include <shard/runtime/PrimitiveMath.hpp>
 #include <shard/runtime/GarbageCollector.hpp>
 #include <shard/runtime/CallStackFrame.hpp>
+#include <shard/runtime/AsyncRuntime.hpp>
 #include <shard/runtime/VirtualMachine.hpp>
 
 // --- Library Framework ---

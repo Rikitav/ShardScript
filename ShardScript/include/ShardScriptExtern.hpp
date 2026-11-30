@@ -2013,12 +2013,12 @@ extern "C"
 	SHARD_API shard_VirtualProgramImage_t shard_VirtualMachine_get_program(shard_VirtualMachine_t self);
 	SHARD_API shard_status_t shard_VirtualMachine_get_unhandled_exception(shard_VirtualMachine_t self, shard_ObjectInstance_t* out_value);
 	SHARD_API shard_status_t shard_VirtualMachine_get_unhandled_message(shard_VirtualMachine_t self, wchar_t* buffer, std::size_t buffer_len, std::size_t* out_len);
-	SHARD_API shard_status_t shard_VirtualMachine_invoke_method(shard_VirtualMachine_t self, const void* p0, const void* p1, shard_ObjectInstance_t* out_value);
+	SHARD_API shard_status_t shard_VirtualMachine_invoke(shard_VirtualMachine_t self, const void* p0, const void* p1, shard_ObjectInstance_t* out_value);
 	SHARD_API shard_status_t shard_VirtualMachine_operator_assign(shard_VirtualMachine_t self, shard_VirtualMachine_t p0);
 	SHARD_API shard_status_t shard_VirtualMachine_raise_exception(shard_VirtualMachine_t self, shard_ObjectInstance_t p0);
 	SHARD_API shard_status_t shard_VirtualMachine_raise_runtime_exception(shard_VirtualMachine_t self, const wchar_t* p0);
 	SHARD_API shard_status_t shard_VirtualMachine_run(shard_VirtualMachine_t self);
-	SHARD_API shard_status_t shard_VirtualMachine_try_invoke_method(shard_VirtualMachine_t self, const void* p0, const void* p1, shard_ObjectInstance_t p2, shard_ObjectInstance_t* out_value);
+	SHARD_API shard_status_t shard_VirtualMachine_try_invoke(shard_VirtualMachine_t self, const void* p0, const void* p1, shard_ObjectInstance_t p2, shard_ObjectInstance_t* out_value);
 	SHARD_API int shard_detail_unwrap_arg(shard_ObjectInstance_t p0, bool* p1);
 	SHARD_API wchar_t* shard_detail_unwrap_string(shard_ObjectInstance_t p0);
 

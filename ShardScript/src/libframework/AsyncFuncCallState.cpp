@@ -1,6 +1,7 @@
 #include <shard/libframework/AsyncFuncCallState.hpp>
 
 #include <shard/runtime/GarbageCollector.hpp>
+#include <shard/runtime/AsyncRuntime.hpp>
 #include <shard/runtime/VirtualMachine.hpp>
 
 #include <shard/pragmatic/PragmaticModel.hpp>
@@ -90,7 +91,7 @@ void AsyncToken::reset()
 	ObjectInstance state = m_taskState;
 	m_vm = nullptr;
 	m_taskState = ObjectInstance::null();
-	vm->fail_task_state(state, vm->build_runtime_exception(L"Asynchronous operation was abandoned"));
+	vm->get_async().fail_state(state, vm->build_runtime_exception(L"Asynchronous operation was abandoned"));
 }
 
 void AsyncToken::complete()
@@ -107,7 +108,7 @@ void AsyncToken::complete(std::int64_t value)
 	ObjectInstance state = m_taskState;
 	m_vm = nullptr;
 	m_taskState = ObjectInstance::null();
-	vm->complete_task_state(state, box_integer(*vm, value));
+	vm->get_async().complete_state(state, box_integer(*vm, value));
 }
 
 void AsyncToken::complete(bool value)
@@ -119,7 +120,7 @@ void AsyncToken::complete(bool value)
 	ObjectInstance state = m_taskState;
 	m_vm = nullptr;
 	m_taskState = ObjectInstance::null();
-	vm->complete_task_state(state, box_boolean(*vm, value));
+	vm->get_async().complete_state(state, box_boolean(*vm, value));
 }
 
 void AsyncToken::complete(std::wstring_view value)
@@ -131,7 +132,7 @@ void AsyncToken::complete(std::wstring_view value)
 	ObjectInstance state = m_taskState;
 	m_vm = nullptr;
 	m_taskState = ObjectInstance::null();
-	vm->complete_task_state(state, vm->create_string(value));
+	vm->get_async().complete_state(state, vm->create_string(value));
 }
 
 void AsyncToken::complete(ObjectInstance value)
@@ -143,7 +144,7 @@ void AsyncToken::complete(ObjectInstance value)
 	ObjectInstance state = m_taskState;
 	m_vm = nullptr;
 	m_taskState = ObjectInstance::null();
-	vm->complete_task_state(state, value);
+	vm->get_async().complete_state(state, value);
 }
 
 void AsyncToken::fail(std::wstring_view errorMessage)
@@ -155,7 +156,7 @@ void AsyncToken::fail(std::wstring_view errorMessage)
 	ObjectInstance state = m_taskState;
 	m_vm = nullptr;
 	m_taskState = ObjectInstance::null();
-	vm->fail_task_state(state, vm->build_runtime_exception(errorMessage));
+	vm->get_async().fail_state(state, vm->build_runtime_exception(errorMessage));
 }
 
 void AsyncToken::fail(ObjectInstance exception)
@@ -167,7 +168,7 @@ void AsyncToken::fail(ObjectInstance exception)
 	ObjectInstance state = m_taskState;
 	m_vm = nullptr;
 	m_taskState = ObjectInstance::null();
-	vm->fail_task_state(state, exception);
+	vm->get_async().fail_state(state, exception);
 }
 
 AsyncFuncCallState::AsyncFuncCallState(VirtualMachine& vm, CallStackFrame* frame, MethodSymbol* method, ObjectInstance taskState)
@@ -262,7 +263,7 @@ void AsyncFuncCallState::complete(std::int64_t value)
 		return;
 
 	m_finished = true;
-	m_vm.complete_task_state(m_taskState, box_integer(m_vm, value));
+	m_vm.get_async().complete_state(m_taskState, box_integer(m_vm, value));
 }
 
 void AsyncFuncCallState::complete(bool value)
@@ -271,7 +272,7 @@ void AsyncFuncCallState::complete(bool value)
 		return;
 
 	m_finished = true;
-	m_vm.complete_task_state(m_taskState, box_boolean(m_vm, value));
+	m_vm.get_async().complete_state(m_taskState, box_boolean(m_vm, value));
 }
 
 void AsyncFuncCallState::complete(std::wstring_view value)
@@ -280,7 +281,7 @@ void AsyncFuncCallState::complete(std::wstring_view value)
 		return;
 
 	m_finished = true;
-	m_vm.complete_task_state(m_taskState, m_vm.create_string(value));
+	m_vm.get_async().complete_state(m_taskState, m_vm.create_string(value));
 }
 
 void AsyncFuncCallState::complete(ObjectInstance value)
@@ -289,7 +290,7 @@ void AsyncFuncCallState::complete(ObjectInstance value)
 		return;
 
 	m_finished = true;
-	m_vm.complete_task_state(m_taskState, value);
+	m_vm.get_async().complete_state(m_taskState, value);
 }
 
 void AsyncFuncCallState::complete_sync(FuncHandler handler)
@@ -326,7 +327,7 @@ void AsyncFuncCallState::fail(std::wstring_view errorMessage)
 		return;
 
 	m_finished = true;
-	m_vm.fail_task_state(m_taskState, m_vm.build_runtime_exception(errorMessage));
+	m_vm.get_async().fail_state(m_taskState, m_vm.build_runtime_exception(errorMessage));
 }
 
 void AsyncFuncCallState::fail(ObjectInstance exception)
@@ -335,7 +336,7 @@ void AsyncFuncCallState::fail(ObjectInstance exception)
 		return;
 
 	m_finished = true;
-	m_vm.fail_task_state(m_taskState, exception);
+	m_vm.get_async().fail_state(m_taskState, exception);
 }
 
 AsyncToken AsyncFuncCallState::defer()

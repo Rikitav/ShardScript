@@ -378,6 +378,13 @@ FrameLayout& PragmaticModel::get_or_create_native_layout(SemanticModel& model, M
 	layout.set_variable_shapes({});
 	layout.set_locals_bytes(layout.compute_locals_bytes(argumentShapes.get_vector(), {}));
 
+	// an open return type carries its shape in the value, so the layout publishes none
+	SymbolTable& table = model.get_table();
+	StructSymbol* returnType = substitute(declaration->get_return_type());
+	const bool openReturn = returnType == nullptr || returnType == table.get_void_primitive()
+		|| model.contains_type_parameter(returnType);
+	layout.set_return_shape(openReturn ? nullptr : find_or_create_type_shape(model, returnType));
+
 	// a native body never evaluates bytecode on its own frame
 	layout.publish_eval_layout(0, 0, false);
 	return layout;
