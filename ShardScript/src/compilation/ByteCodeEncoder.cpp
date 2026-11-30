@@ -517,6 +517,11 @@ void ByteCodeEncoder::emit_call_method_into(MethodSymbol* method, std::uint16_t 
 	append_data_value(m_image.get_text_section(), slot);
 }
 
+void ByteCodeEncoder::emit_finalize()
+{
+	append_data_value(m_image.get_text_section(), OpCode::FINALIZE);
+}
+
 void ByteCodeEncoder::emit_return_placed()
 {
 	append_data_value(m_image.get_text_section(), OpCode::RETURN_PLACED);

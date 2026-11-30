@@ -118,6 +118,11 @@ namespace shard
 		// itself, so the destination only ever receives value bytes.
 		ObjectInstance invoke(MethodSymbol* method, std::span<const ObjectInstance> arguments, std::byte* destination = nullptr, std::size_t destinationBytes = 0, const FrameLayout* layout = nullptr, std::uint32_t interfaceSlot = DirectCallSlot);
 
+		// Runs the drop the instance's type declares, once per object. The collector
+		// calls it at reclamation and an owned slot calls it as its scope ends, so the
+		// two paths can never release the same object twice.
+		void finalize_instance(ObjectInstance instance);
+
 		// Same, but a raise lands in outException instead of unwinding the caller.
 		ObjectInstance try_invoke(MethodSymbol* method, std::span<const ObjectInstance> arguments, ObjectInstance& outException, std::byte* destination = nullptr, std::size_t destinationBytes = 0);
 

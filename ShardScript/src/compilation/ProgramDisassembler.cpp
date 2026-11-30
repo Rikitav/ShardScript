@@ -322,6 +322,12 @@ namespace
 				break;
 			}
 
+			case OpCode::FINALIZE:
+			{
+				opcode = L"finalize";
+				break;
+			}
+
 			case OpCode::LOADSTATICFIELD:
 			{
 				opcode = L"ldsfld";

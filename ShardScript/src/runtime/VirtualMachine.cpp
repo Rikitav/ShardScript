@@ -78,6 +78,17 @@ namespace
 	}
 }
 
+namespace
+{
+	// the collector retains a doomed instance and hands it over after the sweep
+	void run_finalizer(void* context, std::byte* payload)
+	{
+		VirtualMachine& vm = *static_cast<VirtualMachine*>(context);
+		const TypeShape* shape = GarbageCollector::get_header(payload)->shape;
+		vm.finalize_instance(ObjectInstance(shape, payload, &vm.get_collector()));
+	}
+}
+
 VirtualMachine::VirtualMachine(VirtualProgramImage& program, SemanticModel& model, PragmaticModel& pragmatic)
 	: m_program(program)
 	, m_model(model)
@@ -85,6 +96,7 @@ VirtualMachine::VirtualMachine(VirtualProgramImage& program, SemanticModel& mode
 	, m_collector(model, pragmatic)
 {
 	SymbolTable& table = m_model.get_table();
+	m_collector.set_finalizer_runner(&run_finalizer, this);
 	m_primitiveShapes.boolean = resolve_shape(table.get_boolean_primitive());
 	m_primitiveShapes.integer = resolve_shape(table.get_integer_primitive());
 	m_primitiveShapes.floatReal = resolve_shape(table.get_float_primitive());
@@ -431,6 +443,30 @@ void VirtualMachine::execute_frame(CallStackFrame* frame)
 		OpCode opcode = decoder.absorb_opcode();
 		process_code(frame, decoder, opcode);
 	}
+}
+
+void VirtualMachine::finalize_instance(ObjectInstance instance)
+{
+	if (instance == nullptr)
+		return;
+
+	ObjectHeader* header = header_of(instance.get_memory());
+	if (header->is_finalized())
+		return;
+
+	const TypeShape* shape = header->shape;
+	MethodSymbol* dropMethod = shape != nullptr ? shape->get_drop_method() : nullptr;
+	if (dropMethod == nullptr)
+		return;
+
+	// the mark goes first: a drop that raises, or that is re-entered, cannot run twice
+	header->set_finalized();
+
+	m_collector.pin(instance);
+	const ObjectInstance arguments[1] = { instance };
+	ObjectInstance ignored = ObjectInstance::null();
+	try_invoke(dropMethod, std::span<const ObjectInstance>(arguments, 1), ignored);
+	m_collector.unpin(1);
 }
 
 ObjectInstance VirtualMachine::invoke(MethodSymbol* method, std::span<const ObjectInstance> arguments, std::byte* destination, std::size_t destinationBytes, const FrameLayout* layout, std::uint32_t interfaceSlot)
@@ -1075,6 +1111,12 @@ void VirtualMachine::process_code(CallStackFrame* frame, ByteCodeDecoder& decode
 			}
 
 			frame->set_interruption(InterruptionReason::ValueReturned);
+			break;
+		}
+
+		case OpCode::FINALIZE:
+		{
+			finalize_instance(frame->pop_entry());
 			break;
 		}
 

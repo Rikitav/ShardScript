@@ -165,6 +165,7 @@ namespace
 		{ L"in", TokenType::InKeyword },
 
 		{ L"new", TokenType::NewKeyword },
+		{ L"drop", TokenType::DropKeyword },
 		{ L"get", TokenType::GetKeyword },
 		{ L"set", TokenType::SetKeyword },
 		{ L"this", TokenType::ThisKeyword },

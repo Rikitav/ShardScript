@@ -67,6 +67,7 @@ namespace shard
 		gmt::vector<StructSymbol*> m_genericArguments;
 		gmt::vector<SlotInfo> m_slots;
 		gmt::vector<MethodSymbol*> m_vtable; // interface member slot -> implementation
+		MethodSymbol* m_dropMethod = nullptr; // the type's 'drop' member, null when it declares none
 
 		static constexpr unsigned ValueKindShift = 0;
 		static constexpr unsigned ShapeFlagShift = 8;
@@ -153,6 +154,12 @@ namespace shard
 		}
 
 		void set_vtable(gmt::vector<MethodSymbol*> entries);
+
+		// the finalizer this type declares: the collector runs it at reclamation, and
+		// an owned slot runs it at scope exit
+		SHARD_FORCE_INLINE bool has_drop() const { return m_dropMethod != nullptr; }
+		SHARD_FORCE_INLINE MethodSymbol* get_drop_method() const { return m_dropMethod; }
+		SHARD_FORCE_INLINE void set_drop_method(MethodSymbol* method) { m_dropMethod = method; }
 	};
 
 	constexpr TypeShape::ShapeFlag operator|(TypeShape::ShapeFlag left, TypeShape::ShapeFlag right)

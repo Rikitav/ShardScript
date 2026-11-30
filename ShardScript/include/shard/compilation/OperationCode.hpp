@@ -581,6 +581,13 @@ namespace shard
 		/// <summary>
 		/// Full write barrier: counts the incoming reference and releases the outgoing one.
 		/// </summary>
-		SET_FIELD_PTR
+		SET_FIELD_PTR,
+
+		/// <summary>
+		/// Pops an instance and runs the drop its type declares, once: the object's
+		/// header records that the finalize already ran. Null pops are ignored.
+		/// <para>Includes no additional parameters.</para>
+		/// </summary>
+		FINALIZE
 	};
 }

@@ -117,6 +117,13 @@ void ByteCodeEmitter::emit_assignment(const BinaryExpressionSyntax* node)
 		std::optional<std::uint16_t> slot = slot_of(bound);
 		if (slot.has_value())
 		{
+			// the value the slot holds now stops being owned here, so it is released
+			// before the store overwrites the only reference to it
+			StructSymbol* slotType = bound->get_kind() == SyntaxKind::VariableStatement
+				? static_cast<VariableSymbol*>(bound)->get_type()
+				: nullptr;
+			emit_release_before_store(*slot, slotType);
+
 			emit_converted(node->get_right());
 			m_encoder.emit_duplicate();
 			eval_push(sizeof(void*));

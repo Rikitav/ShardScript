@@ -214,6 +214,7 @@ namespace shard
 		IndexatorDeclarationSyntax* read_indexator_declaration(SourceProvider& reader, SyntaxNode* parent);
 		AccessorDeclarationSyntax* read_accessor_declaration(SourceProvider& reader, SyntaxNode* parent);
 		ConstructorDeclarationSyntax* read_constructor_declaration(SourceProvider& reader, SyntaxNode* parent);
+		FunctionDeclarationSyntax* read_drop_declaration(SourceProvider& reader, SyntaxNode* parent);
 		OperatorDeclarationSyntax* read_operator_declaration(SourceProvider& reader, SyntaxNode* parent);
 		DelegateDeclarationSyntax* read_delegate_declaration(SourceProvider& reader, SyntaxNode* parent);
 		FunctionDeclarationSyntax* read_function_declaration(SourceProvider& reader, SyntaxNode* parent);

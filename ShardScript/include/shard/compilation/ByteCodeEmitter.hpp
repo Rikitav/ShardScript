@@ -134,6 +134,13 @@ namespace shard
 		// the type does not implement IDisposable
 		MethodSymbol* resolve_dispose_method(StructSymbol* type);
 
+		// the type's own finalizer, or null when it declares none
+		void emit_local_initializer(const ExpressionSyntax* initializer, std::uint16_t slot, PlacementVerdict verdict);
+		MethodSymbol* resolve_drop_method(StructSymbol* type);
+		void register_local_drop(VariableSymbol* symbol, std::uint16_t slot, PlacementVerdict verdict);
+		void emit_deferred_drop(std::uint16_t slot);
+		void emit_release_before_store(std::uint16_t slot, StructSymbol* type);
+
 		void emit_condition_jump(const ExpressionSyntax* condition, bool jumpWhenTrue);
 		void emit_converted(const ExpressionSyntax* expression);
 		void emit_receiver(const ExpressionSyntax* receiver);

@@ -528,6 +528,21 @@ void DeclarationCollector::visit_function_declaration(const FunctionDeclarationS
 			get_diagnostics().report_error(node->get_location(), L"Method should not have a Body, as it's declared inside interface");
 	}
 
+	if (symbol->get_name() == L"drop")
+	{
+		// the finalizer the collector and an owned slot run: it takes the instance,
+		// so it is an instance member of a reference-shaped type and nothing else
+		if (symbol->get_linking() != LINK_INSTANCE)
+			get_diagnostics().report_error(node->get_location(), L"'drop' is an instance member");
+
+		if (parent != nullptr && parent->is_type())
+		{
+			StructSymbol* owner = gmt::as<StructSymbol>(parent);
+			if (owner != nullptr && get_symbol_table().is_native_storage(owner))
+				get_diagnostics().report_error(node->get_location(), L"'drop' needs a reference type");
+		}
+	}
+
 	if (!(node->get_return_type() == nullptr))
 		node->get_return_type()->accept(*this);
 

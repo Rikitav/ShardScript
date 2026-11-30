@@ -101,6 +101,12 @@ namespace shard
 		// a re-entrant pass would walk a table this one is still compacting
 		bool m_reconciling = false;
 
+		// objects whose type declares a drop: retained with FINALIZED set, then handed
+		// to the runner once the sweep is done
+		gmt::vector<std::byte*> m_finalizers;
+		void (*m_finalizerRunner)(void* context, std::byte* payload) = nullptr;
+		void* m_finalizerContext = nullptr;
+
 		bool m_stressMode = false;
 
 		// active VM frames as an intrusive list, so activation and unwind are O(1)
@@ -222,6 +228,12 @@ namespace shard
 		// allocating call fails immediately instead of surviving on luck. Nothing an
 		// ordinary run can tune, and no effect on what a correct program prints.
 		void set_stress_mode(bool enabled) { m_stressMode = enabled; }
+
+		// The drop runner: the collector cannot run script code itself, so it retains
+		// the doomed instance and hands it over once the sweep has finished. A drop
+		// therefore runs outside the table walk, may allocate, and must not raise.
+		using FinalizerRunner = void (*)(void* context, std::byte* payload);
+		void set_finalizer_runner(FinalizerRunner runner, void* context);
 
 		// True when the object holding `payload` is heap-resident, so the slots it
 		// owns hold reference counts. Frame-resident storage and eval entries are

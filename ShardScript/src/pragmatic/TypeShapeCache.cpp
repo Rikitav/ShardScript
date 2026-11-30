@@ -8,6 +8,7 @@
 #include <shard/semantic/symbols/FieldSymbol.hpp>
 #include <shard/semantic/symbols/GenericTypeSymbol.hpp>
 #include <shard/semantic/symbols/NullableTypeSymbol.hpp>
+#include <shard/semantic/symbols/MethodSymbol.hpp>
 #include <shard/semantic/symbols/StructSymbol.hpp>
 #include <shard/semantic/symbols/TypeParameterSymbol.hpp>
 
@@ -294,6 +295,17 @@ void TypeShapeCache::build(TypeShape* shape, SemanticModel& model)
 	else if (!baseType->type_parameters.empty() && !genericArgs.empty())
 	{
 		within = table.find_or_create_generic_type(baseType, genericArgs);
+	}
+
+	// a drop member is the type's finalizer; a generic construction shares the
+	// definition's body, so it shares the method symbol too
+	for (MethodSymbol* method : fieldOwner->methods)
+	{
+		if (method != nullptr && method->get_linking() == LINK_INSTANCE && method->get_name() == L"drop")
+		{
+			shape->set_drop_method(method);
+			break;
+		}
 	}
 
 	std::size_t offset = 0;

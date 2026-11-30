@@ -542,6 +542,12 @@ MemberDeclarationSyntax* SourceParser::read_member_declaration(SourceProvider& r
 			break;
 		}
 
+		case TokenType::DropKeyword:
+		{
+			member = read_drop_declaration(reader, parent);
+			break;
+		}
+
 		case TokenType::OperatorKeyword:
 		{
 			member = read_operator_declaration(reader, parent);
@@ -1234,6 +1240,51 @@ AccessorDeclarationSyntax* SourceParser::read_accessor_declaration(SourceProvide
 	// expression-bodied accessors require a trailing semicolon
 	if (!(syntax->get_body() == nullptr) && syntax->get_body()->get_kind() == SyntaxKind::ArrowClause)
 		syntax->set_semicolon(expect(reader, TokenType::Semicolon, L"Expected ';'"));
+
+	return syntax;
+}
+
+FunctionDeclarationSyntax* SourceParser::read_drop_declaration(SourceProvider& reader, SyntaxNode* parent)
+{
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<FunctionDeclarationSyntax>(parent);
+
+	// drop { } / drop => expression;  -- no parameters and no return type
+	syntax->set_declare_token(expect(reader, TokenType::DropKeyword, L"Expected 'drop' keyword"));
+	syntax->set_identifier(syntax->get_declare_token());
+
+	if (!reader.can_consume())
+	{
+		m_diagnostics.report_error(syntax->get_declare_token(), L"Expected drop body");
+		return syntax;
+	}
+
+	if (reader.current().get_type() == TokenType::OpenCurl)
+	{
+		m_diagnostics.report_error(reader.current(), L"'drop' takes no parameters");
+		syntax->set_parameters_list(read_method_parameters(reader, syntax));
+	}
+
+	if (reader.current().get_type() == TokenType::ArrowOperator)
+	{
+		m_diagnostics.report_error(reader.current(), L"'drop' declares no return type");
+		reader.consume();
+
+		if (reader.can_consume() && reader.current().get_type() != TokenType::OpenBrace && reader.current().get_type() != TokenType::Semicolon)
+			read_type(reader, syntax);
+	}
+
+	if (reader.can_consume() && reader.current().get_type() == TokenType::Semicolon)
+	{
+		m_diagnostics.report_error(reader.current(), L"'drop' needs a body");
+		syntax->set_semicolon(reader.current());
+		reader.consume();
+		return syntax;
+	}
+
+	syntax->set_body(read_body(reader, syntax));
+	if (!(syntax->get_body() == nullptr) && syntax->get_body()->get_kind() == SyntaxKind::ArrowClause)
+		syntax->set_semicolon(expect(reader, TokenType::Semicolon, L"Missing ';' token"));
 
 	return syntax;
 }

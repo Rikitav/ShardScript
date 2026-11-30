@@ -750,6 +750,12 @@ void GarbageCollector::destroy_object(std::byte* payload)
 	m_slab.deallocate(reinterpret_cast<std::byte*>(header), totalBytes);
 }
 
+void GarbageCollector::set_finalizer_runner(FinalizerRunner runner, void* context)
+{
+	m_finalizerRunner = runner;
+	m_finalizerContext = context;
+}
+
 void GarbageCollector::reconcile()
 {
 	if (m_reconciling)
@@ -785,6 +791,19 @@ void GarbageCollector::reconcile()
 			continue;
 		}
 
+		// a type that declares a drop is finalized before its storage is reused; the
+		// object stays in the table so the run itself keeps it alive
+		const MethodSymbol* dropMethod = nullptr;
+		if (header->shape != nullptr)
+			dropMethod = header->shape->get_drop_method();
+
+		if (dropMethod != nullptr && !header->is_finalized())
+		{
+			m_finalizers.push_back(payload);
+			m_zeroCountTable[write++] = payload;
+			continue;
+		}
+
 		release_children(payload, header->shape);
 		destroy_object(payload);
 	}
@@ -803,6 +822,20 @@ void GarbageCollector::reconcile()
 	m_liveBytesAtReconcile = m_liveBytes;
 	m_allocationsSinceReconcile = 0;
 	m_bytesSinceReconcile = 0;
+
+	// the walk is over, so a drop may allocate and store freely; m_reconciling stays
+	// set, which turns such a collection request into a no-op instead of a nested pass
+	if (!m_finalizers.empty())
+	{
+		gmt::vector<std::byte*> pending = std::move(m_finalizers);
+		m_finalizers.clear();
+
+		if (m_finalizerRunner != nullptr)
+		{
+			for (std::byte* payload : pending)
+				m_finalizerRunner(m_finalizerContext, payload);
+		}
+	}
 
 	m_reconciling = false;
 }

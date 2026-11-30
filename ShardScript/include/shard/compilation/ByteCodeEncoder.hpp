@@ -130,6 +130,7 @@ namespace shard
 		void emit_call_method_into(MethodSymbol* method, std::uint16_t slot);
 		void emit_call_delegate(DelegateTypeSymbol* type);
 		void emit_return_placed();
+		void emit_finalize();
 	void emit_await();
 		void emit_is_instance(StructSymbol* type);
 		void emit_cast_as(StructSymbol* type);

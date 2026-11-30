@@ -9,6 +9,7 @@ namespace shard
 		EndOfFile,   // End of file
 		Trivia,      // any non-visible
 		NewKeyword,  // new keyword
+		DropKeyword, // drop
 		Identifier,	 // member name
 
 		// Generic operators

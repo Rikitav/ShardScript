@@ -123,6 +123,85 @@ void ByteCodeEmitter::visit_statements_block(const StatementsBlockSyntax* node)
 	emit_scope_defers();
 }
 
+MethodSymbol* ByteCodeEmitter::resolve_drop_method(StructSymbol* type)
+{
+	if (type == nullptr)
+		return nullptr;
+
+	// a nullable slot holds a pointer to the value, so the value's own type is the one
+	// that declares the finalizer
+	while (type->get_kind() == SyntaxKind::NullableType)
+		type = static_cast<NullableTypeSymbol*>(type)->get_underlaying_type();
+
+	if (type == nullptr)
+		return nullptr;
+
+	// an instantiation declares nothing of its own
+	if (type->get_kind() == SyntaxKind::GenericType)
+		type = static_cast<GenericTypeSymbol*>(type)->get_underlaying_type();
+
+	if (type == nullptr || !type->is_type())
+		return nullptr;
+
+	for (MethodSymbol* method : type->methods)
+	{
+		if (method != nullptr && method->get_linking() == LINK_INSTANCE && method->get_name() == L"drop")
+			return method;
+	}
+
+	return nullptr;
+}
+
+void ByteCodeEmitter::emit_deferred_drop(std::uint16_t slot)
+{
+	register_defer();
+
+	std::size_t deferAt = mark_position();
+	m_encoder.emit_defer(0);
+
+	std::size_t skipAt = mark_position();
+	m_encoder.emit_jump(0);
+
+	patch_jump(deferAt);
+	m_encoder.emit_load_local(slot);
+	eval_push(sizeof(void*));
+	m_encoder.emit_finalize();
+	eval_pop();
+	m_encoder.emit_defer_break();
+
+	patch_jump(skipAt);
+}
+
+void ByteCodeEmitter::register_local_drop(VariableSymbol* symbol, std::uint16_t slot, PlacementVerdict verdict)
+{
+	if (symbol == nullptr)
+		return;
+
+	MethodSymbol* drop = resolve_drop_method(symbol->get_type());
+	if (drop == nullptr)
+		return;
+
+	// a frame-resident value is this scope's to release, exactly like a defer; a heap
+	// one belongs to the collector, and a returned one belongs to the caller
+	if (verdict != PlacementVerdict::Stack)
+		return;
+
+	emit_deferred_drop(slot);
+}
+
+void ByteCodeEmitter::emit_release_before_store(std::uint16_t slot, StructSymbol* type)
+{
+	// the slot is about to lose its value: release it while it is still reachable
+	if (resolve_drop_method(type) == nullptr)
+		return;
+
+	// finalize ignores a null and a second visit, so no branch is needed here
+	m_encoder.emit_load_local(slot);
+	eval_push(sizeof(void*));
+	m_encoder.emit_finalize();
+	eval_pop();
+}
+
 void ByteCodeEmitter::visit_expression_statement(const ExpressionStatementSyntax* node)
 {
 	if (node == nullptr || (node->get_expression() == nullptr))
@@ -174,19 +253,25 @@ void ByteCodeEmitter::visit_variable_statement(const VariableStatementSyntax* no
 	PlacementVerdict verdict = local_verdict(symbol);
 	const ExpressionSyntax* initializer = node->get_expression();
 
+	emit_local_initializer(initializer, *slot, verdict);
+	register_local_drop(symbol, *slot, verdict);
+}
+
+void ByteCodeEmitter::emit_local_initializer(const ExpressionSyntax* initializer, std::uint16_t slot, PlacementVerdict verdict)
+{
 	bool stackPlaced = is_frame_storage(verdict);
 	bool hasConversion = get_model().get_nullable_conversion(initializer).kind != NullableConversionKind::NONE;
 	bool specialPlacement = !hasConversion && stackPlaced;
 
 	if (specialPlacement && initializer->get_kind() == SyntaxKind::ObjectExpression)
 	{
-		emit_object_construction(gmt::as<ObjectExpressionSyntax>(initializer), *slot);
+		emit_object_construction(gmt::as<ObjectExpressionSyntax>(initializer), slot);
 		return;
 	}
 
 	if (specialPlacement && initializer->get_kind() == SyntaxKind::RangeExpression)
 	{
-		emit_range_cursor(initializer, *slot);
+		emit_range_cursor(initializer, slot);
 		return;
 	}
 
@@ -198,13 +283,13 @@ void ByteCodeEmitter::visit_variable_statement(const VariableStatementSyntax* no
 		if (intoMethod != nullptr)
 		{
 			const InvokationExpressionSyntax* invokation = static_cast<const InvokationExpressionSyntax*>(initializer);
-			emit_method_call_into(intoMethod, invokation->get_previous(), invokation->get_arguments(), *slot);
+			emit_method_call_into(intoMethod, invokation->get_previous(), invokation->get_arguments(), slot);
 			return;
 		}
 	}
 
 	emit_converted(initializer);
-	m_encoder.emit_store_local(*slot);
+	m_encoder.emit_store_local(slot);
 	eval_pop();
 }
 
@@ -870,28 +955,35 @@ void ByteCodeEmitter::visit_defer_variable(const DeferVariableSyntax* node)
 	if (node == nullptr || (node->get_variable() == nullptr))
 		return;
 
-	visit_variable_statement(node->get_variable());
-
 	const VariableStatementSyntax* variableRef = node->get_variable();
-	VariableSymbol* symbol = variableRef != nullptr
-		? lookup_symbol<VariableSymbol>(variableRef)
-		: nullptr;
-
+	VariableSymbol* symbol = lookup_symbol<VariableSymbol>(variableRef);
 	if ((symbol == nullptr) || (symbol->get_type() == nullptr))
-		return;
-
-	MethodSymbol* dispose = resolve_dispose_method(symbol->get_type());
-	if (dispose == nullptr)
 	{
-		// nothing else would release the resource: the collector never runs a
-		// finalizer, so a defer that resolves to nothing would silently leak
-		get_diagnostics().report_error(node->get_defer_keyword(), L"'defer' on a variable requires a type that implements IDisposable");
+		visit_variable_statement(variableRef);
+		return;
+	}
+
+	// a declared drop is the type's own release path; IDisposable is the fallback
+	MethodSymbol* drop = resolve_drop_method(symbol->get_type());
+	MethodSymbol* dispose = drop != nullptr ? nullptr : resolve_dispose_method(symbol->get_type());
+
+	if (drop == nullptr && dispose == nullptr)
+	{
+		visit_variable_statement(variableRef);
+		get_diagnostics().report_error(node->get_defer_keyword(), L"'defer' on a variable requires a type that declares 'drop' or implements IDisposable");
 		return;
 	}
 
 	std::optional<std::uint16_t> slot = slot_of(symbol);
 	if (!slot.has_value())
+	{
+		visit_variable_statement(variableRef);
 		return;
+	}
+
+	// this declaration owns exactly one release, so the initializer runs without the
+	// implicit drop a plain declaration registers
+	emit_local_initializer(variableRef->get_expression(), *slot, local_verdict(symbol));
 
 	register_defer();
 
@@ -904,8 +996,18 @@ void ByteCodeEmitter::visit_defer_variable(const DeferVariableSyntax* node)
 	patch_jump(deferAt);
 	m_encoder.emit_load_local(*slot);
 	eval_push(sizeof(void*));
-	emit_call_method(dispose);
-	eval_pop();
+
+	if (drop != nullptr)
+	{
+		m_encoder.emit_finalize();
+		eval_pop();
+	}
+	else
+	{
+		emit_call_method(dispose);
+		eval_pop();
+	}
+
 	m_encoder.emit_defer_break();
 
 	patch_jump(skipAt);
