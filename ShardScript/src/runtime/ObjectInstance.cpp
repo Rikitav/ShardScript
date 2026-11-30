@@ -442,6 +442,99 @@ std::int64_t ObjectInstance::as_length() const
 	return length;
 }
 
+std::int64_t ObjectInstance::array_length() const
+{
+	if (m_memory == nullptr)
+		return 0;
+
+	return as_length();
+}
+
+std::byte* ObjectInstance::element_address(std::int64_t index) const
+{
+	return m_memory + sizeof(std::int64_t) + static_cast<std::size_t>(index) * sizeof(std::byte*);
+}
+
+const TypeShape* ObjectInstance::resolve_element_shape(const TypeShape* elementShape) const
+{
+	if (elementShape != nullptr)
+		return elementShape;
+
+	return m_shape != nullptr ? m_shape->get_element_shape() : nullptr;
+}
+
+ObjectInstance ObjectInstance::array_element(std::int64_t index, const TypeShape* elementShape) const
+{
+	if (m_memory == nullptr)
+		return ObjectInstance::null();
+
+	const TypeShape* shape = resolve_element_shape(elementShape);
+	if (shape == nullptr)
+		throw std::runtime_error("array element access without an element shape");
+
+	std::byte* pointer = nullptr;
+	std::memcpy(&pointer, element_address(index), sizeof(std::byte*));
+	return ObjectInstance(shape, pointer, m_collector);
+}
+
+void ObjectInstance::set_array_element(std::int64_t index, ObjectInstance value, const TypeShape* elementShape)
+{
+	if (m_memory == nullptr)
+		throw std::runtime_error("array element store on a null array");
+
+	const TypeShape* shape = resolve_element_shape(elementShape);
+	if (shape == nullptr)
+		throw std::runtime_error("array element store without an element shape");
+
+	GarbageCollector* owner = m_collector != nullptr ? m_collector : value.get_collector();
+	if (owner == nullptr)
+		throw std::runtime_error("array element store from an instance without a collector");
+
+	std::byte* address = element_address(index);
+	const bool counted = GarbageCollector::counts_field_references(m_memory);
+
+	if (shape->is_reference() || value == nullptr)
+	{
+		owner->store_pointer(address, value.get_memory(), counted);
+		return;
+	}
+
+	std::byte* pointer = nullptr;
+	std::memcpy(&pointer, address, sizeof(std::byte*));
+	if (pointer == nullptr)
+	{
+		ObjectInstance cell = owner->allocate_instance(shape);
+		pointer = cell.get_memory();
+		owner->store_pointer(address, pointer, counted);
+	}
+
+	std::memcpy(pointer, value.get_memory(), shape->get_size());
+}
+
+void ObjectInstance::clear_array_element(std::int64_t index)
+{
+	if (m_memory == nullptr)
+		return;
+
+	std::byte* address = element_address(index);
+	if (m_collector != nullptr)
+	{
+		m_collector->store_pointer(address, nullptr, GarbageCollector::counts_field_references(m_memory));
+		return;
+	}
+
+	std::byte* pointer = nullptr;
+	std::memcpy(address, &pointer, sizeof(std::byte*));
+}
+
+std::uint8_t* ObjectInstance::byte_array_data() const
+{
+	if (array_length() <= 0)
+		return nullptr;
+
+	return reinterpret_cast<std::uint8_t*>(array_element(0).get_memory());
+}
+
 void ObjectInstance::write_boolean(bool value)
 {
 	require_kind(kind_bit(ValueKind::Boolean), "write_boolean()");

@@ -21,6 +21,9 @@ namespace shard
 
 		static std::uint32_t resolve_field_slot(FieldSymbol* field);
 
+		std::byte* element_address(std::int64_t index) const;
+		const TypeShape* resolve_element_shape(const TypeShape* elementShape) const;
+
 		// reading storage as a kind it does not hold is a defect, so fault loudly
 		void require_kind(std::uint32_t allowedKinds, const char* accessor) const;
 		void require_integral(std::size_t capacity, const char* accessor) const;
@@ -70,6 +73,16 @@ namespace shard
 
 		// the length header of a variable length object (string, array)
 		std::int64_t as_length() const;
+
+		// --- arrays: a length header followed by pointer-sized element slots; a value
+		// element's slot points at its own cell. Bounds checking stays with the caller.
+		std::int64_t array_length() const;	// 0 for a null array
+		ObjectInstance array_element(std::int64_t index, const TypeShape* elementShape = nullptr) const;
+		void set_array_element(std::int64_t index, ObjectInstance value, const TypeShape* elementShape = nullptr);
+		void clear_array_element(std::int64_t index);
+
+		// the storage of a 'byte[]': one shared block every element slot points into
+		std::uint8_t* byte_array_data() const;
 
 		void write_boolean(bool value);
 		void write_integer(std::int64_t value);

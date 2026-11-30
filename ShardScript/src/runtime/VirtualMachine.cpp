@@ -1400,15 +1400,13 @@ void VirtualMachine::process_code(CallStackFrame* frame, ByteCodeDecoder& decode
 
 			// the array's own shape already carries its element shape, so an
 			// element access costs no shape-cache probe
-			const TypeShape* elementShape = instance.get_shape()->get_element_shape();
-			if (elementShape == nullptr)
+			if (instance.get_shape()->get_element_shape() == nullptr)
 			{
 				raise_runtime_exception(L"InvalidOperationException: array value carries no element shape");
 				break;
 			}
 
-			std::byte* elementAddress = instance.get_memory() + sizeof(std::int64_t) + static_cast<std::size_t>(index) * sizeof(void*);
-			push_instance(frame, read_pointer_slot(m_collector, elementShape, elementAddress));
+			push_instance(frame, instance.array_element(index));
 			break;
 		}
 
@@ -1431,15 +1429,13 @@ void VirtualMachine::process_code(CallStackFrame* frame, ByteCodeDecoder& decode
 				break;
 			}
 
-			const TypeShape* elementShape = instance.get_shape()->get_element_shape();
-			if (elementShape == nullptr)
+			if (instance.get_shape()->get_element_shape() == nullptr)
 			{
 				raise_runtime_exception(L"InvalidOperationException: array value carries no element shape");
 				break;
 			}
 
-			std::byte* elementAddress = instance.get_memory() + sizeof(std::int64_t) + static_cast<std::size_t>(index) * sizeof(void*);
-			write_pointer_slot(m_collector, elementShape, elementAddress, value, GarbageCollector::counts_field_references(instance.get_memory()));
+			instance.set_array_element(index, value);
 			break;
 		}
 
