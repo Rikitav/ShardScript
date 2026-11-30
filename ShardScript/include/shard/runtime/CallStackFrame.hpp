@@ -102,8 +102,8 @@ namespace shard
 		std::byte* m_localsRegion = nullptr;
 
 		const TypeShape* m_returnShape = nullptr;
-		std::byte* m_returnDestination = nullptr;
-		ObjectInstance m_returnResult;
+		std::byte* m_returnEntry = nullptr;
+		ObjectInstance m_returnSlot;
 		std::size_t m_blockBytes = 0;
 		const FrameLayout* m_layout = nullptr;
 		std::size_t m_instructionPointer = 0;
@@ -309,6 +309,36 @@ namespace shard
 			std::memcpy(destination, value.get_memory(), local.shape->get_size());
 		}
 
+		// An argument slot keeps the shape of the value the caller passed: the
+		// declared parameter type is only a static view, and native code reads
+		// the argument as the object it truly is.
+		SHARD_FORCE_INLINE void set_argument(std::uint16_t slot, ObjectInstance value)
+		{
+			if (slot >= m_localCount)
+				throw std::runtime_error("local slot index is out of range");
+
+			LocalSlot& local = m_localSlots[slot];
+			if (local.shape == nullptr || local.shape->is_reference())
+			{
+				const TypeShape* concrete = value.get_concrete_shape();
+				if (concrete != nullptr)
+					local.shape = concrete;
+
+				m_variableSlots[slot] = value.get_memory();
+				return;
+			}
+
+			// a value argument with no storage of its own stays in the caller's
+			if (value == nullptr || local.dataAddress == nullptr)
+			{
+				m_variableSlots[slot] = value.get_memory();
+				return;
+			}
+
+			std::memcpy(local.dataAddress, value.get_memory(), local.shape->get_size());
+			m_variableSlots[slot] = local.dataAddress;
+		}
+
 		SHARD_FORCE_INLINE void push_local(std::uint16_t slot)
 		{
 			const LocalSlot& local = m_localSlots[slot];
@@ -329,13 +359,17 @@ namespace shard
 
 		void complete_return(ObjectInstance value);
 		void set_return_result(ObjectInstance value);
+
+		// writes a scalar result: straight into the frame's storage, or into a cell
+		// when the declared return type is open and carries no storage
+		void write_return(const TypeShape* shape, const void* payload, std::size_t bytes);
+
 		FrameEntryView get_return_view() const;
 
-		SHARD_FORCE_INLINE ObjectInstance get_return_slot() const { return m_returnResult; }
-		SHARD_FORCE_INLINE ObjectInstance get_return_destination() const { return ObjectInstance(m_returnShape, m_returnDestination, m_collector); }
-		SHARD_FORCE_INLINE std::byte* get_return_entry() const { return m_returnDestination; }
+		SHARD_FORCE_INLINE ObjectInstance get_return_slot() const { return m_returnSlot; }
+		SHARD_FORCE_INLINE ObjectInstance get_return_destination() const { return ObjectInstance(m_returnShape, m_returnEntry, m_collector); }
+		SHARD_FORCE_INLINE std::byte* get_return_entry() const { return m_returnEntry; }
 		SHARD_FORCE_INLINE std::size_t get_return_payload_bytes() const { return m_returnShape != nullptr ? m_returnShape->get_size() : 0; }
-		SHARD_FORCE_INLINE bool has_external_return_slot() const { return true; }
 
 		template<typename F>
 		void for_each_live_entry(F&& visitor)

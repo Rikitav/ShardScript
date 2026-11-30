@@ -49,12 +49,11 @@ namespace shard
 		VirtualMachine& m_vm;
 		CallStackFrame* m_frame;
 		MethodSymbol* m_method;
-		std::span<const ObjectInstance> m_arguments;
 		ObjectInstance m_taskState;
 		bool m_finished = false;
 
 	public:
-		AsyncFuncCallState(VirtualMachine& vm, CallStackFrame* frame, std::span<const ObjectInstance> arguments, MethodSymbol* method, ObjectInstance taskState);
+		AsyncFuncCallState(VirtualMachine& vm, CallStackFrame* frame, MethodSymbol* method, ObjectInstance taskState);
 
 		VirtualMachine& get_vm() const;
 		CallStackFrame* get_frame() const;

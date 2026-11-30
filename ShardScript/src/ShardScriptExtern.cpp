@@ -51997,23 +51997,6 @@ extern "C"
 		}
 	}
 
-	SHARD_API int shard_CallStackFrame_has_external_return_slot(shard_CallStackFrame_t self)
-	{
-		if (!self)
-		{
-			return 0;
-		}
-		try
-		{
-			auto result = self->has_external_return_slot();
-			return (result ? 1 : 0);
-		}
-		catch (...)
-		{
-			return 0;
-		}
-	}
-
 	SHARD_API shard_status_t shard_CallStackFrame_operator_assign(shard_CallStackFrame_t self, shard_CallStackFrame_t p0)
 	{
 		static_cast<void>(self);

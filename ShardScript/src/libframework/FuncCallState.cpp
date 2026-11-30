@@ -213,13 +213,10 @@ std::optional<T> DelegateRef::call_scalar(std::initializer_list<ObjectInstance> 
 	return value.as_integer();
 }
 
-FuncCallState::FuncCallState(VirtualMachine& vm, CallStackFrame* frame, std::span<const ObjectInstance> arguments, MethodSymbol* method, ObjectInstance returnDestination)
+FuncCallState::FuncCallState(VirtualMachine& vm, CallStackFrame* frame, MethodSymbol* method)
 	: m_vm(vm)
 	, m_frame(frame)
 	, m_method(method)
-	, m_arguments(arguments)
-	, m_returnValue(ObjectInstance::null())
-	, m_returnDestination(returnDestination)
 { }
 
 VirtualMachine& FuncCallState::get_vm() const
@@ -234,15 +231,15 @@ CallStackFrame* FuncCallState::get_frame() const
 
 std::size_t FuncCallState::get_argument_count() const
 {
-	return m_arguments.size();
+	return m_frame != nullptr ? m_frame->get_argument_count() : 0;
 }
 
 ObjectInstance FuncCallState::get_argument(std::size_t index) const
 {
-	if (index >= m_arguments.size())
+	if (m_frame == nullptr || index >= m_frame->get_argument_count())
 		throw std::out_of_range("argument index out of range");
 
-	return m_arguments[index];
+	return m_frame->get_local(static_cast<std::uint16_t>(index));
 }
 
 bool FuncCallState::get_boolean_argument(std::size_t index) const
@@ -317,142 +314,113 @@ ObjectInstance FuncCallState::get_nullable_argument(std::size_t index) const
 
 void FuncCallState::set_return(ObjectInstance value)
 {
-	m_returnValue = value;
+	m_frame->complete_return(value);
 }
 
 void FuncCallState::set_return_boolean(bool value)
 {
-	const TypeShape* shape = m_vm.get_primitive_shapes().boolean;
-	std::memcpy(m_returnBuffer, &value, sizeof(bool));
-	m_returnValue = ObjectInstance(shape, m_returnBuffer);
+	m_frame->write_return(m_vm.get_primitive_shapes().boolean, &value, sizeof(value));
 }
 
 void FuncCallState::set_return_integer(std::int64_t value)
 {
-	const TypeShape* shape = m_vm.get_primitive_shapes().integer;
-	std::memcpy(m_returnBuffer, &value, sizeof(std::int64_t));
-	m_returnValue = ObjectInstance(shape, m_returnBuffer);
+	m_frame->write_return(m_vm.get_primitive_shapes().integer, &value, sizeof(value));
 }
 
 void FuncCallState::set_return_nint(std::uintptr_t value)
 {
-	const TypeShape* shape = m_vm.get_primitive_shapes().nint;
-	std::memcpy(m_returnBuffer, &value, sizeof(std::uintptr_t));
-	m_returnValue = ObjectInstance(shape, m_returnBuffer);
+	m_frame->write_return(m_vm.get_primitive_shapes().nint, &value, sizeof(value));
 }
 
 void FuncCallState::set_return_float(double value)
 {
-	const TypeShape* shape = m_vm.get_primitive_shapes().floatReal;
-	std::memcpy(m_returnBuffer, &value, sizeof(double));
-	m_returnValue = ObjectInstance(shape, m_returnBuffer);
+	m_frame->write_return(m_vm.get_primitive_shapes().floatReal, &value, sizeof(value));
 }
 
 void FuncCallState::set_return_char(wchar_t value)
 {
-	const TypeShape* shape = m_vm.get_primitive_shapes().character;
-	std::memcpy(m_returnBuffer, &value, sizeof(wchar_t));
-	m_returnValue = ObjectInstance(shape, m_returnBuffer);
+	m_frame->write_return(m_vm.get_primitive_shapes().character, &value, sizeof(value));
 }
 
 void FuncCallState::set_return_byte(std::uint8_t value)
 {
-	const TypeShape* shape = m_vm.get_primitive_shapes().byte;
-	std::memcpy(m_returnBuffer, &value, sizeof(std::uint8_t));
-	m_returnValue = ObjectInstance(shape, m_returnBuffer);
+	m_frame->write_return(m_vm.get_primitive_shapes().byte, &value, sizeof(value));
 }
 
 void FuncCallState::set_return_string(std::wstring_view value)
 {
-	m_returnValue = m_vm.create_string(value);
-}
-
-const TypeShape* FuncCallState::nullable_return_shape() const
-{
-	StructSymbol* returnType = nullptr;
-	if (m_method != nullptr)
-		returnType = m_method->get_return_type();
-	else if ((m_frame != nullptr) && (m_frame->get_method() != nullptr))
-		returnType = m_frame->get_method()->get_return_type();
-
-	if (m_method != nullptr && m_method->get_is_generic_instantiation())
-	{
-		GenericMethodSymbol* generic = static_cast<GenericMethodSymbol*>(m_method);
-		returnType = m_vm.get_model().substitute_type(returnType, generic->get_type_arguments());
-	}
-	else if (!m_arguments.empty() && m_arguments.front().get_shape() != nullptr)
-	{
-		StructSymbol* receiverType = m_arguments.front().get_shape()->get_base_type();
-		if (receiverType != nullptr && receiverType->get_kind() == SyntaxKind::GenericType)
-			returnType = m_vm.get_model().substitute_type(returnType, static_cast<GenericTypeSymbol*>(receiverType));
-	}
-
-	if ((returnType == nullptr) || (returnType->get_kind() != SyntaxKind::NullableType))
-		throw std::invalid_argument("method does not return a nullable");
-
-	return m_vm.get_pragmatic().find_or_create_type_shape(m_vm.get_model(), returnType);
-}
-
-void FuncCallState::write_nullable_return(bool hasValue, const void* payload, std::size_t payloadBytes, const TypeShape* valueShape)
-{
-	const TypeShape* shape = valueShape != nullptr ? valueShape : nullable_return_shape();
-	if (!hasValue)
-	{
-		m_returnValue = ObjectInstance(shape, nullptr, &m_vm.get_collector());
-		return;
-	}
-
-	if (shape->is_reference())
-	{
-		std::byte* pointer = nullptr;
-		if (payload != nullptr && payloadBytes == sizeof(std::byte*))
-			std::memcpy(&pointer, payload, sizeof(std::byte*));
-		if (pointer != nullptr && !m_vm.get_collector().is_heap_backed(pointer))
-			throw std::runtime_error("native nullable return has an unresolved value representation");
-		m_returnValue = ObjectInstance(shape, pointer, &m_vm.get_collector());
-		return;
-	}
-
-	std::memset(m_returnBuffer, 0, sizeof(m_returnBuffer));
-	if (payload != nullptr && payloadBytes > 0)
-		std::memcpy(m_returnBuffer, payload, payloadBytes);
-
-	m_returnValue = ObjectInstance(shape, m_returnBuffer, &m_vm.get_collector());
+	m_frame->complete_return(m_vm.create_string(value));
 }
 
 void FuncCallState::set_return_empty_nullable()
 {
-	write_nullable_return(false, nullptr, 0);
+	m_frame->complete_return(ObjectInstance::null());
 }
 
 void FuncCallState::set_return_nullable_boolean(bool hasValue, bool value)
 {
-	write_nullable_return(hasValue, &value, sizeof(bool), m_vm.get_primitive_shapes().boolean);
+	if (!hasValue)
+	{
+		set_return_empty_nullable();
+		return;
+	}
+
+	set_return_boolean(value);
 }
 
 void FuncCallState::set_return_nullable_integer(bool hasValue, std::int64_t value)
 {
-	write_nullable_return(hasValue, &value, sizeof(std::int64_t), m_vm.get_primitive_shapes().integer);
+	if (!hasValue)
+	{
+		set_return_empty_nullable();
+		return;
+	}
+
+	set_return_integer(value);
 }
 
 void FuncCallState::set_return_nullable_nint(bool hasValue, std::uintptr_t value)
 {
-	write_nullable_return(hasValue, &value, sizeof(std::uintptr_t), m_vm.get_primitive_shapes().nint);
+	if (!hasValue)
+	{
+		set_return_empty_nullable();
+		return;
+	}
+
+	set_return_nint(value);
 }
 
 void FuncCallState::set_return_nullable_float(bool hasValue, double value)
 {
-	write_nullable_return(hasValue, &value, sizeof(double), m_vm.get_primitive_shapes().floatReal);
+	if (!hasValue)
+	{
+		set_return_empty_nullable();
+		return;
+	}
+
+	set_return_float(value);
 }
 
 void FuncCallState::set_return_nullable_char(bool hasValue, wchar_t value)
 {
-	write_nullable_return(hasValue, &value, sizeof(wchar_t), m_vm.get_primitive_shapes().character);
+	if (!hasValue)
+	{
+		set_return_empty_nullable();
+		return;
+	}
+
+	set_return_char(value);
 }
 
 void FuncCallState::set_return_nullable_byte(bool hasValue, std::uint8_t value)
 {
-	write_nullable_return(hasValue, &value, sizeof(std::uint8_t), m_vm.get_primitive_shapes().byte);
+	if (!hasValue)
+	{
+		set_return_empty_nullable();
+		return;
+	}
+
+	set_return_byte(value);
 }
 
 void FuncCallState::set_return_nullable_string(bool hasValue, std::wstring_view value)
@@ -463,27 +431,28 @@ void FuncCallState::set_return_nullable_string(bool hasValue, std::wstring_view 
 		return;
 	}
 
-	ObjectInstance text = m_vm.create_string(value);
-	std::byte* pointer = text.get_memory();
-	write_nullable_return(true, &pointer, sizeof(std::byte*), m_vm.get_primitive_shapes().string);
+	set_return_string(value);
 }
 
 void FuncCallState::set_return_nullable_reference(bool hasValue, ObjectInstance value)
 {
-	std::byte* pointer = value.get_memory();
-	bool present = hasValue && (pointer != nullptr);
+	if (!hasValue || value == nullptr)
+	{
+		set_return_empty_nullable();
+		return;
+	}
 
-	write_nullable_return(present, &pointer, sizeof(std::byte*), value.get_shape());
+	m_frame->complete_return(value);
 }
 
 ObjectInstance FuncCallState::get_return_value() const
 {
-	return m_returnValue;
+	return m_frame != nullptr ? m_frame->get_return_slot() : ObjectInstance::null();
 }
 
 ObjectInstance FuncCallState::get_return_destination() const
 {
-	return m_returnDestination;
+	return m_frame != nullptr ? m_frame->get_return_destination() : ObjectInstance::null();
 }
 
 void FuncCallState::propagate(ObjectInstance exception)
@@ -527,6 +496,16 @@ InvokeResult FuncCallState::try_invoke_method(MethodSymbol* method, std::initial
 	return try_invoke_method(method, std::span<const ObjectInstance>(args.begin(), args.size()));
 }
 
+ObjectInstance FuncCallState::invoke_native(FuncHandler handler, std::span<const ObjectInstance> args)
+{
+	return m_vm.invoke_native_handler(handler, args);
+}
+
+ObjectInstance FuncCallState::invoke_native(FuncHandler handler, std::initializer_list<ObjectInstance> args)
+{
+	return m_vm.invoke_native_handler(handler, std::span<const ObjectInstance>(args.begin(), args.size()));
+}
+
 InvokeResult FuncCallState::try_invoke_into(MethodSymbol* method, std::span<const ObjectInstance> args, ObjectInstance destination)
 {
 	if (destination != nullptr)
@@ -535,8 +514,9 @@ InvokeResult FuncCallState::try_invoke_into(MethodSymbol* method, std::span<cons
 		// allocated itself (an alloca'd block, a C++ member) is refused rather than
 		// trusted: the runtime cannot size it, and the return paths read its header.
 		GarbageCollector& collector = m_vm.get_collector();
-		const bool isOwnReturnSlot = m_returnDestination != nullptr
-			&& destination.get_memory() == m_returnDestination.get_memory();
+		ObjectInstance ownSlot = get_return_destination();
+		const bool isOwnReturnSlot = ownSlot != nullptr
+			&& ownSlot.get_memory() == destination.get_memory();
 		const bool isHeapCell = collector.is_heap_backed(destination.get_memory());
 
 		if (!isOwnReturnSlot && !isHeapCell)

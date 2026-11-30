@@ -5,7 +5,10 @@
 #include <shard/semantic/symbols/GenericMethodSymbol.hpp>
 #include <shard/semantic/symbols/GenericTypeSymbol.hpp>
 #include <shard/semantic/symbols/IndexatorSymbol.hpp>
+#include <shard/semantic/symbols/MethodSymbol.hpp>
+#include <shard/semantic/symbols/ParameterSymbol.hpp>
 #include <shard/semantic/symbols/PropertySymbol.hpp>
+#include <shard/semantic/symbols/StructSymbol.hpp>
 
 #include <gmt/Containers.hpp>
 #include <gmt/InlineVector.hpp>
@@ -315,6 +318,93 @@ FrameLayout& PragmaticModel::get_or_create_frame_layout(SemanticModel& model, Me
 	layout.set_argument_shapes(gmt::vector<const TypeShape*>(argumentShapes.get_vector().begin(), argumentShapes.get_vector().end()));
 	layout.set_variable_shapes(gmt::vector<const TypeShape*>(variableShapes.get_vector().begin(), variableShapes.get_vector().end()));
 	layout.set_locals_bytes(layout.compute_locals_bytes(argumentShapes.get_vector(), variableShapes.get_vector()));
+	return layout;
+}
+
+FrameLayout& PragmaticModel::get_or_create_native_layout(SemanticModel& model, MethodSymbol* method)
+{
+	FrameLayout& layout = m_frameLayouts[method];
+	if (layout.is_complete())
+		return layout;
+
+	// an instantiation owns no parameters of its own: they come from the open declaration
+	const bool instantiation = method->get_is_generic_instantiation();
+	MethodSymbol* declaration = instantiation
+		? static_cast<GenericMethodSymbol*>(method)->get_underlaying_method()
+		: method;
+
+	const gmt::vector<StructSymbol*>* typeArguments = instantiation
+		? &static_cast<GenericMethodSymbol*>(method)->get_type_arguments()
+		: nullptr;
+
+	auto substitute = [&](StructSymbol* type) -> StructSymbol*
+	{
+		if (type == nullptr || typeArguments == nullptr)
+			return type;
+
+		return model.substitute_type(type, *typeArguments);
+	};
+
+	gmt::inline_vector<const TypeShape*, 8> argumentShapes;
+	auto add_argument = [&](StructSymbol* type)
+	{
+		type = substitute(type);
+		layout.add_argument(type);
+
+		const bool open = type == nullptr || model.contains_type_parameter(type);
+		argumentShapes.push_back(open ? nullptr : find_or_create_type_shape(model, type));
+	};
+
+	if (declaration->get_linking() == LINK_INSTANCE)
+	{
+		StructSymbol* owner = nullptr;
+		for (const SyntaxSymbol* parent = declaration->get_parent(); parent != nullptr; parent = parent->get_parent())
+		{
+			if (!parent->is_type())
+				continue;
+
+			owner = gmt::as<StructSymbol>(parent);
+			break;
+		}
+
+		add_argument(owner);
+	}
+
+	for (ParameterSymbol* parameter : declaration->get_parameters())
+		add_argument(parameter != nullptr ? parameter->get_type() : nullptr);
+
+	layout.set_argument_count(static_cast<std::uint16_t>(argumentShapes.get_vector().size()));
+	layout.set_argument_shapes(gmt::vector<const TypeShape*>(argumentShapes.get_vector().begin(), argumentShapes.get_vector().end()));
+	layout.set_variable_shapes({});
+	layout.set_locals_bytes(layout.compute_locals_bytes(argumentShapes.get_vector(), {}));
+
+	// a native body never evaluates bytecode on its own frame
+	layout.publish_eval_layout(0, 0, false);
+	return layout;
+}
+
+FrameLayout& PragmaticModel::get_or_create_dispatch_layout(std::size_t argumentCount)
+{
+	while (m_dispatchLayouts.size() <= argumentCount)
+		m_dispatchLayouts.emplace_back();
+
+	FrameLayout& layout = m_dispatchLayouts[argumentCount];
+	if (layout.is_complete())
+		return layout;
+
+	// the slots carry no declared type: every argument keeps the shape of the value
+	gmt::vector<const TypeShape*> argumentShapes;
+	for (std::size_t i = 0; i < argumentCount; ++i)
+	{
+		layout.add_argument(nullptr);
+		argumentShapes.push_back(nullptr);
+	}
+
+	layout.set_argument_count(static_cast<std::uint16_t>(argumentCount));
+	layout.set_argument_shapes(std::move(argumentShapes));
+	layout.set_variable_shapes({});
+	layout.set_locals_bytes(0);
+	layout.publish_eval_layout(0, 0, false);
 	return layout;
 }
 

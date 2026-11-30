@@ -10,6 +10,8 @@
 #include <shard/semantic/SymbolTable.hpp>
 #include <shard/semantic/symbols/StructSymbol.hpp>
 
+#include <gmt/InlineVector.hpp>
+
 #include <stdexcept>
 #include <utility>
 
@@ -168,11 +170,10 @@ void AsyncToken::fail(ObjectInstance exception)
 	vm->fail_task_state(state, exception);
 }
 
-AsyncFuncCallState::AsyncFuncCallState(VirtualMachine& vm, CallStackFrame* frame, std::span<const ObjectInstance> arguments, MethodSymbol* method, ObjectInstance taskState)
+AsyncFuncCallState::AsyncFuncCallState(VirtualMachine& vm, CallStackFrame* frame, MethodSymbol* method, ObjectInstance taskState)
 	: m_vm(vm)
 	, m_frame(frame)
 	, m_method(method)
-	, m_arguments(arguments)
 	, m_taskState(taskState)
 { }
 
@@ -203,15 +204,15 @@ bool AsyncFuncCallState::is_finished() const
 
 std::size_t AsyncFuncCallState::get_argument_count() const
 {
-	return m_arguments.size();
+	return m_frame != nullptr ? m_frame->get_argument_count() : 0;
 }
 
 ObjectInstance AsyncFuncCallState::get_argument(std::size_t index) const
 {
-	if (index >= m_arguments.size())
+	if (m_frame == nullptr || index >= m_frame->get_argument_count())
 		throw std::out_of_range("argument index out of range");
 
-	return m_arguments[index];
+	return m_frame->get_local(static_cast<std::uint16_t>(index));
 }
 
 bool AsyncFuncCallState::get_boolean_argument(std::size_t index) const
@@ -305,7 +306,12 @@ void AsyncFuncCallState::complete_sync(FuncHandler handler)
 	ObjectInstance exception = ObjectInstance::null();
 	ObjectInstance* previousCapture = m_vm.m_exceptionCapture;
 	m_vm.m_exceptionCapture = &exception;
-	ObjectInstance result = m_vm.invoke_native_callback(handler, m_method, m_arguments);
+
+	gmt::inline_vector<ObjectInstance, 8> arguments;
+	for (std::uint16_t i = 0; m_frame != nullptr && i < m_frame->get_argument_count(); ++i)
+		arguments.push_back(m_frame->get_local(i));
+
+	ObjectInstance result = m_vm.invoke_native_callback(handler, m_method, arguments.get_vector(), nullptr, 0);
 	m_vm.m_exceptionCapture = previousCapture;
 
 	if (exception != nullptr)

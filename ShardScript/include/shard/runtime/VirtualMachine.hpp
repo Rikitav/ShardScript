@@ -85,11 +85,10 @@ namespace shard
 		void run_defer_body(CallStackFrame* frame, ByteCodeDecoder& decoder, std::size_t target);
 
 		ObjectInstance invoke_managed(MethodSymbol* method, std::span<const ObjectInstance> arguments, const FrameLayout* layout = nullptr);
-		ObjectInstance invoke_native(MethodSymbol* method, std::span<const ObjectInstance> arguments, ObjectInstance destination = ObjectInstance::null());
-		ObjectInstance invoke_native_callback(FuncHandler callback, MethodSymbol* method, std::span<const ObjectInstance> arguments, ObjectInstance destination = ObjectInstance::null());
-		ObjectInstance invoke_native_async(MethodSymbol* method, std::span<const ObjectInstance> arguments);
+		ObjectInstance invoke_native(MethodSymbol* method, std::span<const ObjectInstance> arguments, std::byte* destination, std::size_t destinationBytes);
+		ObjectInstance invoke_native_callback(FuncHandler callback, MethodSymbol* method, std::span<const ObjectInstance> arguments, std::byte* destination, std::size_t destinationBytes);
+		ObjectInstance invoke_native_async(MethodSymbol* method, std::span<const ObjectInstance> arguments, std::byte* destination, std::size_t destinationBytes);
 		ObjectInstance invoke_into(MethodSymbol* method, std::span<const ObjectInstance> arguments, std::byte* destination, const FrameLayout* layout = nullptr);
-		ObjectInstance write_return_value(const TypeShape* returnShape, std::byte* destination, ObjectInstance value);
 		void copy_return_into_destination(CallStackFrame* frame);
 
 		void throw_value(CallStackFrame* frame, ObjectInstance value);
@@ -154,6 +153,10 @@ namespace shard
 		ObjectInstance continue_task(ObjectInstance task, ObjectInstance continuation);
 
 		NativeAsyncResource* add_native_resource(std::unique_ptr<NativeAsyncResource> resource);
+
+		// invokes a bare native handler with a synthesized argument list: a native
+		// calling another native has no method symbol, only the handler
+		ObjectInstance invoke_native_handler(FuncHandler handler, std::span<const ObjectInstance> arguments);
 
 		VirtualProgramImage& get_program() const;
 		SemanticModel& get_model() const;

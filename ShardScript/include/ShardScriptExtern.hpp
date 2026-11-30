@@ -1896,7 +1896,6 @@ extern "C"
 	SHARD_API shard_status_t shard_CallStackFrame_get_return_slot(shard_CallStackFrame_t self, shard_ObjectInstance_t* out_value);
 	SHARD_API shard_status_t shard_CallStackFrame_get_return_view(shard_CallStackFrame_t self, shard_FrameEntryView_t* out_value);
 	SHARD_API std::uint16_t shard_CallStackFrame_get_variable_count(shard_CallStackFrame_t self);
-	SHARD_API int shard_CallStackFrame_has_external_return_slot(shard_CallStackFrame_t self);
 	SHARD_API shard_status_t shard_CallStackFrame_operator_assign(shard_CallStackFrame_t self, shard_CallStackFrame_t p0);
 	SHARD_API shard_status_t shard_CallStackFrame_peek_entry(unsigned char* p0, shard_FrameEntryView_t* out_value);
 	SHARD_API shard_status_t shard_CallStackFrame_peek_entry_at(shard_CallStackFrame_t self, std::size_t p0, shard_ObjectInstance_t* out_value);

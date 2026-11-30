@@ -44,6 +44,7 @@ namespace shard
 
 		// per-method frame metadata
 		gmt::unordered_map<MethodSymbol*, FrameLayout> m_frameLayouts;
+		gmt::deque<FrameLayout> m_dispatchLayouts;
 
 		// absolute frame slot per local symbol (argument slots included in the numbering)
 		gmt::unordered_map<MethodSymbol*, gmt::unordered_map<SyntaxSymbol*, std::uint16_t>> m_localSlots;
@@ -90,6 +91,12 @@ namespace shard
 		FrameLayout* find_frame_layout(MethodSymbol* method) const;
 		FrameLayout& get_or_create_frame_layout(MethodSymbol* method);
 		FrameLayout& get_or_create_frame_layout(SemanticModel& model, MethodSymbol* method);
+
+		// a native method has no body, so its frame holds the arguments only
+		FrameLayout& get_or_create_native_layout(SemanticModel& model, MethodSymbol* method);
+
+		// a native invoked by another native has no method symbol: one layout per arity
+		FrameLayout& get_or_create_dispatch_layout(std::size_t argumentCount);
 
 		void set_local_slot(MethodSymbol* method, SyntaxSymbol* local, std::uint16_t slot);
 		std::optional<std::uint16_t> get_local_slot(MethodSymbol* method, SyntaxSymbol* local) const;

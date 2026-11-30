@@ -352,7 +352,7 @@ ObjectInstance VirtualMachine::launch_async_method(MethodSymbol* method, std::sp
 	return invoke_async_method(method, arguments, nullptr);
 }
 
-ObjectInstance VirtualMachine::invoke_native_async(MethodSymbol* method, std::span<const ObjectInstance> arguments)
+ObjectInstance VirtualMachine::invoke_native_async(MethodSymbol* method, std::span<const ObjectInstance> arguments, std::byte* destination, std::size_t destinationBytes)
 {
 	SymbolTable& table = m_model.get_table();
 	StructSymbol* stateType = nullptr;
@@ -380,11 +380,19 @@ ObjectInstance VirtualMachine::invoke_native_async(MethodSymbol* method, std::sp
 	m_collector.add_root(taskState);
 	ObjectInstance wrapper = create_task_wrapper(taskState);
 
+	// the arguments only need pinning until the frame's own slots hold them
 	for (const ObjectInstance& argument : arguments)
 		m_collector.pin(argument);
 
+	FrameLayout& layout = m_pragmatic.get_or_create_native_layout(m_model, method);
+	CallStackFrame* frame = push_frame(method, &layout, destination, destinationBytes);
+	for (std::size_t i = 0; i < arguments.size(); ++i)
+		frame->set_argument(static_cast<std::uint16_t>(i), arguments[i]);
+
+	m_collector.unpin(arguments.size());
+
 	AsyncFuncHandler callback = reinterpret_cast<AsyncFuncHandler>(method->get_function_pointer());
-	AsyncFuncCallState state(*this, m_currentFrame, arguments, method, taskState);
+	AsyncFuncCallState state(*this, frame, method, taskState);
 
 	try
 	{
@@ -399,9 +407,25 @@ ObjectInstance VirtualMachine::invoke_native_async(MethodSymbol* method, std::sp
 		state.fail(L"Native async callback threw an unknown exception");
 	}
 
-	m_collector.unpin(arguments.size());
 	if (!state.is_finished())
 		state.fail(L"Native async method returned without completing or deferring its task");
+
+	const bool raised = frame->get_interruption() == InterruptionReason::ExceptionRaised;
+	ObjectInstance exception = raised ? frame->get_current_exception() : ObjectInstance::null();
+	pop_frame();
+
+	if (raised)
+	{
+		if (m_currentFrame == nullptr)
+		{
+			m_hasUnhandledException = true;
+			m_unhandledException = exception;
+		}
+		else
+		{
+			propagate_exception(m_currentFrame, exception);
+		}
+	}
 
 	return wrapper;
 }

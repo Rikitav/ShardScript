@@ -246,7 +246,7 @@ CallStackFrame* CallStackFrame::create(MethodSymbol* method, const FrameLayout* 
 	frame->m_variableCount = variableCount;
 	frame->m_localCount = localCount;
 	frame->m_returnShape = returnShape;
-	frame->m_returnResult = ObjectInstance(returnShape, nullptr, collector);
+	frame->m_returnSlot = ObjectInstance(returnShape, nullptr, collector);
 
 	frame->m_localSlots = reinterpret_cast<LocalSlot*>(block + objectBytes);
 	frame->m_variableSlots = reinterpret_cast<std::byte**>(reinterpret_cast<std::byte*>(frame->m_localSlots) + metadataBytes);
@@ -262,17 +262,19 @@ CallStackFrame* CallStackFrame::create(MethodSymbol* method, const FrameLayout* 
 	std::size_t initializationPins = 0;
 	if (externalReturnDestination != nullptr)
 	{
-		frame->m_returnDestination = externalReturnDestination;
+		frame->m_returnEntry = externalReturnDestination;
 	}
-	else if (returnShape != nullptr && returnShape->get_size() > 0)
+	else if (returnShape != nullptr && !returnShape->is_reference() && returnShape->get_size() > 0)
 	{
+		// only a value return needs owned storage; a reference result is the
+		// object the body already built
 		if (collector == nullptr)
 			throw std::runtime_error("a return destination requires a garbage collector");
 
 		ObjectInstance destination = collector->allocate_instance(returnShape);
 		collector->pin(destination);
 		++initializationPins;
-		frame->m_returnDestination = destination.get_memory();
+		frame->m_returnEntry = destination.get_memory();
 	}
 
 	std::size_t cursor = 0;
@@ -391,35 +393,62 @@ std::byte* CallStackFrame::get_local_entry(std::uint16_t slot) const
 FrameEntryView CallStackFrame::get_return_view() const
 {
 	FrameEntryView view{};
-	view.shape = m_returnShape;
-	view.isReferenceStorage = true;
-	view.payloadAddress = reinterpret_cast<std::byte*>(const_cast<std::byte**>(&m_returnDestination));
+	view.shape = m_returnSlot.get_shape();
+	view.isReferenceStorage = false;
+	view.payloadAddress = m_returnSlot.get_memory();
 	return view;
 }
 
 void CallStackFrame::complete_return(ObjectInstance value)
 {
-	if (value == nullptr)
+	if (value == nullptr || value.get_memory() == nullptr)
 	{
-		m_returnResult = ObjectInstance(m_returnShape, nullptr, m_collector);
+		m_returnSlot = ObjectInstance(m_returnShape, nullptr, m_collector);
 		return;
 	}
 
 	if (m_returnShape != nullptr && !m_returnShape->is_reference())
 	{
-		if (m_returnDestination != nullptr && value.get_memory() != m_returnDestination)
-			std::memcpy(m_returnDestination, value.get_memory(), m_returnShape->get_size());
+		if (m_returnEntry != nullptr && value.get_memory() != m_returnEntry)
+			std::memcpy(m_returnEntry, value.get_memory(), m_returnShape->get_size());
 
-		m_returnResult = ObjectInstance(m_returnShape, m_returnDestination, m_collector);
+		m_returnSlot = ObjectInstance(m_returnShape, m_returnEntry, m_collector);
 		return;
 	}
 
-	m_returnResult = ObjectInstance(m_returnShape, value.get_memory(), m_collector);
+	// an open return type has no declared shape: the value carries its own
+	const TypeShape* shape = m_returnShape != nullptr ? m_returnShape : value.get_shape();
+	m_returnSlot = ObjectInstance(shape, value.get_memory(), m_collector);
 }
 
 void CallStackFrame::set_return_result(ObjectInstance value)
 {
-	m_returnResult = ObjectInstance(m_returnShape, value.get_memory(), m_collector);
+	m_returnSlot = ObjectInstance(m_returnShape != nullptr ? m_returnShape : value.get_shape(), value.get_memory(), m_collector);
+}
+
+void CallStackFrame::write_return(const TypeShape* shape, const void* payload, std::size_t bytes)
+{
+	if (payload != nullptr && bytes > 0)
+	{
+		if (m_returnEntry != nullptr)
+		{
+			const std::size_t limit = get_return_payload_bytes();
+			std::memcpy(m_returnEntry, payload, bytes < limit ? bytes : limit);
+			m_returnSlot = ObjectInstance(m_returnShape, m_returnEntry, m_collector);
+			return;
+		}
+
+		// an open return type carries no storage: the value gets a cell of its own
+		if (m_collector != nullptr && shape != nullptr && bytes <= shape->get_size())
+		{
+			ObjectInstance cell = m_collector->allocate_instance(shape);
+			std::memcpy(cell.get_memory(), payload, bytes);
+			m_returnSlot = cell;
+			return;
+		}
+	}
+
+	m_returnSlot = ObjectInstance(m_returnShape, nullptr, m_collector);
 }
 
 

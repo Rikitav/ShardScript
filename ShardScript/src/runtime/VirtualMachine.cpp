@@ -274,6 +274,11 @@ gmt::wstring VirtualMachine::build_stack_trace(CallStackFrame* frame) const
 		if (method == nullptr)
 			continue;
 
+		// a native frame is engine code, not a script frame
+		const CallingConvention convention = method->get_calling_convention();
+		if (convention == CallingConvention::NativeSync || convention == CallingConvention::NativeAsync)
+			continue;
+
 		trace.append(L"    at ");
 		trace.append(method->get_full_name());
 		trace.append(L"\n");
@@ -450,31 +455,6 @@ void VirtualMachine::execute_frame(CallStackFrame* frame)
 	}
 }
 
-ObjectInstance VirtualMachine::write_return_value(const TypeShape* returnShape, std::byte* destination, ObjectInstance value)
-{
-	if (value == nullptr)
-		return ObjectInstance(returnShape, nullptr, &m_collector);
-
-	if (returnShape != nullptr && !returnShape->is_reference())
-	{
-		m_collector.pin(value);
-		if (destination == nullptr || (m_collector.is_heap_backed(destination)
-			&& GarbageCollector::get_header(destination)->payloadBytes < returnShape->get_size()))
-		{
-			ObjectInstance storage = m_collector.allocate_instance(returnShape);
-			destination = storage.get_memory();
-		}
-
-		if (destination != value.get_memory())
-			std::memcpy(destination, value.get_memory(), returnShape->get_size());
-
-		m_collector.unpin(1);
-		return ObjectInstance(returnShape, destination, &m_collector);
-	}
-
-	return ObjectInstance(returnShape, value.get_memory(), &m_collector);
-}
-
 ObjectInstance VirtualMachine::invoke_into(MethodSymbol* method, std::span<const ObjectInstance> arguments, std::byte* destination, const FrameLayout* layout)
 {
 	const CallingConvention convention = method->get_calling_convention();
@@ -498,18 +478,11 @@ ObjectInstance VirtualMachine::invoke_into(MethodSymbol* method, std::span<const
 
 	if (convention == CallingConvention::NativeSync || convention == CallingConvention::NativeAsync)
 	{
-		// a synchronous native may construct its value straight into the caller's
-		// storage; an async call hands back a Task wrapper, which has no slot
-		ObjectInstance destinationView = ObjectInstance::null();
-		if (convention == CallingConvention::NativeSync && destination != nullptr && returnShape != nullptr)
-			destinationView = ObjectInstance(returnShape, destination, &m_collector);
+		const std::size_t destinationBytes = returnShape != nullptr ? returnShape->get_size() : 0;
+		if (convention == CallingConvention::NativeAsync)
+			return invoke_native_async(method, arguments, destination, destinationBytes);
 
-		ObjectInstance result = convention == CallingConvention::NativeAsync
-			? invoke_native_async(method, arguments)
-			: invoke_native(method, arguments, destinationView);
-		if (result.get_shape() != nullptr)
-			returnShape = result.get_shape();
-		return write_return_value(returnShape, destination, result);
+		return invoke_native(method, arguments, destination, destinationBytes);
 	}
 
 	CallStackFrame* frame = push_frame(method, layout, destination, returnShape != nullptr ? returnShape->get_size() : 0);
@@ -598,12 +571,24 @@ ObjectInstance VirtualMachine::invoke_managed(MethodSymbol* method, std::span<co
 	return result;
 }
 
-ObjectInstance VirtualMachine::invoke_native_callback(FuncHandler callback, MethodSymbol* method, std::span<const ObjectInstance> arguments, ObjectInstance destination)
+ObjectInstance VirtualMachine::invoke_native_callback(FuncHandler callback, MethodSymbol* method, std::span<const ObjectInstance> arguments, std::byte* destination, std::size_t destinationBytes)
 {
+	// the arguments only need pinning until the frame's own slots hold them
 	for (const ObjectInstance& argument : arguments)
 		m_collector.pin(argument);
 
-	FuncCallState state(*this, m_currentFrame, arguments, method, destination);
+	// a native invoked by another native carries no method symbol of its own
+	FrameLayout& layout = method != nullptr
+		? m_pragmatic.get_or_create_native_layout(m_model, method)
+		: m_pragmatic.get_or_create_dispatch_layout(arguments.size());
+
+	CallStackFrame* frame = push_frame(method, &layout, destination, destinationBytes);
+	for (std::size_t i = 0; i < arguments.size(); ++i)
+		frame->set_argument(static_cast<std::uint16_t>(i), arguments[i]);
+
+	m_collector.unpin(arguments.size());
+
+	FuncCallState state(*this, frame, method);
 
 	try
 	{
@@ -611,45 +596,37 @@ ObjectInstance VirtualMachine::invoke_native_callback(FuncHandler callback, Meth
 	}
 	catch (const std::exception& error)
 	{
-		m_collector.unpin(arguments.size());
 		raise_runtime_exception(gmt::utf8_to_wide(error.what()));
+	}
+
+	ObjectInstance result = frame->get_return_slot();
+	const bool raised = frame->get_interruption() == InterruptionReason::ExceptionRaised;
+	ObjectInstance exception = frame->get_current_exception();
+	pop_frame();
+
+	if (!raised)
+		return result;
+
+	if (m_currentFrame == nullptr)
+	{
+		m_hasUnhandledException = true;
+		m_unhandledException = exception;
 		return ObjectInstance::null();
 	}
 
-	m_collector.unpin(arguments.size());
-
-	ObjectInstance result = state.get_return_value();
-	const TypeShape* returnShape = result.get_shape();
-	if (returnShape != nullptr && !returnShape->is_reference() && result != nullptr)
-	{
-		// the value lives in the call state's own buffer, which dies with this call.
-		// when the caller handed us a slot that fits, write it there instead of boxing
-		// a second copy; a leaf shape is required because a shape with slots would hold
-		// children the destination's owner has to keep reachable
-		const bool writable = returnShape->get_slot_count() == 0
-			&& destination != nullptr
-			&& destination.get_memory() != nullptr
-			&& destination.get_shape() != nullptr
-			&& destination.get_shape()->get_size() >= returnShape->get_size();
-
-		if (writable)
-		{
-			std::memcpy(destination.get_memory(), result.get_memory(), returnShape->get_size());
-			return ObjectInstance(returnShape, destination.get_memory(), &m_collector);
-		}
-
-		ObjectInstance copy = m_collector.allocate_instance(returnShape);
-		std::memcpy(copy.get_memory(), result.get_memory(), returnShape->get_size());
-		result = copy;
-	}
-
-	return result;
+	propagate_exception(m_currentFrame, exception);
+	return ObjectInstance::null();
 }
 
-ObjectInstance VirtualMachine::invoke_native(MethodSymbol* method, std::span<const ObjectInstance> arguments, ObjectInstance destination)
+ObjectInstance VirtualMachine::invoke_native(MethodSymbol* method, std::span<const ObjectInstance> arguments, std::byte* destination, std::size_t destinationBytes)
 {
 	FuncHandler callback = reinterpret_cast<FuncHandler>(method->get_function_pointer());
-	return invoke_native_callback(callback, method, arguments, destination);
+	return invoke_native_callback(callback, method, arguments, destination, destinationBytes);
+}
+
+ObjectInstance VirtualMachine::invoke_native_handler(FuncHandler handler, std::span<const ObjectInstance> arguments)
+{
+	return invoke_native_callback(handler, nullptr, arguments, nullptr, 0);
 }
 
 ObjectInstance VirtualMachine::invoke_method(MethodSymbol* method, std::span<const ObjectInstance> arguments, const FrameLayout* layout, std::uint32_t interfaceSlot)
@@ -667,10 +644,10 @@ ObjectInstance VirtualMachine::invoke_method(MethodSymbol* method, std::span<con
 			return invoke_managed(method, arguments, layout);
 			
 		case CallingConvention::NativeSync:
-			return invoke_native(method, arguments);
+			return invoke_native(method, arguments, nullptr, 0);
 
 		case CallingConvention::NativeAsync:
-			return invoke_native_async(method, arguments);
+			return invoke_native_async(method, arguments, nullptr, 0);
 
 		default:
 			break;

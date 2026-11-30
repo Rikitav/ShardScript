@@ -105,13 +105,6 @@ namespace shard
 		VirtualMachine& m_vm;
 		CallStackFrame* m_frame;
 		MethodSymbol* m_method;
-		std::span<const ObjectInstance> m_arguments;
-		ObjectInstance m_returnValue;
-
-		// the caller's storage when the call was compiled as a call-into; a native
-		// result may be built here instead of on the heap
-		ObjectInstance m_returnDestination;
-		alignas(8) std::byte m_returnBuffer[16] = {};
 
 		// Engine-owned storage for invocations whose result is a leaf value. It is reused
 		// between calls, never handed out as an object, and never counted.
@@ -119,14 +112,11 @@ namespace shard
 
 		std::byte* invoke_scratch_payload() { return m_invokeScratch.payload(); }
 
-		const TypeShape* nullable_return_shape() const;
-		void write_nullable_return(bool hasValue, const void* payload, std::size_t payloadBytes, const TypeShape* valueShape = nullptr);
-
 		template<typename T>
 		std::optional<T> invoke_scalar(MethodSymbol* method, std::span<const ObjectInstance> args, StructSymbol* expected, ObjectInstance& outException);
 
 	public:
-		FuncCallState(VirtualMachine& vm, CallStackFrame* frame, std::span<const ObjectInstance> arguments, MethodSymbol* method = nullptr, ObjectInstance returnDestination = ObjectInstance::null());
+		FuncCallState(VirtualMachine& vm, CallStackFrame* frame, MethodSymbol* method = nullptr);
 
 		VirtualMachine& get_vm() const;
 		CallStackFrame* get_frame() const;
@@ -195,6 +185,13 @@ namespace shard
 
 		InvokeResult try_invoke_method(MethodSymbol* method, std::span<const ObjectInstance> args);
 		InvokeResult try_invoke_method(MethodSymbol* method, std::initializer_list<ObjectInstance> args);
+
+		// Calls another native handler with a synthesized argument list. The handler
+		// reads those arguments as its own frame's slots; a raise lands on this
+		// frame's interruption, so the caller checks it the way it checks a nested
+		// managed call.
+		ObjectInstance invoke_native(FuncHandler handler, std::span<const ObjectInstance> args);
+		ObjectInstance invoke_native(FuncHandler handler, std::initializer_list<ObjectInstance> args);
 
 		// Writes the result into storage the runtime owns instead of a fresh heap cell;
 		// the caller must not keep the value when that storage belongs to someone else.
