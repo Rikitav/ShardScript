@@ -542,7 +542,7 @@ void ByteCodeEmitter::emit_range_cursor(const ExpressionSyntax* rangeExpression,
 
 void ByteCodeEmitter::visit_for_in_statement(const ForInStatementSyntax* node)
 {
-	if (node == nullptr)
+	if (node == nullptr || node->get_range_expression() == nullptr)
 		return;
 
 	VariableSymbol* loopVariable = lookup_symbol<VariableSymbol>(node);
@@ -555,25 +555,64 @@ void ByteCodeEmitter::visit_for_in_statement(const ForInStatementSyntax* node)
 	if (!loopSlot.has_value())
 		loopSlot = allocate_temporary(loopVariableType, PlacementVerdict::Heap);
 
-	if ((node->get_range_expression() == nullptr))
-		return;
-
 	const ExpressionSyntax* rangeRef = node->get_range_expression();
-	StructSymbol* rangeType = rangeRef != nullptr ? get_model().get_expression_type(rangeRef) : nullptr;
+	StructSymbol* rangeType = get_model().get_expression_type(rangeRef);
 
 	SymbolTable& table = get_symbol_table();
-	bool isLazyRange = rangeType != nullptr && rangeType == table.get_standard_type(StandardTypes::RangeEnumerable);
-	bool isArray = rangeType != nullptr && rangeType->get_kind() == SyntaxKind::ArrayType;
+	SemanticModel& model = get_model();
+
+	// the range kinds, in precedence order: an array indexes, a range advances a cursor,
+	// an IEnumerable drives MoveNext, and only then does the type index itself
+	const bool isArray = rangeType != nullptr && rangeType->get_kind() == SyntaxKind::ArrayType;
+	const bool isRange = !isArray && rangeType != nullptr && rangeType == table.get_standard_type(StandardTypes::RangeEnumerable);
+
+	GenericTypeSymbol* enumerableConstruction = (isArray || isRange) ? nullptr : model.resolve_enumerable(rangeType);
+
+	auto standard_method = [&](StandardTypes slot) -> MethodSymbol*
+	{
+		SyntaxSymbol* symbol = table.get_standard_type(slot);
+		return (symbol != nullptr && symbol->is_method()) ? static_cast<MethodSymbol*>(symbol) : nullptr;
+	};
+
+	MethodSymbol* getEnumerator = enumerableConstruction != nullptr ? standard_method(StandardTypes::IEnumerable_GetEnumerator) : nullptr;
+	MethodSymbol* moveNext = enumerableConstruction != nullptr ? standard_method(StandardTypes::IEnumerator_MoveNext) : nullptr;
+	MethodSymbol* currentGetter = enumerableConstruction != nullptr ? standard_method(StandardTypes::IEnumerator_Current_get) : nullptr;
+	const bool isEnumerable = getEnumerator != nullptr && moveNext != nullptr && currentGetter != nullptr;
 
 	PropertySymbol* countProperty = nullptr;
 	IndexatorSymbol* indexator = nullptr;
-	bool isIndexable = false;
-	if (!isLazyRange && !isArray)
-		isIndexable = get_model().resolve_indexable(rangeType, countProperty, indexator);
+	const bool isIndexable = !isArray && !isRange && !isEnumerable
+		&& model.resolve_indexable(rangeType, countProperty, indexator);
+
+	StructSymbol* enumeratorType = nullptr;
+	if (isEnumerable)
+	{
+		// the range's own type answers GetEnumerator when it is concrete; an interface
+		// range keeps the interface member and resolves through the vtable
+		if (rangeType->get_kind() != SyntaxKind::InterfaceDeclaration)
+		{
+			MethodSymbol* implementation = model.find_interface_implementation(rangeType, getEnumerator, enumerableConstruction);
+			if (implementation != nullptr)
+				getEnumerator = implementation;
+		}
+
+		enumeratorType = model.substitute_type(getEnumerator->get_return_type(), enumerableConstruction);
+
+		// an enumerator whose type is concrete resolves both of its members here, once,
+		// instead of dispatching per iteration
+		if (enumeratorType != nullptr && enumeratorType->get_kind() != SyntaxKind::InterfaceDeclaration)
+		{
+			if (MethodSymbol* implementation = model.find_interface_implementation(enumeratorType, moveNext, enumerableConstruction))
+				moveNext = implementation;
+
+			if (MethodSymbol* implementation = model.find_interface_implementation(enumeratorType, currentGetter, enumerableConstruction))
+				currentGetter = implementation;
+		}
+	}
 
 	std::uint32_t currentField = 0;
 	std::uint32_t toField = 0;
-	if (isLazyRange)
+	if (isRange)
 	{
 		currentField = field_slot_index(static_cast<FieldSymbol*>(table.get_standard_type(StandardTypes::RangeEnumerable_CurrentField)));
 		toField = field_slot_index(static_cast<FieldSymbol*>(table.get_standard_type(StandardTypes::RangeEnumerable_ToField)));
@@ -582,12 +621,25 @@ void ByteCodeEmitter::visit_for_in_statement(const ForInStatementSyntax* node)
 	std::uint16_t rangeSlot = 0;
 	std::uint16_t indexSlot = 0;
 
-	if (isLazyRange)
+	if (isRange)
 	{
 		// the cursor never escapes the loop, so it lives inline in the frame
 		rangeSlot = allocate_temporary(rangeType, PlacementVerdict::Stack);
 		emit_temp_release(rangeSlot, rangeType);
 		emit_range_cursor(node->get_range_expression(), rangeSlot);
+	}
+	else if (isEnumerable)
+	{
+		// the statement owns its enumerator, so a droppable one is released here
+		rangeSlot = allocate_temporary(enumeratorType, PlacementVerdict::Heap);
+		emit_temp_release(rangeSlot, enumeratorType);
+
+		node->get_range_expression()->accept(*this);
+		emit_call_method(getEnumerator, rangeSlot);
+		eval_pop();
+		eval_push(sizeof(void*));
+		m_encoder.emit_pop();
+		eval_pop();
 	}
 	else
 	{
@@ -616,7 +668,7 @@ void ByteCodeEmitter::visit_for_in_statement(const ForInStatementSyntax* node)
 	scope.deferScopeDepth = m_deferScopes.size();
 	scope.loopStart = mark_position();
 
-	if (isLazyRange)
+	if (isRange)
 	{
 		// the cursor starts at (lower - 1), so the increment lives at the loop
 		// head ahead of the bounds check, mirroring MoveNext semantics
@@ -646,6 +698,14 @@ void ByteCodeEmitter::visit_for_in_statement(const ForInStatementSyntax* node)
 		eval_pop();
 		m_encoder.emit_compare_less();
 		eval_pop();
+	}
+	else if (isEnumerable)
+	{
+		m_encoder.emit_load_local(rangeSlot);
+		eval_push(sizeof(void*));
+		emit_call_method(moveNext);
+		eval_pop();
+		eval_push_type(get_symbol_table().get_boolean_primitive());
 	}
 	else if (isIndexable)
 	{
@@ -679,13 +739,21 @@ void ByteCodeEmitter::visit_for_in_statement(const ForInStatementSyntax* node)
 	m_encoder.emit_jump_false(0);
 	scope.loopEndBacktracks.push_back(exitAt);
 
-	if (isLazyRange)
+	if (isRange)
 	{
 		m_encoder.emit_load_local(rangeSlot);
 		eval_push(sizeof(void*));
 		m_encoder.emit_load_field(currentField);
 		eval_push(sizeof(std::int64_t));
 		eval_pop();
+	}
+	else if (isEnumerable)
+	{
+		m_encoder.emit_load_local(rangeSlot);
+		eval_push(sizeof(void*));
+		emit_call_method(currentGetter);
+		eval_pop();
+		eval_push_type(loopVariableType);
 	}
 	else if (isIndexable)
 	{
@@ -721,7 +789,8 @@ void ByteCodeEmitter::visit_for_in_statement(const ForInStatementSyntax* node)
 	loop_scope& active = m_loops.back();
 	std::size_t blockEnd = mark_position();
 
-	if (!isLazyRange)
+	// only an index-driven loop advances between iterations
+	if (!isRange && !isEnumerable)
 	{
 		m_encoder.emit_load_local(indexSlot);
 		eval_push(sizeof(std::int64_t));

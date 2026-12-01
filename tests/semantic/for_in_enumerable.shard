@@ -1,0 +1,129 @@
+using stdio;
+using collections;
+
+// for-in takes its range in this order: an array, a range, an IEnumerable, then any
+// type that indexes itself (a declared IIndexable, or a Count + indexator duck type).
+
+struct Counter : IEnumerable<int>
+{
+    public From: int;
+    public To: int;
+    public static Built: int;
+    public static Dropped: int;
+
+    public func GetEnumerator() -> IEnumerator<int>
+    {
+        e: CounterEnumerator = new CounterEnumerator();
+        e.Index = this.From - 1;
+        e.To = this.To;
+        return e;
+    }
+
+    public drop
+    {
+        Counter.Dropped = Counter.Dropped + 1;
+    }
+}
+
+struct CounterEnumerator : IEnumerator<int>
+{
+    public Index: int;
+    public To: int;
+
+    public func MoveNext() -> bool
+    {
+        this.Index = this.Index + 1;
+        return this.Index < this.To;
+    }
+
+    public Current -> int
+    {
+        get { return this.Index; }
+    }
+}
+
+struct Stepper : IEnumerable<int>
+{
+    public From: int;
+
+    public func GetEnumerator() -> IEnumerator<int>
+    {
+        e: CounterEnumerator = new CounterEnumerator();
+        e.Index = this.From - 1;
+        e.To = this.From - 1;
+        return e;
+    }
+}
+
+func Total(sequence: IEnumerable<int>) -> int
+{
+    total: int = 0;
+    for value in sequence
+    {
+        total = total + value;
+    }
+
+    return total;
+}
+
+func Main() -> void
+{
+    // an array indexes
+    items: int[] = [1, 2, 3];
+    for value in items { print(value); }
+    println("");
+
+    // a range advances a cursor
+    for i in 0..4 { print(i); }
+    println("");
+
+    // a declared IEnumerable<int>
+    sequence: Counter = new Counter();
+    sequence.From = 1;
+    sequence.To = 4;
+    for value in sequence { print(value); }
+    println("");
+
+    // the same loop through an interface-typed range: one vtable lookup per call
+    println(Total(sequence));
+
+    // an indexable collection (Count + an indexator, no interface declared)
+    list: List<int> = new List<int>();
+    list.Add(7);
+    list.Add(8);
+    for value in list { print(value); }
+    println("");
+
+    // break and continue leave the enumerator behind, and the loop still ends
+    for value in sequence
+    {
+        if value == 2 { continue; }
+        if value == 3 { break; }
+        print(value);
+    }
+    println("");
+
+    // nested loops over the same kind
+    outer: Counter = new Counter();
+    outer.From = 1;
+    outer.To = 3;
+    inner: Counter = new Counter();
+    inner.From = 10;
+    inner.To = 12;
+    total: int = 0;
+    for a in outer
+    {
+        for b in inner
+        {
+            total = total + a * b;
+        }
+    }
+    println(total);
+
+    // an enumerator that never advances runs the body zero times
+    empty: Stepper = new Stepper();
+    empty.From = 5;
+    counted: int = 0;
+    for value in empty { counted = counted + 1; }
+    println(counted);
+}

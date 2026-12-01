@@ -16,17 +16,4 @@ namespace shard
 	inline constexpr EscapeContract ESC_BORROW = EscapeContract::BORROWED_REFERENCE;
 	inline constexpr EscapeContract ESC_BOUNDED = EscapeContract::INSTANCE_BOUNDED;
 	inline constexpr EscapeContract ESC_GLOBAL = EscapeContract::GLOBAL;
-
-	// What a native result may reach: FRESH aliases nothing the callee was given,
-	// RECEIVER_ALIAS is a view into the receiver, OPAQUE anything. Undeclared stays OPAQUE.
-	enum class ReturnContract
-	{
-		FRESH,
-		RECEIVER_ALIAS,
-		OPAQUE,
-	};
-
-	inline constexpr ReturnContract RET_FRESH = ReturnContract::FRESH;
-	inline constexpr ReturnContract RET_RECEIVER_ALIAS = ReturnContract::RECEIVER_ALIAS;
-	inline constexpr ReturnContract RET_OPAQUE = ReturnContract::OPAQUE;
 }

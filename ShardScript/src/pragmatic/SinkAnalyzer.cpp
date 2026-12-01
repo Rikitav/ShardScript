@@ -661,30 +661,9 @@ void SinkAnalyzer::record_native_invocation(const MethodSymbol* callee, std::int
 	if (result < 0)
 		return;
 
-	// what the result may alias is the registration's own declaration; an undeclared
-	// one stays OPAQUE, because a native can hand back a parameter, a static, or a
-	// view into the receiver and there is no body to tell which
-	switch (callee->get_return_contract())
-	{
-		case ReturnContract::FRESH:
-			break;
-
-		case ReturnContract::RECEIVER_ALIAS:
-		{
-			if (receiverNode >= 0)
-				alias(*graph, result, receiverNode);
-			else
-				mark_top(*graph, result);
-
-			break;
-		}
-
-		default:
-		{
-			mark_top(*graph, result);
-			break;
-		}
-	}
+	// a native has no body to read: its result may hand back a parameter, a static or
+	// a view into the receiver, so it reaches every sink
+	mark_top(*graph, result);
 }
 
 void SinkAnalyzer::record_call(const InvokationExpressionSyntax* node)

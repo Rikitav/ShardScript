@@ -41,7 +41,6 @@ namespace shard
 		bool m_isAsync = false;
 
 		EscapeContract m_instanceEscapeContract = EscapeContract::GLOBAL;
-		ReturnContract m_returnContract = ReturnContract::OPAQUE;
 
 		MethodEffectSummary m_effectSummary;
 		bool m_effectsComputed = false;
@@ -78,8 +77,6 @@ namespace shard
 		EscapeContract get_instance_escape_contract() const;
 		void set_instance_escape_contract(EscapeContract escapeContract);
 
-		ReturnContract get_return_contract() const;
-		void set_return_contract(ReturnContract returnContract);
 
 		MethodEffectSummary& get_effect_summary();
 		const MethodEffectSummary& get_effect_summary() const;

@@ -90,16 +90,6 @@ void MethodSymbol::set_instance_escape_contract(EscapeContract escapeContract)
 	m_instanceEscapeContract = escapeContract;
 }
 
-ReturnContract MethodSymbol::get_return_contract() const
-{
-	return m_returnContract;
-}
-
-void MethodSymbol::set_return_contract(ReturnContract returnContract)
-{
-	m_returnContract = returnContract;
-}
-
 MethodEffectSummary& MethodSymbol::get_effect_summary()
 {
 	return m_effectSummary;

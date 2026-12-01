@@ -69,6 +69,10 @@ namespace shard
 		bool is_null_type(const StructSymbol* type) const;
 		bool is_reference_shaped(const StructSymbol* type) const;
 		bool type_implements_interface(StructSymbol* type, InterfaceSymbol* interface) const;
+
+		// The 'IEnumerable<...>' construction a type declares, or the type itself when it
+		// is one. Null for a type that enumerates nothing, including the bare interface.
+		GenericTypeSymbol* resolve_enumerable(StructSymbol* type);
 		
 		// the concrete member that implements an interface member on a type
 		MethodSymbol* find_interface_implementation(StructSymbol* receiverType, MethodSymbol* interfaceMethod, GenericTypeSymbol* interfaceWithin = nullptr);

@@ -673,6 +673,36 @@ MethodSymbol* SemanticModel::find_interface_implementation(StructSymbol* receive
 	return nullptr;
 }
 
+GenericTypeSymbol* SemanticModel::resolve_enumerable(StructSymbol* type)
+{
+	if (type == nullptr)
+		return nullptr;
+
+	StructSymbol* trait = static_cast<StructSymbol*>(get_table().get_standard_type(StandardTypes::IEnumerable));
+	if (trait == nullptr)
+		return nullptr;
+
+	auto construction_of = [trait](StructSymbol* candidate) -> GenericTypeSymbol*
+	{
+		if (candidate == nullptr || candidate->get_kind() != SyntaxKind::GenericType)
+			return nullptr;
+
+		GenericTypeSymbol* construction = static_cast<GenericTypeSymbol*>(candidate);
+		return construction->get_underlaying_type() == trait ? construction : nullptr;
+	};
+
+	if (GenericTypeSymbol* self = construction_of(type))
+		return self;
+
+	for (StructSymbol* interfaceType : type->interfaces)
+	{
+		if (GenericTypeSymbol* found = construction_of(interfaceType))
+			return found;
+	}
+
+	return nullptr;
+}
+
 bool SemanticModel::type_implements_interface(StructSymbol* type, InterfaceSymbol* interfaceSymbol) const
 {
 	if ((type == nullptr) || (interfaceSymbol == nullptr))

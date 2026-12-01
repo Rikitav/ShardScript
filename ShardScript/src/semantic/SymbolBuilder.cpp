@@ -446,12 +446,6 @@ SymbolBuilder<MethodSymbol>& SymbolBuilder<MethodSymbol>::set_instance_escape(Es
 	return *this;
 }
 
-SymbolBuilder<MethodSymbol>& SymbolBuilder<MethodSymbol>::set_return_escape(ReturnContract returnContract)
-{
-	m_symbol->set_return_contract(returnContract);
-	return *this;
-}
-
 SymbolBuilder<MethodSymbol>& SymbolBuilder<MethodSymbol>::promise_pure_function(bool value)
 {
 	apply_pure_promise(m_symbol, value);
@@ -628,12 +622,6 @@ SymbolBuilder<OperatorSymbol>& SymbolBuilder<OperatorSymbol>::set_has_unknown_si
 SymbolBuilder<OperatorSymbol>& SymbolBuilder<OperatorSymbol>::set_instance_escape(EscapeContract escapeContract)
 {
 	m_symbol->set_instance_escape_contract(escapeContract);
-	return *this;
-}
-
-SymbolBuilder<OperatorSymbol>& SymbolBuilder<OperatorSymbol>::set_return_escape(ReturnContract returnContract)
-{
-	m_symbol->set_return_contract(returnContract);
 	return *this;
 }
 
@@ -832,12 +820,6 @@ SymbolBuilder<AccessorSymbol>& SymbolBuilder<AccessorSymbol>::set_has_unknown_si
 SymbolBuilder<AccessorSymbol>& SymbolBuilder<AccessorSymbol>::set_instance_escape(EscapeContract escapeContract)
 {
 	m_symbol->set_instance_escape_contract(escapeContract);
-	return *this;
-}
-
-SymbolBuilder<AccessorSymbol>& SymbolBuilder<AccessorSymbol>::set_return_escape(ReturnContract returnContract)
-{
-	m_symbol->set_return_contract(returnContract);
 	return *this;
 }
 

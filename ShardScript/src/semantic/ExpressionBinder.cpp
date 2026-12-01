@@ -872,11 +872,26 @@ void ExpressionBinder::visit_for_in_statement(const ForInStatementSyntax* node)
 		if (rangeType != nullptr)
 		{
 			SymbolTable& table = get_symbol_table();
+
+			// the same order the emitter uses: array, range, enumerable, indexable
 			if (rangeType->get_kind() == SyntaxKind::ArrayType)
 				elementType = static_cast<ArrayTypeSymbol*>(rangeType)->get_underlaying_type();
 			else if (rangeType == table.get_standard_type(StandardTypes::RangeEnumerable))
 				elementType = table.get_integer_primitive();
-			else
+
+			// an implementing type yields the argument of the 'IEnumerable<E>' it declares
+			if (elementType == nullptr)
+			{
+				GenericTypeSymbol* enumerable = get_model().resolve_enumerable(rangeType);
+				if (enumerable != nullptr)
+				{
+					StructSymbol* trait = static_cast<StructSymbol*>(table.get_standard_type(StandardTypes::IEnumerable));
+					if (trait != nullptr && !trait->type_parameters.empty())
+						elementType = enumerable->substitute_type_parameter(trait->type_parameters.front());
+				}
+			}
+
+			if (elementType == nullptr)
 			{
 				PropertySymbol* countProperty = nullptr;
 				IndexatorSymbol* indexator = nullptr;
@@ -899,7 +914,7 @@ void ExpressionBinder::visit_for_in_statement(const ForInStatementSyntax* node)
 		}
 		else
 		{
-			get_diagnostics().report_error(node->get_location(), L"'for-in' expression must be an array, a range or an indexable collection");
+			get_diagnostics().report_error(node->get_location(), L"'for-in' expression must be an array, a range, an IEnumerable or an indexable collection");
 		}
 	}
 

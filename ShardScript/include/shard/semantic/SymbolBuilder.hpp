@@ -184,7 +184,6 @@ namespace shard
 		SymbolBuilder<MethodSymbol>& set_mutates_arguments(bool value = true);
 		SymbolBuilder<MethodSymbol>& set_has_unknown_side_effects(bool value = true);
 		SymbolBuilder<MethodSymbol>& set_instance_escape(EscapeContract escapeContract);
-		SymbolBuilder<MethodSymbol>& set_return_escape(ReturnContract returnContract);
 		SymbolBuilder<MethodSymbol>& promise_pure_function(bool value = true);
 	};
 
@@ -225,7 +224,6 @@ namespace shard
 		SymbolBuilder<OperatorSymbol>& set_mutates_arguments(bool value = true);
 		SymbolBuilder<OperatorSymbol>& set_has_unknown_side_effects(bool value = true);
 		SymbolBuilder<OperatorSymbol>& set_instance_escape(EscapeContract escapeContract);
-		SymbolBuilder<OperatorSymbol>& set_return_escape(ReturnContract returnContract);
 		SymbolBuilder<OperatorSymbol>& promise_pure_function(bool value = true);
 	};
 
@@ -274,7 +272,6 @@ namespace shard
 		SymbolBuilder<AccessorSymbol>& set_mutates_arguments(bool value = true);
 		SymbolBuilder<AccessorSymbol>& set_has_unknown_side_effects(bool value = true);
 		SymbolBuilder<AccessorSymbol>& set_instance_escape(EscapeContract escapeContract);
-		SymbolBuilder<AccessorSymbol>& set_return_escape(ReturnContract returnContract);
 		SymbolBuilder<AccessorSymbol>& promise_pure_function(bool value = true);
 	};
 
