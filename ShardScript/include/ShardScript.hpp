@@ -203,8 +203,6 @@
 
 // --- Pragmatic ---
 #include <shard/pragmatic/PlacementVerdict.hpp>
-#include <shard/pragmatic/EscapeChannels.hpp>
-#include <shard/pragmatic/EscapeSummary.hpp>
 #include <shard/pragmatic/SinkSet.hpp>
 #include <shard/pragmatic/SinkSummary.hpp>
 #include <shard/pragmatic/SinkAnalyzer.hpp>

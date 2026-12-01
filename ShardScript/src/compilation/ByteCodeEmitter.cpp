@@ -255,13 +255,13 @@ PlacementVerdict ByteCodeEmitter::local_verdict(SyntaxSymbol* symbol) const
 		}
 	}
 
-	return m_pragmatic.get_local_verdict(m_generatingFor, symbol).verdict;
+	return m_pragmatic.get_local_verdict(m_generatingFor, symbol);
 }
 
 PlacementVerdict ByteCodeEmitter::site_verdict(const ExpressionSyntax* site) const
 {
-	std::optional<AllocationSiteVerdict> verdict = m_pragmatic.get_allocation_site_verdict(site);
-	return verdict.has_value() ? verdict->verdict : PlacementVerdict::Heap;
+	std::optional<PlacementVerdict> verdict = m_pragmatic.get_allocation_site_verdict(site);
+	return verdict.has_value() ? *verdict : PlacementVerdict::Heap;
 }
 
 ByteCodeEncoder::FieldStoreKind ByteCodeEmitter::classify_field_store(FieldSymbol* field, const ExpressionSyntax* value, bool freshReceiver)

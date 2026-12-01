@@ -15,12 +15,12 @@
 
 using namespace shard;
 
-void PragmaticModel::set_allocation_site_verdict(const ExpressionSyntax* site, const AllocationSiteVerdict& verdict)
+void PragmaticModel::set_allocation_site_verdict(const ExpressionSyntax* site, PlacementVerdict verdict)
 {
 	m_allocationSites[site] = verdict;
 }
 
-std::optional<AllocationSiteVerdict> PragmaticModel::get_allocation_site_verdict(const ExpressionSyntax* site) const
+std::optional<PlacementVerdict> PragmaticModel::get_allocation_site_verdict(const ExpressionSyntax* site) const
 {
 	auto it = m_allocationSites.find(site);
 	if (it == m_allocationSites.end())
@@ -29,20 +29,15 @@ std::optional<AllocationSiteVerdict> PragmaticModel::get_allocation_site_verdict
 	return it->second;
 }
 
-const gmt::unordered_map<const ExpressionSyntax*, AllocationSiteVerdict>& PragmaticModel::get_allocation_sites() const
-{
-	return m_allocationSites;
-}
-
-void PragmaticModel::set_local_verdict(MethodSymbol* method, SyntaxSymbol* local, const AllocationSiteVerdict& verdict)
+void PragmaticModel::set_local_verdict(MethodSymbol* method, SyntaxSymbol* local, PlacementVerdict verdict)
 {
 	m_methodLocals[method][local] = verdict;
 }
 
-AllocationSiteVerdict PragmaticModel::get_local_verdict(MethodSymbol* method, SyntaxSymbol* local) const
+PlacementVerdict PragmaticModel::get_local_verdict(MethodSymbol* method, SyntaxSymbol* local) const
 {
-	AllocationSiteVerdict fallback;
-	fallback.verdict = PlacementVerdict::Heap; // conservative default for locals the escape pass did not see
+	// conservative default for a local the analysis never saw
+	const PlacementVerdict fallback = PlacementVerdict::Heap;
 
 	auto methodIt = m_methodLocals.find(method);
 	if (methodIt == m_methodLocals.end())
@@ -67,25 +62,6 @@ const gmt::vector<SyntaxSymbol*>* PragmaticModel::get_local_order(MethodSymbol* 
 		return nullptr;
 
 	return &it->second;
-}
-
-void PragmaticModel::set_summary(MethodSymbol* method, const EscapeSummary& summary)
-{
-	m_summaries[method] = summary;
-}
-
-EscapeSummary PragmaticModel::get_summary(MethodSymbol* method) const
-{
-	auto it = m_summaries.find(method);
-	if (it == m_summaries.end())
-		return EscapeSummary();
-
-	return it->second;
-}
-
-const gmt::unordered_map<MethodSymbol*, EscapeSummary>& PragmaticModel::get_summaries() const
-{
-	return m_summaries;
 }
 
 void PragmaticModel::set_sink_summary(MethodSymbol* method, const SinkSummary& summary)

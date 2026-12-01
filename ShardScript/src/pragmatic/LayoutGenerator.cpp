@@ -121,10 +121,10 @@ void LayoutGenerator::build_frame(MethodSymbol* method)
 		if (local->get_kind() == SyntaxKind::Parameter)
 			continue;
 
-		AllocationSiteVerdict verdict = m_pragmatic.get_local_verdict(method, local);
+		PlacementVerdict verdict = m_pragmatic.get_local_verdict(method, local);
 		StructSymbol* localType = local_type(local);
 
-		std::uint16_t variableIndex = layout.add_variable(localType, verdict.verdict);
+		std::uint16_t variableIndex = layout.add_variable(localType, verdict);
 		m_pragmatic.set_local_slot(method, local, argumentCount + variableIndex);
 
 		TypeShape* shape = nullptr;

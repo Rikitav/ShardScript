@@ -146,32 +146,28 @@ namespace
 		return type != nullptr && type->get_kind() == SyntaxKind::ArrayType;
 	}
 
-	AllocationSiteVerdict to_verdict(PlacementAnalyzer::State state, bool isArray)
+	PlacementVerdict to_verdict(PlacementAnalyzer::State state, bool isArray)
 	{
-		AllocationSiteVerdict verdict{};
+		PlacementVerdict verdict = PlacementVerdict::Stack;
 
 		switch (state)
 		{
 			case PlacementAnalyzer::State::HEAP:
-				verdict.level = EscapeLevel::GlobalEscape;
-				verdict.verdict = PlacementVerdict::Heap;
+				verdict = PlacementVerdict::Heap;
 				break;
 
 			case PlacementAnalyzer::State::NRVO_BUFFER:
 				// the value is built where the caller will read it
-				verdict.level = EscapeLevel::ArgEscape;
-				verdict.verdict = PlacementVerdict::ReturnSlot;
+				verdict = PlacementVerdict::ReturnSlot;
 				break;
 
 			default:
-				verdict.level = EscapeLevel::NoEscape;
-				verdict.verdict = PlacementVerdict::Stack;
 				break;
 		}
 
 		// arrays are always materialized by the collector, whatever the verdict
-		if (isArray && is_frame_storage(verdict.verdict))
-			verdict.verdict = PlacementVerdict::Heap;
+		if (isArray && is_frame_storage(verdict))
+			verdict = PlacementVerdict::Heap;
 
 		return verdict;
 	}

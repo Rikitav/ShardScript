@@ -1,8 +1,6 @@
 #pragma once
 #include <shard/Definitions.hpp>
 
-#include <shard/pragmatic/EscapeChannels.hpp>
-#include <shard/pragmatic/EscapeSummary.hpp>
 #include <shard/pragmatic/FrameLayout.hpp>
 #include <shard/pragmatic/PlacementVerdict.hpp>
 #include <shard/pragmatic/SinkSummary.hpp>
@@ -30,14 +28,11 @@ namespace shard
 
 	class SHARD_API PragmaticModel
 	{
-		// FrameLayout is the intended consumer of the per-method local levels
-		gmt::unordered_map<MethodSymbol*, EscapeSummary> m_summaries;
-
 		// inferred retention summaries; a call site substitutes the named sinks
 		gmt::unordered_map<MethodSymbol*, SinkSummary> m_sinkSummaries;
-		gmt::unordered_map<MethodSymbol*, gmt::unordered_map<SyntaxSymbol*, AllocationSiteVerdict>> m_methodLocals;
+		gmt::unordered_map<MethodSymbol*, gmt::unordered_map<SyntaxSymbol*, PlacementVerdict>> m_methodLocals;
 		gmt::unordered_map<MethodSymbol*, gmt::vector<SyntaxSymbol*>> m_methodLocalOrder; // declaration order, for frame slot indexing
-		gmt::unordered_map<const ExpressionSyntax*, AllocationSiteVerdict> m_allocationSites;
+		gmt::unordered_map<const ExpressionSyntax*, PlacementVerdict> m_allocationSites;
 
 		// per-type memory shapes
 		TypeShapeCache m_typeShapeCache;
@@ -64,21 +59,14 @@ namespace shard
 		PragmaticModel(const PragmaticModel&) = delete;
 		PragmaticModel& operator=(const PragmaticModel&) = delete;
 
-		void set_allocation_site_verdict(const ExpressionSyntax* site, const AllocationSiteVerdict& verdict);
-		std::optional<AllocationSiteVerdict> get_allocation_site_verdict(const ExpressionSyntax* site) const;
+		void set_allocation_site_verdict(const ExpressionSyntax* site, PlacementVerdict verdict);
+		std::optional<PlacementVerdict> get_allocation_site_verdict(const ExpressionSyntax* site) const;
 
-		const gmt::unordered_map<const ExpressionSyntax*, AllocationSiteVerdict>& get_allocation_sites() const;
-
-		void set_local_verdict(MethodSymbol* method, SyntaxSymbol* local, const AllocationSiteVerdict& verdict);
-		AllocationSiteVerdict get_local_verdict(MethodSymbol* method, SyntaxSymbol* local) const;
+		void set_local_verdict(MethodSymbol* method, SyntaxSymbol* local, PlacementVerdict verdict);
+		PlacementVerdict get_local_verdict(MethodSymbol* method, SyntaxSymbol* local) const;
 
 		void set_local_order(MethodSymbol* method, gmt::vector<SyntaxSymbol*> locals);
 		const gmt::vector<SyntaxSymbol*>* get_local_order(MethodSymbol* method) const;
-
-		void set_summary(MethodSymbol* method, const EscapeSummary& summary);
-		EscapeSummary get_summary(MethodSymbol* method) const;
-
-		const gmt::unordered_map<MethodSymbol*, EscapeSummary>& get_summaries() const;
 
 		void set_sink_summary(MethodSymbol* method, const SinkSummary& summary);
 		SinkSummary get_sink_summary(MethodSymbol* method) const;

@@ -2,7 +2,7 @@
 #include <shard/Definitions.hpp>
 
 #include <shard/parsing/SyntaxKind.hpp>
-#include <shard/semantic/EscapeContract.hpp>
+#include <shard/ReferenceContract.hpp>
 #include <shard/semantic/SyntaxSymbol.hpp>
 
 #include <gmt/Arena.hpp>

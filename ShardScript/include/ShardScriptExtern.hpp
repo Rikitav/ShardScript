@@ -82,9 +82,6 @@ extern "C"
 	typedef shard::InterfaceSymbol* shard_InterfaceSymbol_t;
 	typedef shard::TypeParameterSymbol* shard_TypeParameterSymbol_t;
 	typedef shard::SemanticModel* shard_SemanticModel_t;
-	typedef shard::ParameterEscapeSummary* shard_ParameterEscapeSummary_t;
-	typedef shard::EscapeSummary* shard_EscapeSummary_t;
-	typedef shard::AllocationSiteVerdict* shard_AllocationSiteVerdict_t;
 	typedef shard::TypeShape* shard_TypeShape_t;
 	typedef shard::TypeShape::SlotInfo* shard_TypeShape_SlotInfo_t;
 	typedef shard::FrameSlotRecipe* shard_FrameSlotRecipe_t;
@@ -1620,12 +1617,6 @@ extern "C"
 	// ========================================================================
 	// pragmatic
 	// ========================================================================
-	SHARD_API shard_status_t shard_AllocationSiteVerdict_AllocationSiteVerdict_create(shard_AllocationSiteVerdict_t* out_handle);
-	SHARD_API void shard_AllocationSiteVerdict_AllocationSiteVerdict_destroy(shard_AllocationSiteVerdict_t self);
-	SHARD_API int shard_EscapeChannel(int value);
-	SHARD_API int shard_EscapeLevel(int value);
-	SHARD_API shard_status_t shard_EscapeSummary_EscapeSummary_create(shard_EscapeSummary_t* out_handle);
-	SHARD_API void shard_EscapeSummary_EscapeSummary_destroy(shard_EscapeSummary_t self);
 	SHARD_API shard_status_t shard_FrameLayout_FrameLayout_create(shard_FrameLayout_t* out_handle);
 	SHARD_API void shard_FrameLayout_FrameLayout_destroy(shard_FrameLayout_t self);
 	SHARD_API shard_status_t shard_FrameLayout_add_argument(shard_FrameLayout_t self, const void* p0);
@@ -1655,8 +1646,6 @@ extern "C"
 	SHARD_API void shard_LayoutGenerator_LayoutGenerator_destroy(shard_LayoutGenerator_t self);
 	SHARD_API shard_status_t shard_LayoutGenerator_analyze(shard_LayoutGenerator_t self, shard_SyntaxTree_t p0);
 	SHARD_API shard_status_t shard_LayoutGenerator_operator_assign(shard_LayoutGenerator_t self, shard_LayoutGenerator_t p0);
-	SHARD_API shard_status_t shard_ParameterEscapeSummary_ParameterEscapeSummary_create(shard_ParameterEscapeSummary_t* out_handle);
-	SHARD_API void shard_ParameterEscapeSummary_ParameterEscapeSummary_destroy(shard_ParameterEscapeSummary_t self);
 	SHARD_API int shard_PlacementVerdict(int value);
 	SHARD_API shard_status_t shard_PragmaticAnalyzer_PragmaticAnalyzer_create(shard_DiagnosticsContext_t p0, shard_PragmaticAnalyzer_t* out_handle);
 	SHARD_API void shard_PragmaticAnalyzer_PragmaticAnalyzer_destroy(shard_PragmaticAnalyzer_t self);
@@ -1671,19 +1660,12 @@ extern "C"
 	SHARD_API void* shard_PragmaticModel_get_lambda_captures(shard_PragmaticModel_t self, const void* p0);
 	SHARD_API void* shard_PragmaticModel_get_local_order(shard_PragmaticModel_t self, const void* p0);
 	SHARD_API shard_status_t shard_PragmaticModel_get_local_slot(shard_PragmaticModel_t self, const void* p0, const void* p1, void** out_value);
-	SHARD_API shard_status_t shard_PragmaticModel_get_local_verdict(shard_PragmaticModel_t self, const void* p0, const void* p1, shard_AllocationSiteVerdict_t* out_value);
 	SHARD_API shard_FrameLayout_t shard_PragmaticModel_get_or_create_frame_layout(shard_PragmaticModel_t self, const void* p0);
-	SHARD_API void* shard_PragmaticModel_get_summaries(shard_PragmaticModel_t self);
-	SHARD_API shard_status_t shard_PragmaticModel_get_summary(shard_PragmaticModel_t self, const void* p0, shard_EscapeSummary_t* out_value);
 	SHARD_API shard_TypeShapeCache_t shard_PragmaticModel_get_type_shape_cache(shard_PragmaticModel_t self);
 	SHARD_API void* shard_PragmaticModel_lambda_captures_for(shard_PragmaticModel_t self, const void* p0);
 	SHARD_API shard_status_t shard_PragmaticModel_operator_assign(shard_PragmaticModel_t self, shard_PragmaticModel_t p0);
-	SHARD_API shard_status_t shard_PragmaticModel_set_allocation_site_verdict(shard_PragmaticModel_t self, const void* p0, shard_AllocationSiteVerdict_t p1);
 	SHARD_API shard_status_t shard_PragmaticModel_set_local_order(shard_PragmaticModel_t self, const void* p0, const void* p1);
 	SHARD_API shard_status_t shard_PragmaticModel_set_local_slot(shard_PragmaticModel_t self, const void* p0, const void* p1, std::uint16_t p2);
-	SHARD_API shard_status_t shard_PragmaticModel_set_local_verdict(shard_PragmaticModel_t self, const void* p0, const void* p1, shard_AllocationSiteVerdict_t p2);
-	SHARD_API shard_status_t shard_PragmaticModel_set_summary(shard_PragmaticModel_t self, const void* p0, shard_EscapeSummary_t p1);
-	SHARD_API int shard_ReturnDisposition(int value);
 	SHARD_API shard_status_t shard_TypeShapeCache_TypeShapeCache_create(shard_TypeShapeCache_t* out_handle);
 	SHARD_API void shard_TypeShapeCache_TypeShapeCache_destroy(shard_TypeShapeCache_t self);
 	SHARD_API shard_TypeShape_t shard_TypeShapeCache_find_or_create_type_shape(shard_TypeShapeCache_t self, shard_SemanticModel_t p0, const void* p1, const void* p2);
@@ -1700,9 +1682,6 @@ extern "C"
 	SHARD_API std::size_t shard_TypeShape_get_slot_count(shard_TypeShape_t self);
 	SHARD_API int shard_TypeShape_is_reference(shard_TypeShape_t self);
 	SHARD_API shard_status_t shard_TypeShape_operator_assign(shard_TypeShape_t self, shard_TypeShape_t p0);
-	SHARD_API int shard_join_escape_level(int p0, int p1);
-	SHARD_API int shard_operator_bit_and(int p0, int p1);
-	SHARD_API int shard_operator_bit_or(int p0, int p1);
 
 	// ========================================================================
 	// compilation
@@ -2041,7 +2020,6 @@ extern "C"
 	SHARD_API void shard_dispose_gmt_span_const_gmt_ref_shard_whereclausesyntax(void* value);
 	SHARD_API void shard_dispose_gmt_span_const_shard_syntaxtoken(void* value);
 	SHARD_API void shard_dispose_rs_stringintern_stringreference(void* value);
-	SHARD_API void shard_dispose_std_optional_shard_allocationsiteverdict(void* value);
 	SHARD_API void shard_dispose_std_optional_shard_semver_semanticversion(void* value);
 	SHARD_API void shard_dispose_std_optional_shard_semver_versionexpression(void* value);
 	SHARD_API void shard_dispose_std_optional_unsigned_short(void* value);

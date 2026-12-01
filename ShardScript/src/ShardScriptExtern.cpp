@@ -44149,133 +44149,13 @@ extern "C"
 	// ----------------------------------------------------------------------
 	// pragmatic
 	// ----------------------------------------------------------------------
-	SHARD_API shard_status_t shard_AllocationSiteVerdict_AllocationSiteVerdict_create(shard_AllocationSiteVerdict_t* out_handle)
-	{
-		if (!out_handle)
-		{
-			return SHARD_STATUS_ERROR_NULL_POINTER;
-		}
-		*out_handle = nullptr;
-		try
-		{
-			auto* value = shard_make_new<shard::AllocationSiteVerdict>();
-			if (!value)
-			{
-				return SHARD_STATUS_ERROR_UNSUPPORTED;
-			}
-			*out_handle = value;
-			return SHARD_STATUS_OK;
-		}
-		catch (const std::invalid_argument&)
-		{
-			return SHARD_STATUS_ERROR_INVALID_ARGUMENT;
-		}
-		catch (const std::out_of_range&)
-		{
-			return SHARD_STATUS_ERROR_INDEX_OUT_OF_BOUNDS;
-		}
-		catch (const std::length_error&)
-		{
-			return SHARD_STATUS_ERROR_LENGTH_EXCEEDED;
-		}
-		catch (const std::bad_alloc&)
-		{
-			return SHARD_STATUS_ERROR_OUT_OF_MEMORY;
-		}
-		catch (const std::exception&)
-		{
-			return SHARD_STATUS_ERROR_EXECUTION_FAILED;
-		}
-		catch (...)
-		{
-			return SHARD_STATUS_ERROR_UNHANDLED_EXCEPTION;
-		}
-	}
-
-	SHARD_API void shard_AllocationSiteVerdict_AllocationSiteVerdict_destroy(shard_AllocationSiteVerdict_t self)
-	{
-		if (!self)
-		{
-			return;
-		}
-		try
-		{
-			shard_release<shard::AllocationSiteVerdict>(self);
-		}
-		catch (...)
-		{
-		}
-	}
 
 
 
-	SHARD_API int shard_EscapeChannel(int value)
-	{
-		return value;
-	}
 
-	SHARD_API int shard_EscapeLevel(int value)
-	{
-		return value;
-	}
 
-	SHARD_API shard_status_t shard_EscapeSummary_EscapeSummary_create(shard_EscapeSummary_t* out_handle)
-	{
-		if (!out_handle)
-		{
-			return SHARD_STATUS_ERROR_NULL_POINTER;
-		}
-		*out_handle = nullptr;
-		try
-		{
-			auto* value = shard_make_new<shard::EscapeSummary>();
-			if (!value)
-			{
-				return SHARD_STATUS_ERROR_UNSUPPORTED;
-			}
-			*out_handle = value;
-			return SHARD_STATUS_OK;
-		}
-		catch (const std::invalid_argument&)
-		{
-			return SHARD_STATUS_ERROR_INVALID_ARGUMENT;
-		}
-		catch (const std::out_of_range&)
-		{
-			return SHARD_STATUS_ERROR_INDEX_OUT_OF_BOUNDS;
-		}
-		catch (const std::length_error&)
-		{
-			return SHARD_STATUS_ERROR_LENGTH_EXCEEDED;
-		}
-		catch (const std::bad_alloc&)
-		{
-			return SHARD_STATUS_ERROR_OUT_OF_MEMORY;
-		}
-		catch (const std::exception&)
-		{
-			return SHARD_STATUS_ERROR_EXECUTION_FAILED;
-		}
-		catch (...)
-		{
-			return SHARD_STATUS_ERROR_UNHANDLED_EXCEPTION;
-		}
-	}
 
-	SHARD_API void shard_EscapeSummary_EscapeSummary_destroy(shard_EscapeSummary_t self)
-	{
-		if (!self)
-		{
-			return;
-		}
-		try
-		{
-			shard_release<shard::EscapeSummary>(self);
-		}
-		catch (...)
-		{
-		}
-	}
+
 
 	SHARD_API shard_status_t shard_FrameLayout_FrameLayout_create(shard_FrameLayout_t* out_handle)
 	{
@@ -44914,63 +44794,7 @@ extern "C"
 		return SHARD_STATUS_ERROR_DELETED_OPERATION;
 	}
 
-	SHARD_API shard_status_t shard_ParameterEscapeSummary_ParameterEscapeSummary_create(shard_ParameterEscapeSummary_t* out_handle)
-	{
-		if (!out_handle)
-		{
-			return SHARD_STATUS_ERROR_NULL_POINTER;
-		}
-		*out_handle = nullptr;
-		try
-		{
-			auto* value = shard_make_new<shard::ParameterEscapeSummary>();
-			if (!value)
-			{
-				return SHARD_STATUS_ERROR_UNSUPPORTED;
-			}
-			*out_handle = value;
-			return SHARD_STATUS_OK;
-		}
-		catch (const std::invalid_argument&)
-		{
-			return SHARD_STATUS_ERROR_INVALID_ARGUMENT;
-		}
-		catch (const std::out_of_range&)
-		{
-			return SHARD_STATUS_ERROR_INDEX_OUT_OF_BOUNDS;
-		}
-		catch (const std::length_error&)
-		{
-			return SHARD_STATUS_ERROR_LENGTH_EXCEEDED;
-		}
-		catch (const std::bad_alloc&)
-		{
-			return SHARD_STATUS_ERROR_OUT_OF_MEMORY;
-		}
-		catch (const std::exception&)
-		{
-			return SHARD_STATUS_ERROR_EXECUTION_FAILED;
-		}
-		catch (...)
-		{
-			return SHARD_STATUS_ERROR_UNHANDLED_EXCEPTION;
-		}
-	}
 
-	SHARD_API void shard_ParameterEscapeSummary_ParameterEscapeSummary_destroy(shard_ParameterEscapeSummary_t self)
-	{
-		if (!self)
-		{
-			return;
-		}
-		try
-		{
-			shard_release<shard::ParameterEscapeSummary>(self);
-		}
-		catch (...)
-		{
-		}
-	}
 
 	SHARD_API int shard_PlacementVerdict(int value)
 	{
@@ -45181,70 +45005,7 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_PragmaticModel_get_allocation_site_verdict(shard_PragmaticModel_t self, const void* p0, void** out_value)
-	{
-		if (!self)
-		{
-			return SHARD_STATUS_ERROR_NULL_POINTER;
-		}
-		if (!out_value)
-		{
-			return SHARD_STATUS_ERROR_NULL_POINTER;
-		}
-		*out_value = nullptr;
-		try
-		{
-			auto result = self->get_allocation_site_verdict(*static_cast<const shard::ExpressionSyntax* const*>(p0));
-			auto* boxed = shard_box_value<std::optional<shard::AllocationSiteVerdict>>(std::move(result));
-			if (!boxed)
-			{
-				return SHARD_STATUS_ERROR_UNSUPPORTED;
-			}
-			*out_value = boxed;
-			return SHARD_STATUS_OK;
-		}
-		catch (const std::invalid_argument&)
-		{
-			return SHARD_STATUS_ERROR_INVALID_ARGUMENT;
-		}
-		catch (const std::out_of_range&)
-		{
-			return SHARD_STATUS_ERROR_INDEX_OUT_OF_BOUNDS;
-		}
-		catch (const std::length_error&)
-		{
-			return SHARD_STATUS_ERROR_LENGTH_EXCEEDED;
-		}
-		catch (const std::bad_alloc&)
-		{
-			return SHARD_STATUS_ERROR_OUT_OF_MEMORY;
-		}
-		catch (const std::exception&)
-		{
-			return SHARD_STATUS_ERROR_EXECUTION_FAILED;
-		}
-		catch (...)
-		{
-			return SHARD_STATUS_ERROR_UNHANDLED_EXCEPTION;
-		}
-	}
 
-	SHARD_API void* shard_PragmaticModel_get_allocation_sites(shard_PragmaticModel_t self)
-	{
-		if (!self)
-		{
-			return nullptr;
-		}
-		try
-		{
-			auto&& result = self->get_allocation_sites();
-			return const_cast<void*>(static_cast<const void*>(std::addressof(result)));
-		}
-		catch (...)
-		{
-			return nullptr;
-		}
-	}
 
 	SHARD_API void* shard_PragmaticModel_get_lambda_captures(shard_PragmaticModel_t self, const void* p0)
 	{
@@ -45328,53 +45089,6 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_PragmaticModel_get_local_verdict(shard_PragmaticModel_t self, const void* p0, const void* p1, shard_AllocationSiteVerdict_t* out_value)
-	{
-		if (!self)
-		{
-			return SHARD_STATUS_ERROR_NULL_POINTER;
-		}
-		if (!out_value)
-		{
-			return SHARD_STATUS_ERROR_NULL_POINTER;
-		}
-		*out_value = nullptr;
-		try
-		{
-			auto result = self->get_local_verdict(*static_cast<shard::MethodSymbol* const*>(p0), *static_cast<shard::SyntaxSymbol* const*>(p1));
-			auto* boxed = shard_box_value<shard::AllocationSiteVerdict>(std::move(result));
-			if (!boxed)
-			{
-				return SHARD_STATUS_ERROR_UNSUPPORTED;
-			}
-			*out_value = boxed;
-			return SHARD_STATUS_OK;
-		}
-		catch (const std::invalid_argument&)
-		{
-			return SHARD_STATUS_ERROR_INVALID_ARGUMENT;
-		}
-		catch (const std::out_of_range&)
-		{
-			return SHARD_STATUS_ERROR_INDEX_OUT_OF_BOUNDS;
-		}
-		catch (const std::length_error&)
-		{
-			return SHARD_STATUS_ERROR_LENGTH_EXCEEDED;
-		}
-		catch (const std::bad_alloc&)
-		{
-			return SHARD_STATUS_ERROR_OUT_OF_MEMORY;
-		}
-		catch (const std::exception&)
-		{
-			return SHARD_STATUS_ERROR_EXECUTION_FAILED;
-		}
-		catch (...)
-		{
-			return SHARD_STATUS_ERROR_UNHANDLED_EXCEPTION;
-		}
-	}
 
 	SHARD_API shard_FrameLayout_t shard_PragmaticModel_get_or_create_frame_layout(shard_PragmaticModel_t self, const void* p0)
 	{
@@ -45393,70 +45107,7 @@ extern "C"
 		}
 	}
 
-	SHARD_API void* shard_PragmaticModel_get_summaries(shard_PragmaticModel_t self)
-	{
-		if (!self)
-		{
-			return nullptr;
-		}
-		try
-		{
-			auto&& result = self->get_summaries();
-			return const_cast<void*>(static_cast<const void*>(std::addressof(result)));
-		}
-		catch (...)
-		{
-			return nullptr;
-		}
-	}
 
-	SHARD_API shard_status_t shard_PragmaticModel_get_summary(shard_PragmaticModel_t self, const void* p0, shard_EscapeSummary_t* out_value)
-	{
-		if (!self)
-		{
-			return SHARD_STATUS_ERROR_NULL_POINTER;
-		}
-		if (!out_value)
-		{
-			return SHARD_STATUS_ERROR_NULL_POINTER;
-		}
-		*out_value = nullptr;
-		try
-		{
-			auto result = self->get_summary(*static_cast<shard::MethodSymbol* const*>(p0));
-			auto* boxed = shard_box_value<shard::EscapeSummary>(std::move(result));
-			if (!boxed)
-			{
-				return SHARD_STATUS_ERROR_UNSUPPORTED;
-			}
-			*out_value = boxed;
-			return SHARD_STATUS_OK;
-		}
-		catch (const std::invalid_argument&)
-		{
-			return SHARD_STATUS_ERROR_INVALID_ARGUMENT;
-		}
-		catch (const std::out_of_range&)
-		{
-			return SHARD_STATUS_ERROR_INDEX_OUT_OF_BOUNDS;
-		}
-		catch (const std::length_error&)
-		{
-			return SHARD_STATUS_ERROR_LENGTH_EXCEEDED;
-		}
-		catch (const std::bad_alloc&)
-		{
-			return SHARD_STATUS_ERROR_OUT_OF_MEMORY;
-		}
-		catch (const std::exception&)
-		{
-			return SHARD_STATUS_ERROR_EXECUTION_FAILED;
-		}
-		catch (...)
-		{
-			return SHARD_STATUS_ERROR_UNHANDLED_EXCEPTION;
-		}
-	}
 
 	SHARD_API shard_TypeShapeCache_t shard_PragmaticModel_get_type_shape_cache(shard_PragmaticModel_t self)
 	{
@@ -45499,42 +45150,6 @@ extern "C"
 		return SHARD_STATUS_ERROR_DELETED_OPERATION;
 	}
 
-	SHARD_API shard_status_t shard_PragmaticModel_set_allocation_site_verdict(shard_PragmaticModel_t self, const void* p0, shard_AllocationSiteVerdict_t p1)
-	{
-		if (!self)
-		{
-			return SHARD_STATUS_ERROR_NULL_POINTER;
-		}
-		try
-		{
-			self->set_allocation_site_verdict(*static_cast<const shard::ExpressionSyntax* const*>(p0), *p1);
-			return SHARD_STATUS_OK;
-		}
-		catch (const std::invalid_argument&)
-		{
-			return SHARD_STATUS_ERROR_INVALID_ARGUMENT;
-		}
-		catch (const std::out_of_range&)
-		{
-			return SHARD_STATUS_ERROR_INDEX_OUT_OF_BOUNDS;
-		}
-		catch (const std::length_error&)
-		{
-			return SHARD_STATUS_ERROR_LENGTH_EXCEEDED;
-		}
-		catch (const std::bad_alloc&)
-		{
-			return SHARD_STATUS_ERROR_OUT_OF_MEMORY;
-		}
-		catch (const std::exception&)
-		{
-			return SHARD_STATUS_ERROR_EXECUTION_FAILED;
-		}
-		catch (...)
-		{
-			return SHARD_STATUS_ERROR_UNHANDLED_EXCEPTION;
-		}
-	}
 
 	SHARD_API shard_status_t shard_PragmaticModel_set_local_order(shard_PragmaticModel_t self, const void* p0, const void* p1)
 	{
@@ -45610,84 +45225,8 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_PragmaticModel_set_local_verdict(shard_PragmaticModel_t self, const void* p0, const void* p1, shard_AllocationSiteVerdict_t p2)
-	{
-		if (!self)
-		{
-			return SHARD_STATUS_ERROR_NULL_POINTER;
-		}
-		try
-		{
-			self->set_local_verdict(*static_cast<shard::MethodSymbol* const*>(p0), *static_cast<shard::SyntaxSymbol* const*>(p1), *p2);
-			return SHARD_STATUS_OK;
-		}
-		catch (const std::invalid_argument&)
-		{
-			return SHARD_STATUS_ERROR_INVALID_ARGUMENT;
-		}
-		catch (const std::out_of_range&)
-		{
-			return SHARD_STATUS_ERROR_INDEX_OUT_OF_BOUNDS;
-		}
-		catch (const std::length_error&)
-		{
-			return SHARD_STATUS_ERROR_LENGTH_EXCEEDED;
-		}
-		catch (const std::bad_alloc&)
-		{
-			return SHARD_STATUS_ERROR_OUT_OF_MEMORY;
-		}
-		catch (const std::exception&)
-		{
-			return SHARD_STATUS_ERROR_EXECUTION_FAILED;
-		}
-		catch (...)
-		{
-			return SHARD_STATUS_ERROR_UNHANDLED_EXCEPTION;
-		}
-	}
 
-	SHARD_API shard_status_t shard_PragmaticModel_set_summary(shard_PragmaticModel_t self, const void* p0, shard_EscapeSummary_t p1)
-	{
-		if (!self)
-		{
-			return SHARD_STATUS_ERROR_NULL_POINTER;
-		}
-		try
-		{
-			self->set_summary(*static_cast<shard::MethodSymbol* const*>(p0), *p1);
-			return SHARD_STATUS_OK;
-		}
-		catch (const std::invalid_argument&)
-		{
-			return SHARD_STATUS_ERROR_INVALID_ARGUMENT;
-		}
-		catch (const std::out_of_range&)
-		{
-			return SHARD_STATUS_ERROR_INDEX_OUT_OF_BOUNDS;
-		}
-		catch (const std::length_error&)
-		{
-			return SHARD_STATUS_ERROR_LENGTH_EXCEEDED;
-		}
-		catch (const std::bad_alloc&)
-		{
-			return SHARD_STATUS_ERROR_OUT_OF_MEMORY;
-		}
-		catch (const std::exception&)
-		{
-			return SHARD_STATUS_ERROR_EXECUTION_FAILED;
-		}
-		catch (...)
-		{
-			return SHARD_STATUS_ERROR_UNHANDLED_EXCEPTION;
-		}
-	}
 
-	SHARD_API int shard_ReturnDisposition(int value)
-	{
-		return value;
-	}
 
 	SHARD_API shard_status_t shard_TypeShapeCache_TypeShapeCache_create(shard_TypeShapeCache_t* out_handle)
 	{
@@ -46013,44 +45552,8 @@ extern "C"
 		return SHARD_STATUS_ERROR_DELETED_OPERATION;
 	}
 
-	SHARD_API int shard_join_escape_level(int p0, int p1)
-	{
-		try
-		{
-			auto result = shard::join_escape_level(static_cast<shard::EscapeLevel>(p0), static_cast<shard::EscapeLevel>(p1));
-			return static_cast<int>(result);
-		}
-		catch (...)
-		{
-			return 0;
-		}
-	}
 
-	SHARD_API int shard_operator_bit_and(int p0, int p1)
-	{
-		try
-		{
-			auto result = operator&(static_cast<shard::EscapeChannel>(p0), static_cast<shard::EscapeChannel>(p1));
-			return static_cast<int>(result);
-		}
-		catch (...)
-		{
-			return 0;
-		}
-	}
 
-	SHARD_API int shard_operator_bit_or(int p0, int p1)
-	{
-		try
-		{
-			auto result = operator|(static_cast<shard::EscapeChannel>(p0), static_cast<shard::EscapeChannel>(p1));
-			return static_cast<int>(result);
-		}
-		catch (...)
-		{
-			return 0;
-		}
-	}
 
 	// ----------------------------------------------------------------------
 	// compilation
@@ -55860,10 +55363,6 @@ extern "C"
 		shard_release<rs::stringintern::StringReference>(static_cast<rs::stringintern::StringReference*>(value));
 	}
 
-	SHARD_API void shard_dispose_std_optional_shard_allocationsiteverdict(void* value)
-	{
-		shard_release<std::optional<shard::AllocationSiteVerdict>>(static_cast<std::optional<shard::AllocationSiteVerdict>*>(value));
-	}
 
 	SHARD_API void shard_dispose_std_optional_shard_semver_semanticversion(void* value)
 	{
