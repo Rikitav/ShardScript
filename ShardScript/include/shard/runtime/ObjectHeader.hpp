@@ -88,6 +88,12 @@ namespace shard
 			control |= FINALIZED;
 		}
 
+		// handing storage out for a new construction starts that object's life over
+		void clear_finalized()
+		{
+			control &= ~FINALIZED;
+		}
+
 		void set_reference_count(std::uint32_t count)
 		{
 			control = (control & ~REFERENCE_COUNT_MASK) | (count & REFERENCE_COUNT_MASK);

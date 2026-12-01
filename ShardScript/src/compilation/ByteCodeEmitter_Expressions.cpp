@@ -1181,6 +1181,7 @@ void ByteCodeEmitter::emit_method_call(MethodSymbol* method, const ExpressionSyn
 			? PlacementVerdict::Stack
 			: PlacementVerdict::Heap;
 		returnSlot = allocate_temporary(resultType, verdict);
+		emit_temp_release(returnSlot, resultType);
 	}
 
 	emit_call_method(method, returnSlot);
@@ -1662,6 +1663,8 @@ void ByteCodeEmitter::emit_object_construction(const ObjectExpressionSyntax* nod
 	if (is_frame_storage(verdict))
 	{
 		std::uint16_t slot = direct ? *directSlot : allocate_temporary(type, verdict);
+		if (!direct)
+			emit_temp_release(slot, type);
 
 		emit_arguments_reversed(node->get_arguments());
 

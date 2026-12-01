@@ -380,19 +380,29 @@ void CallStackFrame::destroy(CallStackFrame* frame, FrameBlockPool* pool)
 }
 
 
-ObjectInstance CallStackFrame::get_local_address(std::uint16_t slot) const
+ObjectInstance CallStackFrame::get_local_address(std::uint16_t slot)
 {
-	return get_local(slot);
+	// the caller is about to construct a value here: reused storage starts a new
+	// object's life, and a slot that owns none yet gets a cell of its own
+	return ensure_local_storage(slot);
 }
 
 ObjectInstance CallStackFrame::ensure_local_storage(std::uint16_t slot)
 {
 	LocalSlot& local = m_localSlots[slot];
+
+	// reused storage is handed out for a construction, which starts a new object
 	if (local.dataAddress != nullptr)
+	{
+		header_of(local.dataAddress)->clear_finalized();
 		return ObjectInstance(local.shape, local.dataAddress, m_collector);
+	}
 
 	if (m_variableSlots[slot] != nullptr)
+	{
+		header_of(m_variableSlots[slot])->clear_finalized();
 		return get_local(slot);
+	}
 
 	if (m_collector == nullptr || local.shape == nullptr)
 		return ObjectInstance::null();

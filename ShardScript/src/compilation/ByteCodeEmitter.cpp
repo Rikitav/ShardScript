@@ -200,6 +200,14 @@ std::optional<std::uint16_t> ByteCodeEmitter::slot_of(SyntaxSymbol* symbol) cons
 std::uint16_t ByteCodeEmitter::allocate_temporary(StructSymbol* type, PlacementVerdict verdict)
 {
 	type = substitute_type(type);
+
+	// nothing owns a temporary by name, so no scope would ever run its finalizer where
+	// it lives: a droppable value always travels as a heap object instead
+	if (verdict == PlacementVerdict::Stack && resolve_drop_method(type) != nullptr)
+	{
+		verdict = PlacementVerdict::Heap;
+	}
+
 	std::uint16_t variableIndex = m_layout->add_temporary(type, shape_of(type), verdict);
 	return m_layout->get_argument_count() + variableIndex;
 }

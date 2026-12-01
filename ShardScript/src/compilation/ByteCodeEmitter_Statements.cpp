@@ -202,6 +202,19 @@ void ByteCodeEmitter::emit_release_before_store(std::uint16_t slot, StructSymbol
 	eval_pop();
 }
 
+void ByteCodeEmitter::emit_temp_release(std::uint16_t slot, StructSymbol* type)
+{
+	// a temporary slot is written by the same expression every time it runs, so the
+	// value it held a moment ago stops being owned here
+	if (resolve_drop_method(type) == nullptr)
+		return;
+
+	m_encoder.emit_load_local(slot);
+	eval_push(sizeof(void*));
+	m_encoder.emit_finalize();
+	eval_pop();
+}
+
 void ByteCodeEmitter::visit_expression_statement(const ExpressionStatementSyntax* node)
 {
 	if (node == nullptr || (node->get_expression() == nullptr))
@@ -573,6 +586,7 @@ void ByteCodeEmitter::visit_for_in_statement(const ForInStatementSyntax* node)
 	{
 		// the cursor never escapes the loop, so it lives inline in the frame
 		rangeSlot = allocate_temporary(rangeType, PlacementVerdict::Stack);
+		emit_temp_release(rangeSlot, rangeType);
 		emit_range_cursor(node->get_range_expression(), rangeSlot);
 	}
 	else
@@ -582,6 +596,7 @@ void ByteCodeEmitter::visit_for_in_statement(const ForInStatementSyntax* node)
 		{
 			// the collection constructs straight into the loop's stack temp
 			rangeSlot = allocate_temporary(rangeType, PlacementVerdict::Stack);
+			emit_temp_release(rangeSlot, rangeType);
 			const InvokationExpressionSyntax* invokation = static_cast<const InvokationExpressionSyntax*>(node->get_range_expression());
 			emit_method_call_into(intoMethod, invokation->get_previous(), invokation->get_arguments(), rangeSlot);
 		}
@@ -694,6 +709,8 @@ void ByteCodeEmitter::visit_for_in_statement(const ForInStatementSyntax* node)
 		eval_pop();
 	}
 
+	// the loop variable borrows each element from the range, so it owns nothing to
+	// release here
 	m_encoder.emit_store_local(*loopSlot);
 	eval_pop();
 

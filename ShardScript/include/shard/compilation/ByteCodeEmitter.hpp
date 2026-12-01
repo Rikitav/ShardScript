@@ -140,6 +140,7 @@ namespace shard
 		void register_local_drop(VariableSymbol* symbol, std::uint16_t slot, PlacementVerdict verdict);
 		void emit_deferred_drop(std::uint16_t slot);
 		void emit_release_before_store(std::uint16_t slot, StructSymbol* type);
+		void emit_temp_release(std::uint16_t slot, StructSymbol* type);
 
 		void emit_condition_jump(const ExpressionSyntax* condition, bool jumpWhenTrue);
 		void emit_converted(const ExpressionSyntax* expression);

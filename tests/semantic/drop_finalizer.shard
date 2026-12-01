@@ -49,6 +49,49 @@ func Build(id: int) -> Res
     return built;
 }
 
+// a call whose result nobody names: the expression itself owns it, so the next one
+// built into the same slot releases the one before it
+func Make(id: int) -> Res
+{
+    made: Res = new Res(id);
+    return made;
+}
+
+func Temporaries() -> void
+{
+    live: int = Res.Live;
+    dropped: int = Res.Dropped;
+
+    i: int = 0;
+    while i < 400
+    {
+        Make(i);
+        i = i + 1;
+    }
+
+    println(Res.Live - live);
+    println(Res.Dropped - dropped);
+}
+
+// the loop variable borrows each element, so iterating releases nothing
+func Borrowed() -> void
+{
+    items: Res[] = new Res[3];
+    items[0] = new Res(10);
+    items[1] = new Res(20);
+    items[2] = new Res(30);
+
+    dropped: int = Res.Dropped;
+    total: int = 0;
+    for item in items
+    {
+        total = total + item.Id;
+    }
+
+    println(total);
+    println(Res.Dropped - dropped);
+}
+
 func Recycled() -> void
 {
     holder: Holder = new Holder();
@@ -74,6 +117,8 @@ func Main() -> void
     println(kept.Id);
     println(Res.Live);
 
+    Temporaries();
+    Borrowed();
     Recycled();
     println(Res.Dropped > 3);
     println(Res.Live);

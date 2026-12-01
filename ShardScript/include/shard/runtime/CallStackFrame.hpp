@@ -353,7 +353,7 @@ namespace shard
 			push_entry(local.shape, false, pointer, local.shape->get_size());
 		}
 
-		ObjectInstance get_local_address(std::uint16_t slot) const;
+		ObjectInstance get_local_address(std::uint16_t slot);
 		ObjectInstance ensure_local_storage(std::uint16_t slot);
 		FrameEntryView get_local_view(std::uint16_t slot) const;
 		std::byte* get_local_entry(std::uint16_t slot) const;
