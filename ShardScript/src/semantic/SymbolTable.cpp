@@ -222,6 +222,11 @@ GenericMethodSymbol* SymbolTable::find_or_create_generic_method(MethodSymbol* un
 	symbol->set_linking(underlaying->get_linking());
 	symbol->set_accesibility(underlaying->get_accesibility());
 
+	// the contracts are the declaration's own: an instantiation runs the same code, so
+	// the analysis has to see the same promises through it
+	symbol->set_return_contract(underlaying->get_return_contract());
+	symbol->set_instance_escape_contract(underlaying->get_instance_escape_contract());
+
 	// parameter symbols stay shared with the open method: the call protocol
 	// only needs their count and order, types substitute per instantiation
 	for (ParameterSymbol* parameter : underlaying->get_parameters())
