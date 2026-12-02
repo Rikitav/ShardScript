@@ -14,7 +14,6 @@ namespace shard
 {
 	class StructSymbol;
 	class FieldSymbol;
-	class TypeShape;
 	class MethodSymbol;
 	class ConstructorSymbol;
 	class ArrayTypeSymbol;
@@ -85,10 +84,6 @@ namespace shard
 		StructSymbol* absorb_type_symbol();
 		DelegateTypeSymbol* absorb_delegate_type_symbol();
 		FieldSymbol* absorb_field_symbol();
-
-		// a shape operand is a plain pointer: it names pragmatic storage the image shares,
-		// not a symbol the table has to resolve
-		const TypeShape* absorb_shape_operand();
 		ArrayTypeSymbol* absorb_array_symbol();
 		MethodSymbol* absorb_method_symbol();
 		ConstructorSymbol* absorb_constructor_symbol();

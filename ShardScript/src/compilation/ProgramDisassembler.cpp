@@ -332,7 +332,6 @@ namespace
 			{
 				opcode = L"ldsfld";
 				write_symbol_name(args, decoder.absorb_field_symbol());
-				decoder.absorb_shape_operand();
 				break;
 			}
 
@@ -347,7 +346,6 @@ namespace
 			{
 				opcode = L"stsfld";
 				write_symbol_name(args, decoder.absorb_field_symbol());
-				decoder.absorb_shape_operand();
 				break;
 			}
 

@@ -161,6 +161,33 @@ const TypeShape* VirtualMachine::resolve_shape(StructSymbol* type)
 	return m_pragmatic.find_or_create_type_shape(m_model, type);
 }
 
+const TypeShape* VirtualMachine::resolve_static_shape(CallStackFrame* frame, FieldSymbol* field)
+{
+	if ((field == nullptr) || (field->get_return_type() == nullptr))
+		return nullptr;
+
+	StructSymbol* declared = field->get_return_type();
+	if (!m_model.contains_type_parameter(declared))
+		return resolve_shape(declared);
+
+	// the field names a parameter of the type that declares it. The instantiation this
+	// frame belongs to carries that type's arguments in declaration order, so the shape
+	// is a property of the running instantiation, not of the emission context.
+	MethodSymbol* method = (frame != nullptr) ? frame->get_method() : nullptr;
+	if ((method == nullptr) || !method->get_is_generic_instantiation())
+		return nullptr;
+
+	const gmt::vector<StructSymbol*>& arguments = static_cast<GenericMethodSymbol*>(method)->get_type_arguments();
+	if (arguments.empty())
+		return nullptr;
+
+	declared = m_model.substitute_type(declared, std::span<StructSymbol* const>(arguments.data(), arguments.size()));
+	if (m_model.contains_type_parameter(declared))
+		return nullptr;
+
+	return resolve_shape(declared);
+}
+
 CallStackFrame* VirtualMachine::push_frame(MethodSymbol* method, const FrameLayout* layout, std::byte* externalReturnEntry, std::size_t externalReturnPayload)
 {
 	// call opcodes already fetched the layout to size their argument stack;
@@ -1521,10 +1548,12 @@ void VirtualMachine::process_code(CallStackFrame* frame, ByteCodeDecoder& decode
 		case OpCode::LOADSTATICFIELD:
 		{
 			FieldSymbol* field = decoder.absorb_field_symbol();
-			ObjectInstance storage = m_collector.get_static_storage(field, decoder.absorb_shape_operand());
+			const TypeShape* shape = resolve_static_shape(frame, field);
 
 			// a field whose type never shaped has no storage to read: the body ran against an
 			// open type, which only an uninstantiated generic definition does
+			ObjectInstance storage = m_collector.get_static_storage(field, shape);
+
 			if (storage.get_memory() == nullptr)
 			{
 				raise_runtime_exception(L"InvalidOperationException: static access on an unresolved type");
@@ -1539,7 +1568,7 @@ void VirtualMachine::process_code(CallStackFrame* frame, ByteCodeDecoder& decode
 		{
 			FieldSymbol* field = decoder.absorb_field_symbol();
 			ObjectInstance value = frame->pop_entry();
-			ObjectInstance storage = m_collector.get_static_storage(field, decoder.absorb_shape_operand());
+			ObjectInstance storage = m_collector.get_static_storage(field, resolve_static_shape(frame, field));
 
 			if (storage.get_memory() == nullptr)
 			{
