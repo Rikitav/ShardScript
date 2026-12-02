@@ -407,11 +407,19 @@ ObjectInstance GarbageCollector::intern_string(std::wstring_view value)
 
 ObjectInstance GarbageCollector::get_static_storage(FieldSymbol* field, const TypeShape* shape)
 {
-	if ((field == nullptr) || (shape == nullptr))
+	if (field == nullptr)
 		return ObjectInstance::null();
 
-	// the shape comes from the access site, already substituted: one field read through
-	// two shapes keeps two slots, which is what a static of a generic type needs
+	// the access site names the shape whenever the emission context could resolve it,
+	// which is every instantiation body. A body emitted against an open type names
+	// nothing, so the shape is resolved here instead: for the declared type that is
+	// still concrete this is the same slot the instantiated body would use.
+	if (shape == nullptr)
+		shape = m_pragmatic.find_or_create_type_shape(m_model, field->get_return_type());
+
+	if (shape == nullptr)
+		return ObjectInstance::null();
+
 	const StaticKey key{ field, shape };
 
 	auto existing = m_statics.find(key);

@@ -513,8 +513,7 @@ void ByteCodeEmitter::emit_instantiation_body(GenericMethodSymbol* instantiation
 	const SyntaxNode* declaration = get_symbol_table().lookup_node(open);
 
 	// the symbol-to-node map keeps the first binding: declared methods map to
-	// their declaration, synthesized constructors to an arbitrary construction
-	// site
+	// their declaration, synthesized constructors to an arbitrary construction site
 	const SyntaxKind declarationKind = (declaration == nullptr) ? SyntaxKind::Unknown : declaration->get_kind();
 
 	// slot lookups stay keyed by the open method; only the layout and the

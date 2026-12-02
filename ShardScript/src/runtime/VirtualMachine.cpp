@@ -1521,31 +1521,33 @@ void VirtualMachine::process_code(CallStackFrame* frame, ByteCodeDecoder& decode
 		case OpCode::LOADSTATICFIELD:
 		{
 			FieldSymbol* field = decoder.absorb_field_symbol();
-			const TypeShape* shape = decoder.absorb_shape_operand();
-			ObjectInstance storage = m_collector.get_static_storage(field, shape);
+			ObjectInstance storage = m_collector.get_static_storage(field, decoder.absorb_shape_operand());
 
+			// a field whose type never shaped has no storage to read: the body ran against an
+			// open type, which only an uninstantiated generic definition does
 			if (storage.get_memory() == nullptr)
 			{
-				std::byte* none = nullptr;
-				frame->push_entry(shape, true, &none, sizeof(std::byte*));
+				raise_runtime_exception(L"InvalidOperationException: static access on an unresolved type");
 				break;
 			}
 
-			push_instance(frame, read_pointer_slot(m_collector, shape, storage.get_memory()));
+			push_instance(frame, read_pointer_slot(m_collector, storage.get_shape(), storage.get_memory()));
 			break;
 		}
 
 		case OpCode::STORESTATICFIELD:
 		{
 			FieldSymbol* field = decoder.absorb_field_symbol();
-			const TypeShape* shape = decoder.absorb_shape_operand();
 			ObjectInstance value = frame->pop_entry();
-			ObjectInstance storage = m_collector.get_static_storage(field, shape);
+			ObjectInstance storage = m_collector.get_static_storage(field, decoder.absorb_shape_operand());
 
 			if (storage.get_memory() == nullptr)
+			{
+				raise_runtime_exception(L"InvalidOperationException: static access on an unresolved type");
 				break;
+			}
 
-			write_pointer_slot(m_collector, shape, storage.get_memory(), value, false);
+			write_pointer_slot(m_collector, storage.get_shape(), storage.get_memory(), value, false);
 			break;
 		}
 
