@@ -33,9 +33,17 @@
 
 namespace shard
 {
+	/// <summary>
+	/// The builder front end: one specialization per symbol kind, each a thin chainable wrapper over
+	/// <see cref="SymbolFactory"/>.
+	/// </summary>
 	template<typename T>
 	class SymbolBuilder;
 
+	/// <summary>
+	/// The state every specialization shares: the table it allocates from, the factory it delegates to,
+	/// and the symbol being built.
+	/// </summary>
 	template<typename T>
 	class SymbolBuilderBase
 	{
@@ -65,6 +73,8 @@ namespace shard
 		SymbolFactory& get_factory() { return m_factory; }
 	};
 
+	// ---- NamespaceSymbol ----
+
 	template<>
 	class SHARD_API SymbolBuilder<NamespaceSymbol> : public SymbolBuilderBase<NamespaceSymbol>
 	{
@@ -79,6 +89,8 @@ namespace shard
 		SymbolBuilder<EnumSymbol> add_enum(std::wstring_view name, bool isFlags = false, SymbolAccesibility access = ACS_PUBLIC);
 		SymbolBuilder<NamespaceSymbol> add_namespace(std::wstring_view name);
 	};
+
+	// ---- StructSymbol ----
 
 	template<>
 	class SHARD_API SymbolBuilder<StructSymbol> : public SymbolBuilderBase<StructSymbol>
@@ -107,6 +119,8 @@ namespace shard
 		SymbolBuilder<StructSymbol>& set_native_layout(std::uint32_t byteSize = 0);
 	};
 
+	// ---- InterfaceSymbol ----
+
 	template<>
 	class SHARD_API SymbolBuilder<InterfaceSymbol> : public SymbolBuilderBase<InterfaceSymbol>
 	{
@@ -123,6 +137,8 @@ namespace shard
 		SymbolBuilder<InterfaceSymbol>& declare_global();
 	};
 
+	// ---- DelegateTypeSymbol ----
+
 	template<>
 	class SHARD_API SymbolBuilder<DelegateTypeSymbol> : public SymbolBuilderBase<DelegateTypeSymbol>
 	{
@@ -137,6 +153,8 @@ namespace shard
 		SymbolBuilder<DelegateTypeSymbol>& declare_global();
 	};
 
+	// ---- EnumSymbol ----
+
 	template<>
 	class SHARD_API SymbolBuilder<EnumSymbol> : public SymbolBuilderBase<EnumSymbol>
 	{
@@ -148,6 +166,8 @@ namespace shard
 		SymbolBuilder<EnumSymbol>& add_value(std::wstring_view name, std::int64_t value);
 	};
 
+	// ---- FieldSymbol ----
+
 	template<>
 	class SHARD_API SymbolBuilder<FieldSymbol> : public SymbolBuilderBase<FieldSymbol>
 	{
@@ -158,6 +178,8 @@ namespace shard
 		SymbolBuilder(CompilationContext& context, std::wstring_view name, StructSymbol* type, SymbolLinking linking, SymbolAccesibility access, SyntaxSymbol* parent);
 		SymbolBuilder(SymbolTable& table, std::wstring_view name, StructSymbol* type, SymbolLinking linking, SymbolAccesibility access, SyntaxSymbol* parent);
 	};
+
+	// ---- MethodSymbol ----
 
 	template<>
 	class SHARD_API SymbolBuilder<MethodSymbol> : public SymbolBuilderBase<MethodSymbol>
@@ -187,6 +209,8 @@ namespace shard
 		SymbolBuilder<MethodSymbol>& promise_pure_function(bool value = true);
 	};
 
+	// ---- ConstructorSymbol ----
+
 	template<>
 	class SHARD_API SymbolBuilder<ConstructorSymbol> : public SymbolBuilderBase<ConstructorSymbol>
 	{
@@ -206,6 +230,8 @@ namespace shard
 		SymbolBuilder<ConstructorSymbol>& set_instance_escape(EscapeContract escapeContract);
 		SymbolBuilder<ConstructorSymbol>& promise_pure_function(bool value = true);
 	};
+
+	// ---- OperatorSymbol ----
 
 	template<>
 	class SHARD_API SymbolBuilder<OperatorSymbol> : public SymbolBuilderBase<OperatorSymbol>
@@ -227,6 +253,8 @@ namespace shard
 		SymbolBuilder<OperatorSymbol>& promise_pure_function(bool value = true);
 	};
 
+	// ---- PropertySymbol ----
+
 	template<>
 	class SHARD_API SymbolBuilder<PropertySymbol> : public SymbolBuilderBase<PropertySymbol>
 	{
@@ -238,6 +266,8 @@ namespace shard
 		SymbolBuilder<AccessorSymbol> add_getter(SymbolAccesibility access = ACS_PUBLIC);
 		SymbolBuilder<AccessorSymbol> add_setter(SymbolAccesibility access = ACS_PUBLIC);
 	};
+
+	// ---- IndexatorSymbol ----
 
 	template<>
 	class SHARD_API SymbolBuilder<IndexatorSymbol> : public SymbolBuilderBase<IndexatorSymbol>
@@ -251,6 +281,8 @@ namespace shard
 		SymbolBuilder<AccessorSymbol> add_getter(SymbolAccesibility access = ACS_PUBLIC);
 		SymbolBuilder<AccessorSymbol> add_setter(SymbolAccesibility access = ACS_PUBLIC);
 	};
+
+	// ---- AccessorSymbol ----
 
 	template<>
 	class SHARD_API SymbolBuilder<AccessorSymbol> : public SymbolBuilderBase<AccessorSymbol>
@@ -274,6 +306,8 @@ namespace shard
 		SymbolBuilder<AccessorSymbol>& set_instance_escape(EscapeContract escapeContract);
 		SymbolBuilder<AccessorSymbol>& promise_pure_function(bool value = true);
 	};
+
+	// ---- TypeParameterSymbol ----
 
 	template<>
 	class SHARD_API SymbolBuilder<TypeParameterSymbol> : public SymbolBuilderBase<TypeParameterSymbol>

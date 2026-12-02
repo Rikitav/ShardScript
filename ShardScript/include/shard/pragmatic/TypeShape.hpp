@@ -3,6 +3,9 @@
 
 #include <shard/runtime/ObjectHeader.hpp>
 
+#include <shard/semantic/symbols/MethodSymbol.hpp>
+#include <shard/semantic/symbols/StructSymbol.hpp>
+
 #include <gmt/Containers.hpp>
 #include <gmt/Ref.hpp>
 
@@ -14,15 +17,14 @@
 
 namespace shard
 {
-	class StructSymbol;
-	class MethodSymbol;
-
 	class SHARD_API TypeShape
 	{
-		friend class TypeShapeCache;
-
 	public:
-		// What storage behind an instance holds; accessors refuse to read a kind it is not.
+		// ---- types -------------------------------------------------------------
+
+		/// <summary>
+		/// What storage behind an instance holds; the accessors refuse to read a kind it is not.
+		/// </summary>
 		enum class ValueKind : std::uint8_t
 		{
 			Unknown,
@@ -39,26 +41,37 @@ namespace shard
 			Reference,
 		};
 
-		// Bits that do not fit in ValueKind but are needed on the same hot path.
+		/// <summary>
+		/// The bits that do not fit in <see cref="ValueKind"/> but are read on the same hot path.
+		/// </summary>
 		enum class ShapeFlag : std::uint8_t
 		{
 			None = 0,
 			Reference = 1 << 0,
-			NullableElements = 1 << 1,	// an array whose element type is nullable
-			NativeLayout = 1 << 2,		// fields are packed as a native C struct
+			NullableElements = 1 << 1,
+			NativeLayout = 1 << 2,
 		};
 
+		/// <summary>
+		/// One field of the payload: where it sits and how to read it.
+		/// </summary>
 		struct SlotInfo
 		{
 			TypeShape* fieldShape; // non-owning, owned by the creating TypeShapeCache
 			std::uint32_t offset;
 			bool isNullable = false;
-			bool isWeak = false;   // observes its target without keeping it alive
+			bool isWeak = false; // observes its target without keeping it alive
 		};
 
 	private:
-		// size, kind, flags and the slot count are read on nearly every opcode;
-		// the kind word stays next to the size so the group shares one cache line
+		friend class TypeShapeCache;
+
+		// ---- fields ------------------------------------------------------------
+
+		/// <summary>
+		/// Size, kind word, base type and element shape come first because nearly every opcode
+		/// reads one of them; the kind word stays next to the size so the group shares a cache line.
+		/// </summary>
 		std::size_t m_size = 0;
 		std::uint32_t m_kindBits = 0;
 		StructSymbol* m_baseType = nullptr;
@@ -66,13 +79,15 @@ namespace shard
 
 		gmt::vector<StructSymbol*> m_genericArguments;
 		gmt::vector<SlotInfo> m_slots;
-		gmt::vector<MethodSymbol*> m_vtable; // interface member slot -> implementation
-		MethodSymbol* m_dropMethod = nullptr; // the type's 'drop' member, null when it declares none
+		gmt::vector<MethodSymbol*> m_vtable;
+		MethodSymbol* m_dropMethod = nullptr;
 
 		static constexpr unsigned ValueKindShift = 0;
 		static constexpr unsigned ShapeFlagShift = 8;
 		static constexpr unsigned SlotCountShift = 16;
 		static constexpr unsigned SlotCountMask = 0xFFFF;
+
+		// ---- methods -----------------------------------------------------------
 
 		SHARD_FORCE_INLINE void set_kind(ValueKind kind, ShapeFlag flags, std::size_t slotCount)
 		{
@@ -88,21 +103,42 @@ namespace shard
 		}
 
 	public:
+		// ---- ctors -------------------------------------------------------------
+
 		TypeShape(StructSymbol* baseType, std::span<StructSymbol* const> genericArguments);
 
 		TypeShape(const TypeShape&) = delete;
 		TypeShape& operator=(const TypeShape&) = delete;
 
+		// ---- methods -----------------------------------------------------------
+
+		// ---- identity ----------------------------------------------------------
+
 		SHARD_FORCE_INLINE StructSymbol* get_base_type() const { return m_baseType; }
 		SHARD_FORCE_INLINE const gmt::vector<StructSymbol*>& get_generic_arguments() const { return m_genericArguments; }
+		const TypeShape* get_element_shape() const { return m_elementShape; }
+
+		// ---- layout ------------------------------------------------------------
 
 		SHARD_FORCE_INLINE std::size_t get_size() const { return m_size; }
 
-		// bytes the runtime must reserve for one instance of this shape: the
-		// header every object carries plus the payload the accessors read
+		/// <summary>
+		/// The bytes one instance reserves: the header every object carries plus the payload the
+		/// accessors read.
+		/// </summary>
 		SHARD_FORCE_INLINE std::size_t get_object_bytes() const { return m_size + OBJECT_HEADER_BYTES; }
 
-		const TypeShape* get_element_shape() const { return m_elementShape; }
+		SHARD_FORCE_INLINE std::size_t get_slot_count() const { return (m_kindBits >> SlotCountShift) & SlotCountMask; }
+
+		SHARD_FORCE_INLINE const SlotInfo& get_slot(std::uint32_t slotIndex) const
+		{
+			if (slotIndex >= m_slots.size())
+				throw std::out_of_range("type shape slot index is out of range");
+
+			return m_slots[slotIndex];
+		}
+
+		// ---- kind --------------------------------------------------------------
 
 		SHARD_FORCE_INLINE bool is_reference() const
 		{
@@ -124,23 +160,17 @@ namespace shard
 			return (m_kindBits & mask) != 0;
 		}
 
-		// fields are packed inline as the native C declaration lays them out; the
-		// collector never scans such a payload
+		/// <summary>
+		/// Fields are packed inline as the native C declaration lays them out, so the collector
+		/// never scans such a payload.
+		/// </summary>
 		SHARD_FORCE_INLINE bool is_native_layout() const
 		{
 			constexpr std::uint32_t mask = static_cast<std::uint32_t>(ShapeFlag::NativeLayout) << ShapeFlagShift;
 			return (m_kindBits & mask) != 0;
 		}
 
-		SHARD_FORCE_INLINE std::size_t get_slot_count() const { return (m_kindBits >> SlotCountShift) & SlotCountMask; }
-
-		SHARD_FORCE_INLINE const SlotInfo& get_slot(std::uint32_t slotIndex) const
-		{
-			if (slotIndex >= m_slots.size())
-				throw std::out_of_range("type shape slot index is out of range");
-
-			return m_slots[slotIndex];
-		}
+		// ---- vtable ------------------------------------------------------------
 
 		SHARD_FORCE_INLINE bool has_vtable() const { return !m_vtable.empty(); }
 		SHARD_FORCE_INLINE std::size_t get_vtable_size() const { return m_vtable.size(); }
@@ -155,12 +185,14 @@ namespace shard
 
 		void set_vtable(gmt::vector<MethodSymbol*> entries);
 
-		// the finalizer this type declares: the collector runs it at reclamation, and
-		// an owned slot runs it at scope exit
+		// ---- finalizer ---------------------------------------------------------
+
 		SHARD_FORCE_INLINE bool has_drop() const { return m_dropMethod != nullptr; }
 		SHARD_FORCE_INLINE MethodSymbol* get_drop_method() const { return m_dropMethod; }
 		SHARD_FORCE_INLINE void set_drop_method(MethodSymbol* method) { m_dropMethod = method; }
 	};
+
+	// ---- flag helpers ----------------------------------------------------------
 
 	constexpr TypeShape::ShapeFlag operator|(TypeShape::ShapeFlag left, TypeShape::ShapeFlag right)
 	{

@@ -6,33 +6,56 @@
 
 namespace shard
 {
+	/// <summary>
+	/// The one thing an object's header says about the type it holds. This stays a declaration
+	/// because the cycle is real: TypeShape.hpp includes this header, since a shape lays out the
+	/// payload that this header prefixes.
+	/// </summary>
 	class TypeShape;
 
-	// The single header every object the runtime hands out carries: heap cells,
-	// frame-resident objects, their inline field cells and eval-stack entries all
-	// begin with it, so a bare reference address always identifies itself.
-	//
-	// The payload follows the header; TypeShape slot offsets, array lengths and
-	// string data stay payload-relative, which keeps the layout of an object
-	// independent of where it lives.
+	/// <summary>
+	/// The single header every object the runtime hands out carries: heap cells, frame-resident
+	/// objects, their inline field cells and eval-stack entries all begin with it, so a bare
+	/// reference address always identifies itself. The payload follows it, and every offset a
+	/// shape records stays payload-relative, so an object's layout does not depend on where it
+	/// lives.
+	/// </summary>
 	struct ObjectHeader
 	{
+		// ---- fields ------------------------------------------------------------
+
 		const TypeShape* shape = nullptr;
 		std::uint32_t control = 0;
 		std::uint32_t payloadBytes = 0;
 
-		// The control word has four partitions: a count, five state bits, and two
-		// spare. The count keeps 24 bits because a single object cannot have more
-		// than that many live referrers in this runtime, and the state bits below
-		// are what the collector needs to tell one storage state from another.
-		static constexpr std::uint32_t REFERENCE_COUNT_MASK = 0x00FFFFFFu;	// bits 0..23
-		static constexpr std::uint32_t YOUNG = 1u << 24;			// listed in the young table: freed by the pass that graduates it, never before
-		static constexpr std::uint32_t LISTED_IN_ZCT = 1u << 25;	// queued for a pass, so a second drop to zero cannot duplicate it
-		static constexpr std::uint32_t FINALIZED = 1u << 26;		// the type's drop already ran, so it never runs twice
-		static constexpr std::uint32_t MARKED = 1u << 27;			// reachable from a root; lives only inside a walk
-		static constexpr std::uint32_t ENTRY_TAG = 1u << 28;		// eval entries only: the payload holds a reference to the value rather than the value itself
-		static constexpr std::uint32_t STACK_PINNED = 1u << 29;	// frame-resident or eval entry: never counted, never freed
-		// bits 30..31 are spare
+		// ---- control word ------------------------------------------------------
+
+		/// <summary>
+		/// Bits 0..23 count the incoming references. That is far beyond any fan-in this runtime
+		/// produces, and the bits above it are what the collector needs to tell one storage state
+		/// from another; 30 and 31 are spare.
+		/// </summary>
+		static constexpr std::uint32_t REFERENCE_COUNT_MASK = 0x00FFFFFFu;
+
+		/// <summary>Listed in the young table: freed by the pass that graduates it, never before.</summary>
+		static constexpr std::uint32_t YOUNG = 1u << 24;
+
+		/// <summary>Queued for a pass, so a second drop to zero cannot queue it twice.</summary>
+		static constexpr std::uint32_t LISTED_IN_ZCT = 1u << 25;
+
+		/// <summary>The type's drop already ran, so it never runs twice.</summary>
+		static constexpr std::uint32_t FINALIZED = 1u << 26;
+
+		/// <summary>Reachable from a root; lives only inside a walk.</summary>
+		static constexpr std::uint32_t MARKED = 1u << 27;
+
+		/// <summary>Eval entries only: the payload holds a reference to the value rather than the value.</summary>
+		static constexpr std::uint32_t ENTRY_TAG = 1u << 28;
+
+		/// <summary>Frame-resident or eval entry: never counted, never freed.</summary>
+		static constexpr std::uint32_t STACK_PINNED = 1u << 29;
+
+		// ---- encoding queries --------------------------------------------------
 
 		static constexpr bool is_finalized(std::uint32_t control)
 		{
@@ -63,6 +86,8 @@ namespace shard
 		{
 			return (control & STACK_PINNED) != 0;
 		}
+
+		// ---- state -------------------------------------------------------------
 
 		std::uint32_t get_reference_count() const
 		{
@@ -109,7 +134,7 @@ namespace shard
 			control |= FINALIZED;
 		}
 
-		// handing storage out for a new construction starts that object's life over
+		/// <summary>Handing storage out for a new construction starts that object's life over.</summary>
 		void clear_finalized()
 		{
 			control &= ~FINALIZED;
@@ -134,9 +159,13 @@ namespace shard
 		}
 	};
 
+	// ---- layout ----------------------------------------------------------------
+
 	inline constexpr std::size_t OBJECT_HEADER_BYTES = 16;
 
 	static_assert(sizeof(ObjectHeader) == OBJECT_HEADER_BYTES, "ObjectHeader must stay 16 bytes");
+
+	// ---- addressing ------------------------------------------------------------
 
 	SHARD_FORCE_INLINE ObjectHeader* header_of(std::byte* payload)
 	{

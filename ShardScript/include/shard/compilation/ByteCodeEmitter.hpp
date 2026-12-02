@@ -1,6 +1,32 @@
 #pragma once
 #include <shard/Definitions.hpp>
 
+#include <shard/parsing/SyntaxTree.hpp>
+#include <shard/parsing/nodes/BlockSyntax.hpp>
+#include <shard/parsing/nodes/ExpressionSyntax.hpp>
+#include <shard/parsing/nodes/StatementSyntax.hpp>
+#include <shard/parsing/nodes/expressions/BinaryExpressionSyntax.hpp>
+#include <shard/parsing/nodes/expressions/IndexatorExpressionSyntax.hpp>
+#include <shard/parsing/nodes/expressions/LambdaExpressionSyntax.hpp>
+#include <shard/parsing/nodes/expressions/MemberAccessExpressionSyntax.hpp>
+#include <shard/parsing/nodes/expressions/ObjectExpressionSyntax.hpp>
+#include <shard/parsing/nodes/lists/ArgumentsListSyntax.hpp>
+#include <shard/parsing/nodes/members/StructDeclarationSyntax.hpp>
+#include <shard/parsing/nodes/types/IdentifierNameTypeSyntax.hpp>
+#include <shard/parsing/nodes/types/QualifiedNameTypeSyntax.hpp>
+#include <shard/pragmatic/FrameLayout.hpp>
+#include <shard/pragmatic/PragmaticModel.hpp>
+#include <shard/pragmatic/TypeShape.hpp>
+#include <shard/semantic/SemanticModel.hpp>
+#include <shard/semantic/symbols/AccessorSymbol.hpp>
+#include <shard/semantic/symbols/FieldSymbol.hpp>
+#include <shard/semantic/symbols/GenericMethodSymbol.hpp>
+#include <shard/semantic/symbols/MethodSymbol.hpp>
+#include <shard/semantic/symbols/ParameterSymbol.hpp>
+#include <shard/semantic/symbols/StructSymbol.hpp>
+#include <shard/semantic/symbols/VariableSymbol.hpp>
+
+
 #include <shard/semantic/SemanticVisitor.hpp>
 
 #include <shard/compilation/ByteCodeEncoder.hpp>
@@ -20,33 +46,12 @@
 
 namespace shard
 {
-	class SemanticModel;
-	class PragmaticModel;
-	class FrameLayout;
-	class TypeShape;
-	class SyntaxTree;
-	class MethodSymbol;
-	class GenericMethodSymbol;
-	class AccessorSymbol;
-	class StructSymbol;
-	class FieldSymbol;
-	class VariableSymbol;
-	class ParameterSymbol;
-	class ExpressionSyntax;
-	class StatementSyntax;
-	class StructDeclarationSyntax;
-	class MemberAccessExpressionSyntax;
-	class IdentifierNameTypeSyntax;
-	class QualifiedNameTypeSyntax;
-	class IndexatorExpressionSyntax;
-	class BinaryExpressionSyntax;
-	class ArgumentsListSyntax;
-	class BlockSyntax;
-	class LambdaExpressionSyntax;
-	class ObjectExpressionSyntax;
-
 	class SHARD_API ByteCodeEmitter final : public SemanticVisitor
 	{
+		/// <summary>
+		/// The emitter's record of one enclosing loop: where it starts, how deep the defer scopes
+		/// are, and the jumps to patch when a break or a continue leaves it.
+		/// </summary>
 		struct loop_scope
 		{
 			std::size_t loopStart;
@@ -77,8 +82,10 @@ namespace shard
 
 		gmt::vector<std::pair<const LambdaExpressionSyntax*, MethodSymbol*>> m_pendingLambdaBodies;
 
-		// generic instantiations are monomorphized: each (open method, concrete
-		// type arguments) pair gets its own emitted body and materialized layout
+		/// <summary>
+		/// Generic instantiations are monomorphized: each (open method, concrete type arguments)
+		/// pair gets its own emitted body and materialized layout.
+		/// </summary>
 		gmt::vector<GenericMethodSymbol*> m_pendingInstantiations;
 		gmt::unordered_set<std::size_t> m_enqueuedInstantiations;
 		GenericMethodSymbol* m_currentInstantiation = nullptr;
@@ -102,12 +109,13 @@ namespace shard
 		PlacementVerdict local_verdict(SyntaxSymbol* symbol) const;
 		PlacementVerdict site_verdict(const ExpressionSyntax* site) const;
 
-		// what the emitter can prove about one field write: the field kind and,
-		// for a fresh receiver, the fact that the previous value is null
+		/// <summary>
+		/// What the emitter can prove about one field write: the field kind and, for a fresh
+		/// receiver, the fact that the previous value is null.
+		/// </summary>
 		ByteCodeEncoder::FieldStoreKind classify_field_store(FieldSymbol* field, const ExpressionSyntax* value, bool freshReceiver);
 
-		// true when the returned value lives in this frame, so the return has to
-		// copy it into the caller's buffer instead of handing out its address
+		// ---- methods -----------------------------------------------------------
 
 		void begin_method(MethodSymbol* method);
 		void end_method();
@@ -129,14 +137,18 @@ namespace shard
 		void register_defer();
 		void emit_defer_region(const SyntaxNode* bodyNode);
 
-		// the Dispose a `defer` on a variable calls: the interface member for an
-		// interface-typed slot, the concrete implementation otherwise, nullptr when
-		// the type does not implement IDisposable
+		/// <summary>
+		/// The Dispose a `defer` on a variable calls: the interface member for an interface-typed
+		/// slot, the concrete implementation otherwise, and null when the type implements neither.
+		/// </summary>
 		MethodSymbol* resolve_dispose_method(StructSymbol* type);
 
-		// the type's own finalizer, or null when it declares none
-		void emit_local_initializer(const ExpressionSyntax* initializer, std::uint16_t slot, PlacementVerdict verdict);
+		/// <summary>
+		/// The type's own finalizer, or null when it declares none.
+		/// </summary>
 		MethodSymbol* resolve_drop_method(StructSymbol* type);
+
+		void emit_local_initializer(const ExpressionSyntax* initializer, std::uint16_t slot, PlacementVerdict verdict);
 		void register_local_drop(VariableSymbol* symbol, std::uint16_t slot, PlacementVerdict verdict);
 		void emit_deferred_drop(std::uint16_t slot);
 		void emit_release_before_store(std::uint16_t slot, StructSymbol* type);

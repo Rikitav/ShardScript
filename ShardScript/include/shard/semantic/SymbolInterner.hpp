@@ -1,6 +1,8 @@
 #pragma once
 #include <shard/Definitions.hpp>
 
+#include <shard/semantic/SyntaxSymbol.hpp>
+
 #include <gmt/Containers.hpp>
 #include <gmt/Ref.hpp>
 
@@ -11,28 +13,34 @@
 
 namespace shard
 {
-	class SyntaxSymbol;
-
-	// hash-consing interner for composite symbols
-	// keys are word sequences compared in full on every probe,
-	// so distinct types can never merge; insertion-only
-
+	/// <summary>
+	/// Hash-consing interner for composite symbols. Keys are word sequences compared in full on
+	/// every probe, so distinct types can never merge; insertion only, never removal.
+	/// </summary>
 	class SHARD_API SymbolInterner
 	{
 	public:
+		// ---- types -------------------------------------------------------------
+
+		/// <summary>
+		/// One slot of the table. A null symbol marks an empty slot.
+		/// </summary>
 		struct Entry
 		{
-			SyntaxSymbol* symbol = nullptr; // nullref marks an empty slot
+			SyntaxSymbol* symbol = nullptr;
 			const std::uint64_t* words = nullptr;
 			std::uint16_t count = 0;
 		};
 
 	private:
+		// ---- fields ------------------------------------------------------------
+
 		static constexpr std::size_t KeyChunkWords = 512;
 
-		// Chunk storage is allocated and released through gmt::mem_* because
-		// header-defined containers may be destroyed by a different module
-		// than the one that created them.
+		/// <summary>
+		/// Chunk storage is allocated and released through gmt::mem_* because a header-defined
+		/// container may be destroyed by a different module than the one that created it.
+		/// </summary>
 		struct KeyChunk
 		{
 			std::uint64_t* words = nullptr;
@@ -70,20 +78,28 @@ namespace shard
 		gmt::vector<Entry> m_slots;
 		std::size_t m_count = 0;
 
-		// keys are copied into owned chunks: they must outlive every probe,
-		// and chunk arrays never move once allocated
+		/// <summary>
+		/// Keys are copied into owned chunks: they must outlive every probe, and chunk arrays never
+		/// move once allocated.
+		/// </summary>
 		gmt::vector<KeyChunk> m_keyChunks;
 		std::size_t m_keyChunkUsed = 0;
+
+		// ---- methods -----------------------------------------------------------
 
 		void grow();
 		const std::uint64_t* store_key(const std::uint64_t* words, std::uint16_t count);
 
 	public:
+		// ---- ctors -------------------------------------------------------------
+
 		SymbolInterner();
 		~SymbolInterner() = default;
 
 		SymbolInterner(const SymbolInterner&) = delete;
 		SymbolInterner& operator=(const SymbolInterner&) = delete;
+
+		// ---- methods -----------------------------------------------------------
 
 		SyntaxSymbol* find(const std::uint64_t* words, std::uint16_t count) const;
 		void insert(const std::uint64_t* words, std::uint16_t count, SyntaxSymbol* symbol);

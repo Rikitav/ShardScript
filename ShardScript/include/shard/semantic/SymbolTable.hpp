@@ -25,13 +25,23 @@
 
 namespace shard
 {
+	/// <summary>
+	/// Owns every symbol a compilation creates: the arena they live in, the primitive types, the
+	/// table that maps a syntax node to its symbol, and the interner that makes composite types
+	/// unique.
+	/// </summary>
 	class SHARD_API SymbolTable
 	{
+		// ---- fields ------------------------------------------------------------
+
 		gmt::Arena m_arena;
 		NamespaceSymbol* m_rootNamespace = nullptr;
 		std::size_t m_indexedRootMembers = 0;
 		gmt::unordered_map<gmt::StringReference, gmt::vector<MethodSymbol*>> m_rootFunctions;
 
+		/// <summary>
+		/// The primitive types, resolved once when the table is built.
+		/// </summary>
 		StructSymbol* m_void = nullptr;
 		StructSymbol* m_boolean = nullptr;
 		StructSymbol* m_integer = nullptr;
@@ -46,20 +56,26 @@ namespace shard
 		gmt::unordered_map<const SyntaxNode*, SyntaxSymbol*> m_nodeToSymbolMap;
 		gmt::unordered_map<SyntaxSymbol*, const SyntaxNode*> m_symbolToNodeMap;
 
-		// inferred or explicit call-site type arguments per invocation node.
-		// consumed by the emitter to build instantiations
+		/// <summary>
+		/// The inferred or explicit call-site type arguments per invocation node, consumed by the
+		/// emitter to build instantiations.
+		/// </summary>
 		gmt::unordered_map<const SyntaxNode*, gmt::vector<StructSymbol*>> m_nodeTypeArguments;
 
-		// composite symbols registry
 		SymbolInterner m_interner;
 
-		// well-known standard library slots
+		/// <summary>
+		/// The well-known standard library slots.
+		/// </summary>
 		std::array<SyntaxSymbol*, static_cast<std::size_t>(StandardTypes::Count)> m_standardTypes{};
 
-		// declared native payload sizes, keyed by the declaring type
+		/// <summary>
+		/// The declared native payload sizes, keyed by the declaring type.
+		/// </summary>
 		gmt::unordered_map<const StructSymbol*, std::uint32_t> m_nativeStorage;
 
-		// standard components resolvers
+		// ---- methods -----------------------------------------------------------
+
 		void resolve_primitives();
 		void resolve_interfaces();
 		void resolve_primitive_printables();
@@ -71,11 +87,17 @@ namespace shard
 		void resolve_async_types();
 
 	public:
+		// ---- ctors -------------------------------------------------------------
+
 		SymbolTable();
 		~SymbolTable() = default;
 
 		SymbolTable(const SymbolTable&) = delete;
 		SymbolTable& operator=(const SymbolTable&) = delete;
+
+		// ---- methods -----------------------------------------------------------
+
+		// ---- arena and namespaces ----------------------------------------------
 
 		gmt::Arena& get_arena();
 		NamespaceSymbol* get_root_namespace() const;
@@ -86,6 +108,8 @@ namespace shard
 
 		template<typename T>
 		std::span<T> emplace_array(std::size_t count);
+
+		// ---- node binding ------------------------------------------------------
 
 		template<typename T, typename... Args> requires std::is_constructible_v<T, Args&&...>
 		T* bind_symbol(const SyntaxNode* node, Args&&... args);
@@ -99,6 +123,8 @@ namespace shard
 		void bind_type_arguments(const SyntaxNode* node, std::span<StructSymbol* const> typeArguments);
 		std::span<StructSymbol* const> lookup_type_arguments(const SyntaxNode* node) const;
 
+		// ---- composite types ---------------------------------------------------
+
 		ArrayTypeSymbol* find_array_type(StructSymbol* underlaying) const;
 		ArrayTypeSymbol* find_array_type(StructSymbol* underlaying, std::size_t size) const;
 		GenericTypeSymbol* find_generic_type(StructSymbol* underlaying, std::span<StructSymbol* const> typeArguments) const;
@@ -109,9 +135,11 @@ namespace shard
 		ArrayTypeSymbol* find_or_create_array_type(StructSymbol* underlaying, std::size_t size);
 		GenericTypeSymbol* find_or_create_generic_type(StructSymbol* underlaying, std::span<StructSymbol* const> typeArguments);
 
-		// the span form needs a backing array for its arguments; a registration has them
-		// as separate symbols, so this collects them once instead of every library
-		// wrapper building the array itself
+		/// <summary>
+		/// The span form needs a backing array for its arguments, while a registration has them as
+		/// separate symbols: this collects them once instead of every library wrapper building the
+		/// array itself.
+		/// </summary>
 		template<typename TFirstTypeArgument, typename... TRestTypeArguments>
 			requires (std::is_base_of_v<SyntaxSymbol, std::remove_cv_t<TFirstTypeArgument>>
 				&& (std::is_base_of_v<SyntaxSymbol, std::remove_cv_t<TRestTypeArguments>> && ...))
@@ -120,8 +148,11 @@ namespace shard
 			StructSymbol* collected[] = { static_cast<StructSymbol*>(first), static_cast<StructSymbol*>(rest)... };
 			return find_or_create_generic_type(underlaying, std::span<StructSymbol* const>(collected, sizeof...(rest) + 1));
 		}
+
 		GenericMethodSymbol* find_or_create_generic_method(MethodSymbol* underlaying, std::span<StructSymbol* const> typeArguments, StructSymbol* returnType);
 		NullableTypeSymbol* find_or_create_nullable_type(StructSymbol* underlaying);
+
+		// ---- primitives --------------------------------------------------------
 
 		StructSymbol* get_void_primitive() const;
 		StructSymbol* get_boolean_primitive() const;
@@ -134,11 +165,17 @@ namespace shard
 		StructSymbol* get_byte_primitive() const;
 		StructSymbol* get_null_primitive() const;
 
+		// ---- standard types ----------------------------------------------------
+
 		SyntaxSymbol* get_standard_type(StandardTypes type);
 		void set_standard_type(StandardTypes type, SyntaxSymbol* symbol);
 
-		// The one memory fact a library declares about its own type: the payload is a C
-		// value, so the collector must not box or scan it. 0 bytes = derive from the fields.
+		// ---- native storage ----------------------------------------------------
+
+		/// <summary>
+		/// The one memory fact a library declares about its own type: the payload is a C value, so
+		/// the collector must not box or scan it. Zero bytes means derive it from the fields.
+		/// </summary>
 		void declare_native_storage(StructSymbol* type, std::uint32_t declaredBytes = 0);
 		bool is_native_storage(const StructSymbol* type) const;
 		std::uint32_t get_declared_native_bytes(const StructSymbol* type) const;

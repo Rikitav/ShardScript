@@ -21,16 +21,15 @@
 
 namespace shard
 {
-	// Placement on a monotone lattice, computed inside one body:
-	//
-	//     UNKNOWN (0) < LOCAL_STACK (1) < NRVO_BUFFER (2) < HEAP (3)
-	//
-	// A local or an allocation site only ever moves up, so one push onto a work
-	// list per step reaches the fixed point. The lattice is driven by sink analysis:
-	// SinkAnalyzer infers how far a callee retains each receiver, parameter and
-	// result, and a call site substitutes the actual values and raises the ones
-	// that reach a sink. Native registrations supply the same shape as metadata,
-	// since they have no body to analyze.
+	/// <summary>
+	/// Placement on a monotone lattice, computed inside one body:
+	/// UNKNOWN (0) &lt; LOCAL_STACK (1) &lt; NRVO_BUFFER (2) &lt; HEAP (3).
+	/// <para>A local or an allocation site only ever moves up, so one push onto a work list per step
+	/// reaches the fixed point. The lattice is driven by sink analysis: SinkAnalyzer infers how far
+	/// a callee retains each receiver, parameter and result, and a call site substitutes the actual
+	/// values and raises the ones that reach a sink. Native registrations supply the same shape as
+	/// metadata, since they have no body to analyze.</para>
+	/// </summary>
 	class SHARD_API PlacementAnalyzer final : public SemanticVisitor
 	{
 	public:
@@ -43,8 +42,10 @@ namespace shard
 		};
 
 	private:
-		// one node of the lattice; locals and allocation sites share the storage so
-		// an alias group can hold either end
+		/// <summary>
+		/// One node of the lattice. Locals and allocation sites share the storage so an alias group
+		/// can hold either end.
+		/// </summary>
 		struct Node
 		{
 			State state = State::UNKNOWN;
@@ -52,36 +53,45 @@ namespace shard
 			std::int32_t group = -1;
 		};
 
+		/// <summary>
+		/// One capture of a closure box.
+		/// </summary>
 		struct CaptureEdge
 		{
 			const ExpressionSyntax* closureSite = nullptr;
 			SyntaxSymbol* captured = nullptr;
 		};
 
+		/// <summary>
+		/// One analyzed body: its locals, its allocation sites, and the union-find groups and work
+		/// lists the fixed point runs on.
+		/// </summary>
 		struct Frame
 		{
 			MethodSymbol* method = nullptr;
 			const ExpressionSyntax* closureSite = nullptr;
 
-			gmt::vector<SyntaxSymbol*> orderedLocals; // declaration order, for the frame layout
+			/// <summary>Declaration order, which is what the frame layout follows.</summary>
+			gmt::vector<SyntaxSymbol*> orderedLocals;
 			gmt::unordered_map<SyntaxSymbol*, Node> locals;
 			gmt::unordered_map<const ExpressionSyntax*, Node> sites;
 
-			// union-find over the groups of one frame
+			/// <summary>Union-find over the groups of this frame.</summary>
 			gmt::vector<std::int32_t> parents;
 
-			// a closure box holds its captures; the edge raises them when the box
-			// itself is raised
+			/// <summary>
+			/// The captures a closure box holds; the edge raises them when the box itself is raised.
+			/// </summary>
 			gmt::vector<CaptureEdge> captures;
 
-			// work lists of the fixed point
 			gmt::vector<SyntaxSymbol*> localWork;
 			gmt::vector<const ExpressionSyntax*> siteWork;
 		};
 
-		// The geometry of one call site as the sink rules read it: the receiver is
-		// evaluated apart from the argument list, and only an extension call
-		// consumes it as parameter 0.
+		/// <summary>
+		/// The geometry of one call site as the sink rules read it: the receiver is evaluated apart
+		/// from the argument list, and only an extension call consumes it as parameter zero.
+		/// </summary>
 		struct CallSite
 		{
 			MethodSymbol* callee = nullptr;

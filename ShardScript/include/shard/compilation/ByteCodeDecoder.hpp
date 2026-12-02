@@ -2,6 +2,14 @@
 #include <shard/Definitions.hpp>
 #include <shard/compilation/OperationCode.hpp>
 #include <shard/semantic/SyntaxSymbol.hpp>
+
+#include <shard/semantic/symbols/ArrayTypeSymbol.hpp>
+#include <shard/semantic/symbols/ConstructorSymbol.hpp>
+#include <shard/semantic/symbols/DelegateTypeSymbol.hpp>
+#include <shard/semantic/symbols/FieldSymbol.hpp>
+#include <shard/semantic/symbols/MethodSymbol.hpp>
+#include <shard/semantic/symbols/StructSymbol.hpp>
+
 #include <gmt/Containers.hpp>
 
 #include <cstddef>
@@ -12,23 +20,22 @@
 
 namespace shard
 {
-	class StructSymbol;
-	class FieldSymbol;
-	class MethodSymbol;
-	class ConstructorSymbol;
-	class ArrayTypeSymbol;
-	class DelegateTypeSymbol;
-
 	class SHARD_API ByteCodeDecoder
 	{
+		// ---- fields ------------------------------------------------------------
+
 		const gmt::vector<std::byte>& m_code;
 		std::size_t m_base;
 		std::size_t m_end;
 		std::size_t m_ip = 0;
 
-		// Operand reads happen several times per opcode, so they inline; the
-		// symbol-resolving operands stay out of line because they need the
-		// concrete symbol types.
+		// ---- methods -----------------------------------------------------------
+
+		/// <summary>
+		/// Reads one raw operand. Operand reads happen several times per opcode, so they inline;
+		/// the symbol-resolving operands below stay out of line because they need the concrete
+		/// symbol types.
+		/// </summary>
 		template <typename T>
 		SHARD_FORCE_INLINE T absorb_value()
 		{
@@ -42,9 +49,15 @@ namespace shard
 		}
 
 	public:
+		// ---- ctors -------------------------------------------------------------
+
 		ByteCodeDecoder(const gmt::vector<std::byte>& code);
 		ByteCodeDecoder(const gmt::vector<std::byte>& code, std::size_t start);
 		ByteCodeDecoder(const gmt::vector<std::byte>& code, std::size_t start, std::size_t length);
+
+		// ---- methods -----------------------------------------------------------
+
+		// ---- cursor ------------------------------------------------------------
 
 		SHARD_FORCE_INLINE bool is_eof() const { return m_ip >= m_end; }
 		std::size_t index() const;
@@ -64,6 +77,8 @@ namespace shard
 		SHARD_FORCE_INLINE std::size_t get_cursor() const { return m_ip; }
 		std::size_t peek_jump_at(std::size_t offset) const;
 
+		// ---- operands ----------------------------------------------------------
+
 		SHARD_FORCE_INLINE OpCode absorb_opcode() { return absorb_value<OpCode>(); }
 
 		SHARD_FORCE_INLINE bool absorb_boolean() { return absorb_value<bool>(); }
@@ -79,6 +94,8 @@ namespace shard
 		SHARD_FORCE_INLINE std::uint32_t absorb_uint32() { return absorb_value<std::uint32_t>(); }
 		SHARD_FORCE_INLINE std::uint32_t absorb_field_slot() { return absorb_value<std::uint32_t>(); }
 		SHARD_FORCE_INLINE std::size_t absorb_jump() { return absorb_value<std::size_t>(); }
+
+		// ---- symbols -----------------------------------------------------------
 
 		SyntaxSymbol* absorb_symbol();
 		StructSymbol* absorb_type_symbol();

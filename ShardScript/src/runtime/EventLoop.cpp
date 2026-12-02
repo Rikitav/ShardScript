@@ -22,15 +22,18 @@ namespace
 	};
 }
 
-struct EventLoop::Impl
+namespace shard
 {
-	uv_loop_t loop{};
-	gmt::vector<TimerRequest*> timers;
-};
+	struct EventLoopImpl
+	{
+		uv_loop_t loop{};
+		gmt::vector<TimerRequest*> timers;
+	};
+}
 
 namespace
 {
-	void remove_timer(EventLoop::Impl* owner, TimerRequest* request)
+	void remove_timer(EventLoopImpl* owner, TimerRequest* request)
 	{
 		auto choice = std::find(owner->timers.begin(), owner->timers.end(), request);
 		if (choice != owner->timers.end())
@@ -40,7 +43,7 @@ namespace
 	void timer_close_cb(uv_handle_t* handle)
 	{
 		auto* request = static_cast<TimerRequest*>(handle->data);
-		auto* owner = static_cast<EventLoop::Impl*>(handle->loop->data);
+		auto* owner = static_cast<EventLoopImpl*>(handle->loop->data);
 		remove_timer(owner, request);
 
 		if (request->cancelled && !request->fired && request->cancel != nullptr)
@@ -58,7 +61,7 @@ namespace
 		// request from the live list first keeps the loop teardown from
 		// cancelling a context the callback is about to release.
 		request->fired = true;
-		auto* owner = static_cast<EventLoop::Impl*>(handle->loop->data);
+		auto* owner = static_cast<EventLoopImpl*>(handle->loop->data);
 		remove_timer(owner, request);
 
 		uv_timer_stop(handle);
@@ -70,9 +73,9 @@ namespace
 }
 
 EventLoop::EventLoop()
-	: m_impl(static_cast<Impl*>(gmt::mem_alloc(sizeof(Impl))))
+	: m_impl(static_cast<EventLoopImpl*>(gmt::mem_alloc(sizeof(EventLoopImpl))))
 {
-	new (m_impl) Impl();
+	new (m_impl) EventLoopImpl();
 	uv_loop_init(&m_impl->loop);
 	m_impl->loop.data = m_impl;
 }
@@ -98,7 +101,7 @@ EventLoop::~EventLoop()
 	uv_run(&m_impl->loop, UV_RUN_DEFAULT);
 	uv_loop_close(&m_impl->loop);
 
-	m_impl->~Impl();
+	m_impl->~EventLoopImpl();
 	gmt::mem_free(m_impl);
 	m_impl = nullptr;
 }
