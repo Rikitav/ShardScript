@@ -49320,7 +49320,7 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_ByteCodeEncoder_emit_load_static_field(shard_ByteCodeEncoder_t self, const void* p0)
+	SHARD_API shard_status_t shard_ByteCodeEncoder_emit_load_static_field(shard_ByteCodeEncoder_t self, const void* p0, const void* p1)
 	{
 		if (!self)
 		{
@@ -49328,7 +49328,7 @@ extern "C"
 		}
 		try
 		{
-			self->emit_load_static_field(*static_cast<shard::FieldSymbol* const*>(p0));
+			self->emit_load_static_field(*static_cast<shard::FieldSymbol* const*>(p0), *static_cast<const shard::TypeShape* const*>(p1));
 			return SHARD_STATUS_OK;
 		}
 		catch (const std::invalid_argument&)
@@ -50319,7 +50319,7 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_ByteCodeEncoder_emit_store_static_field(shard_ByteCodeEncoder_t self, const void* p0)
+	SHARD_API shard_status_t shard_ByteCodeEncoder_emit_store_static_field(shard_ByteCodeEncoder_t self, const void* p0, const void* p1)
 	{
 		if (!self)
 		{
@@ -50327,7 +50327,7 @@ extern "C"
 		}
 		try
 		{
-			self->emit_store_static_field(*static_cast<shard::FieldSymbol* const*>(p0));
+			self->emit_store_static_field(*static_cast<shard::FieldSymbol* const*>(p0), *static_cast<const shard::TypeShape* const*>(p1));
 			return SHARD_STATUS_OK;
 		}
 		catch (const std::invalid_argument&)
@@ -52529,7 +52529,7 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_GarbageCollector_get_static_storage(shard_GarbageCollector_t self, const void* p0, shard_ObjectInstance_t* out_value)
+	SHARD_API shard_status_t shard_GarbageCollector_get_static_storage(shard_GarbageCollector_t self, const void* p0, const void* p1, shard_ObjectInstance_t* out_value)
 	{
 		if (!self)
 		{
@@ -52542,7 +52542,7 @@ extern "C"
 		*out_value = nullptr;
 		try
 		{
-			auto result = self->get_static_storage(*static_cast<shard::FieldSymbol* const*>(p0));
+			auto result = self->get_static_storage(*static_cast<shard::FieldSymbol* const*>(p0), *static_cast<const shard::TypeShape* const*>(p1));
 			auto* boxed = shard_box_value<shard::ObjectInstance>(std::move(result));
 			if (!boxed)
 			{

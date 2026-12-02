@@ -264,8 +264,8 @@ ObjectInstance GarbageCollector::allocate_block(const TypeShape* shape, std::siz
 	// reconcile before the new object exists; a pass costs O(live), so run one once the
 	// work since the last equals the heap -- by object count or by bytes
 	if (m_stressMode
-		|| (m_allocationsSinceReconcile >= m_liveObjectsAtReconcile)
-		|| (m_bytesSinceReconcile >= m_liveBytesAtReconcile))
+		|| (m_schedule.allocationsSinceReconcile >= m_schedule.liveObjectsAtReconcile)
+		|| (m_schedule.bytesSinceReconcile >= m_schedule.liveBytesAtReconcile))
 	{
 		reconcile();
 	}
@@ -281,19 +281,20 @@ ObjectInstance GarbageCollector::allocate_block(const TypeShape* shape, std::siz
 	std::byte* payload = payload_of(header);
 	std::memset(payload, 0, payloadBytes);
 
-	// a fresh object holds no counts, so it enters the table immediately: a frame
-	// slot or a field adopts it from here, and the next reconcile decides. It enters
-	// the young table, so it is only a free candidate one pass later
-	header->control |= ObjectHeader::LISTED_IN_ZCT;
+	// a fresh object holds no counts, so nothing adopts it yet. It is marked young
+	// rather than queued: the young table is what protects it from the very pass its
+	// own construction may trigger, and graduation turns it into a candidate one pass
+	// later
+	header->control |= ObjectHeader::YOUNG;
 	m_youngTable.push_back(payload);
 
-	++m_liveObjects;
-	m_liveBytes += totalBytes;
-	++m_allocationsSinceReconcile;
-	m_bytesSinceReconcile += totalBytes;
+	++m_stats.liveObjects;
+	m_stats.liveBytes += totalBytes;
+	++m_schedule.allocationsSinceReconcile;
+	m_schedule.bytesSinceReconcile += totalBytes;
 
-	++m_totalAllocations;
-	m_totalAllocatedBytes += totalBytes;
+	++m_stats.totalAllocations;
+	m_stats.totalAllocatedBytes += totalBytes;
 
 	return ObjectInstance(shape, payload, this);
 }
@@ -404,14 +405,18 @@ ObjectInstance GarbageCollector::intern_string(std::wstring_view value)
 	return instance;
 }
 
-ObjectInstance GarbageCollector::get_static_storage(FieldSymbol* field)
+ObjectInstance GarbageCollector::get_static_storage(FieldSymbol* field, const TypeShape* shape)
 {
-	const std::size_t key = reinterpret_cast<std::size_t>(field);
+	if ((field == nullptr) || (shape == nullptr))
+		return ObjectInstance::null();
+
+	// the shape comes from the access site, already substituted: one field read through
+	// two shapes keeps two slots, which is what a static of a generic type needs
+	const StaticKey key{ field, shape };
+
 	auto existing = m_statics.find(key);
 	if (existing != m_statics.end())
 		return ObjectInstance(existing->second.shape, existing->second.storage, this);
-
-	const TypeShape* shape = m_pragmatic.find_or_create_type_shape(m_model, field->get_return_type());
 
 	StaticStorage storage{};
 	storage.shape = shape;
@@ -530,11 +535,199 @@ void GarbageCollector::release(std::byte* payload)
 		return;
 
 	header->subtract_reference_count();
-	if (header->get_reference_count() != 0 || header->is_listed_in_zct())
+	if (header->get_reference_count() != 0)
 		return;
 
-	header->control |= ObjectHeader::LISTED_IN_ZCT;
-	m_zeroCountTable.push_back(payload);
+	// already queued: the pass owns its fate, and enqueuing it twice would put the
+	// same payload in the table twice
+	if (header->is_listed_in_zct())
+		return;
+
+	if (m_reconciling || header->shape == nullptr)
+	{
+		header->control |= ObjectHeader::LISTED_IN_ZCT;
+		m_zeroCountTable.push_back(payload);
+		return;
+	}
+
+	m_eager.push_back(payload);
+	drain_eager();
+}
+
+void GarbageCollector::collect_root_payloads(RootBuffer& roots) const
+{
+	for (CallStackFrame* frame = m_frameHead; frame != nullptr; frame = frame->get_active_next())
+	{
+		// only the frame's own slots are roots: they hold the objects the running
+		// code reaches without a heap field in between
+		frame->for_each_local([&roots](ObjectInstance value)
+		{
+			if (value.get_memory() != nullptr)
+				roots.push_back(value.get_memory());
+		});
+
+		frame->for_each_live_entry([&roots](const FrameEntryView& view)
+		{
+			if (view.isReferenceStorage)
+			{
+				std::byte* pointer = nullptr;
+				std::memcpy(&pointer, view.payloadAddress, sizeof(std::byte*));
+				if (pointer != nullptr)
+					roots.push_back(pointer);
+				return;
+			}
+
+			// an inline entry is the object itself and carries its own header
+			roots.push_back(view.payloadAddress);
+		});
+
+		if (frame->get_return_entry() != nullptr)
+			roots.push_back(frame->get_return_entry());
+
+		if (frame->get_return_slot().get_memory() != nullptr)
+			roots.push_back(frame->get_return_slot().get_memory());
+
+		if (frame->get_current_exception().get_memory() != nullptr)
+			roots.push_back(frame->get_current_exception().get_memory());
+	}
+
+	for (const auto& [key, storage] : m_statics)
+	{
+		if (storage.shape == nullptr)
+			continue;
+
+		std::byte* pointer = nullptr;
+		std::memcpy(&pointer, storage.storage, sizeof(std::byte*));
+		if (pointer != nullptr)
+			roots.push_back(pointer);
+	}
+
+	for (const auto& [key, instance] : m_internedStrings)
+	{
+		if (instance.get_memory() != nullptr)
+			roots.push_back(instance.get_memory());
+	}
+
+	for (const ObjectInstance& pinned : m_pinned)
+	{
+		if (pinned.get_memory() != nullptr)
+			roots.push_back(pinned.get_memory());
+	}
+
+	for (const ObjectInstance& root : m_roots)
+	{
+		if (root.get_memory() != nullptr)
+			roots.push_back(root.get_memory());
+	}
+}
+
+bool GarbageCollector::is_reachable(std::byte* payload)
+{
+	if (payload == nullptr)
+		return false;
+
+	// the same roots and the same expansion the pass performs, for one object: a heap
+	// object stops the walk because its children are held by their own counts, while
+	// frame-resident storage owns nothing and has to be followed. The walk is a
+	// breadth-first cursor over one inline buffer, so nothing recurses and the common
+	// case never touches the heap
+	RootBuffer work;
+	RootBuffer marks;
+	collect_root_payloads(work);
+
+	bool found = false;
+	for (std::size_t cursor = 0; (cursor < work.size()) && !found; ++cursor)
+	{
+		std::byte* current = work[cursor];
+		if (current == nullptr)
+			continue;
+
+		if (current == payload)
+		{
+			found = true;
+			break;
+		}
+
+		ObjectHeader* header = header_of(current);
+		if (header->is_marked())
+			continue;
+
+		header->control |= ObjectHeader::MARKED;
+		marks.push_back(current);
+
+		if (!header->is_stack_pinned())
+			continue;
+
+		for_each_reference_slot(header->shape, current, [&work](std::byte* child)
+		{
+			if (child != nullptr)
+				work.push_back(child);
+		});
+	}
+
+	for (std::size_t i = 0; i < marks.size(); ++i)
+		header_of(marks[i])->control &= ~ObjectHeader::MARKED;
+
+	return found;
+}
+
+void GarbageCollector::drain_eager()
+{
+	if (m_drainingEager)
+		return;
+
+	m_drainingEager = true;
+
+	while (!m_eager.empty())
+	{
+		std::byte* payload = m_eager.back();
+		m_eager.pop_back();
+
+		ObjectHeader* header = header_of(payload);
+		if (header->get_reference_count() != 0 || header->is_stack_pinned() || header->is_listed_in_zct())
+			continue;
+
+		// a frame slot or a frame-resident field keeps it alive without a count, so the
+		// object is not garbage yet and nothing may run on it
+		if (is_reachable(payload))
+			continue;
+
+		const TypeShape* shape = header->shape;
+		MethodSymbol* dropMethod = shape != nullptr ? shape->get_drop_method() : nullptr;
+		if (dropMethod != nullptr && !header->is_finalized() && m_finalizerRunner != nullptr)
+		{
+			// the run has to see the object alive and may store it somewhere, so the
+			// checks are repeated afterwards; m_reconciling keeps an allocation made by
+			// the run from starting a pass over a half-freed set
+			const bool wasReconciling = m_reconciling;
+			m_reconciling = true;
+			m_finalizerRunner(m_finalizerContext, payload);
+			m_reconciling = wasReconciling;
+
+			if (header->get_reference_count() != 0 || header->is_listed_in_zct())
+				continue;
+
+			// storing it from the run is resurrection, and an uncounted slot can hold it
+			// too: either way it is not ours to free
+			if (is_reachable(payload))
+				continue;
+		}
+
+		if (header->is_young())
+		{
+			// the young table still names this block and the graduation step is what
+			// frees what it names, so the storage is handed to that pass while the drop
+			// above has already run
+			header->control |= ObjectHeader::LISTED_IN_ZCT;
+			m_zeroCountTable.push_back(payload);
+			continue;
+		}
+
+		release_children(payload, shape);
+		destroy_object(payload);
+	}
+
+	m_drainingEager = false;
 }
 
 void GarbageCollector::register_weak_slot(std::byte* address, std::byte* target)
@@ -595,13 +788,15 @@ void GarbageCollector::store_pointer(std::byte* address, std::byte* value, bool 
 	if (previous == value)
 		return;
 
+	// the slot is written before the old value is released: a release can free the
+	// object on the spot now, and nothing may still point at it when that happens
 	if (counted)
-	{
 		retain(value);
-		release(previous);
-	}
 
 	std::memcpy(address, &value, sizeof(std::byte*));
+
+	if (counted)
+		release(previous);
 }
 
 void GarbageCollector::copy_payload(std::byte* destination, std::byte* source, const TypeShape* shape, bool counted)
@@ -609,15 +804,27 @@ void GarbageCollector::copy_payload(std::byte* destination, std::byte* source, c
 	if (destination == nullptr || source == nullptr || shape == nullptr || destination == source)
 		return;
 
-	// release what the destination held, copy the body, count what it holds now;
-	// the destination's header, and with it its memory state, is never written
+	// what the destination held is captured first, then the source's slots are counted,
+	// then the body is copied, and only then are the old values released: a release can
+	// now free an object on the spot, and the destination must not still point at it
+	// a copied body rarely holds more than a couple of references, so the old values
+	// stay in an inline buffer
+	gmt::small_vector<std::byte*, 8> previous;
 	if (counted)
-		for_each_reference_slot(shape, destination, [this](std::byte* child) { release(child); });
+	{
+		for_each_reference_slot(shape, destination, [&previous](std::byte* child)
+		{
+			if (child != nullptr)
+				previous.push_back(child);
+		});
+
+		for_each_reference_slot(shape, source, [this](std::byte* child) { retain(child); });
+	}
 
 	std::memcpy(destination, source, shape->get_size());
 
-	if (counted)
-		for_each_reference_slot(shape, destination, [this](std::byte* child) { retain(child); });
+	for (std::size_t i = 0; i < previous.size(); ++i)
+		release(previous[i]);
 
 	// a copied weak field observes the same target from its new address
 	for (std::size_t i = 0; i < shape->get_slot_count(); ++i)
@@ -659,49 +866,11 @@ void GarbageCollector::mark_stack_value(std::byte* payload)
 
 void GarbageCollector::mark_roots()
 {
-	for (CallStackFrame* frame = m_frameHead; frame != nullptr; frame = frame->get_active_next())
-	{
-		// only the frame's own slots are roots: they hold the objects the running
-		// code reaches without a heap field in between
-		frame->for_each_local([this](ObjectInstance value) { mark_stack_value(value.get_memory()); });
+	RootBuffer roots;
+	collect_root_payloads(roots);
 
-		frame->for_each_live_entry([this](const FrameEntryView& view)
-		{
-			if (view.isReferenceStorage)
-			{
-				std::byte* pointer = nullptr;
-				std::memcpy(&pointer, view.payloadAddress, sizeof(std::byte*));
-				mark_stack_value(pointer);
-				return;
-			}
-
-			// an inline entry is the object itself and carries its own header
-			mark_stack_value(view.payloadAddress);
-		});
-
-		mark_stack_value(frame->get_return_entry());
-		mark_stack_value(frame->get_return_slot().get_memory());
-		mark_stack_value(frame->get_current_exception().get_memory());
-	}
-
-	for (const auto& [key, storage] : m_statics)
-	{
-		if (storage.shape == nullptr)
-			continue;
-
-		std::byte* pointer = nullptr;
-		std::memcpy(&pointer, storage.storage, sizeof(std::byte*));
-		mark_stack_value(pointer);
-	}
-
-	for (const auto& [key, instance] : m_internedStrings)
-		mark_stack_value(instance.get_memory());
-
-	for (const ObjectInstance& pinned : m_pinned)
-		mark_stack_value(pinned.get_memory());
-
-	for (const ObjectInstance& root : m_roots)
-		mark_stack_value(root.get_memory());
+	for (std::size_t i = 0; i < roots.size(); ++i)
+		mark_stack_value(roots[i]);
 }
 
 void GarbageCollector::clear_marks()
@@ -742,10 +911,10 @@ void GarbageCollector::destroy_object(std::byte* payload)
 		}
 	}
 
-	if (m_liveObjects > 0)
-		--m_liveObjects;
+	if (m_stats.liveObjects > 0)
+		--m_stats.liveObjects;
 
-	m_liveBytes = totalBytes <= m_liveBytes ? m_liveBytes - totalBytes : 0;
+	m_stats.liveBytes = totalBytes <= m_stats.liveBytes ? m_stats.liveBytes - totalBytes : 0;
 
 	m_slab.deallocate(reinterpret_cast<std::byte*>(header), totalBytes);
 }
@@ -762,7 +931,7 @@ void GarbageCollector::reconcile()
 		return;
 
 	m_reconciling = true;
-	++m_totalCollections;
+	++m_stats.totalCollections;
 
 	mark_roots();
 
@@ -811,17 +980,27 @@ void GarbageCollector::reconcile()
 	m_zeroCountTable.resize(write);
 
 	// the objects born during this pass graduate to free candidates: they survived a
-	// full pass, so anything that was going to store them had the chance to
+	// full pass, so anything that was going to store them had the chance to. One that
+	// an eager release already queued keeps its entry
 	for (std::byte* payload : m_youngTable)
+	{
+		ObjectHeader* header = header_of(payload);
+		header->clear_young();
+
+		if (header->is_listed_in_zct())
+			continue;
+
+		header->control |= ObjectHeader::LISTED_IN_ZCT;
 		m_zeroCountTable.push_back(payload);
+	}
 
 	m_youngTable.clear();
 	clear_marks();
 
-	m_liveObjectsAtReconcile = m_liveObjects;
-	m_liveBytesAtReconcile = m_liveBytes;
-	m_allocationsSinceReconcile = 0;
-	m_bytesSinceReconcile = 0;
+	m_schedule.liveObjectsAtReconcile = m_stats.liveObjects;
+	m_schedule.liveBytesAtReconcile = m_stats.liveBytes;
+	m_schedule.allocationsSinceReconcile = 0;
+	m_schedule.bytesSinceReconcile = 0;
 
 	// the walk is over, so a drop may allocate and store freely; m_reconciling stays
 	// set, which turns such a collection request into a no-op instead of a nested pass
@@ -846,6 +1025,7 @@ void GarbageCollector::terminate()
 	m_youngTable.clear();
 	m_markedHeap.clear();
 	m_markedStack.clear();
+	m_eager.clear();
 
 	m_slab.release_all();
 
@@ -858,29 +1038,29 @@ void GarbageCollector::terminate()
 	m_internedStrings.clear();
 	m_pinned.clear();
 	m_roots.clear();
-	m_liveObjects = 0;
-	m_liveBytes = 0;
+	m_stats.liveObjects = 0;
+	m_stats.liveBytes = 0;
 	m_frameHead = nullptr;
 }
 
 std::size_t GarbageCollector::get_instance_count() const
 {
-	return m_liveObjects;
+	return m_stats.liveObjects;
 }
 
 std::size_t GarbageCollector::get_total_allocations() const
 {
-	return m_totalAllocations;
+	return m_stats.totalAllocations;
 }
 
 std::size_t GarbageCollector::get_total_allocated_bytes() const
 {
-	return m_totalAllocatedBytes;
+	return m_stats.totalAllocatedBytes;
 }
 
 std::size_t GarbageCollector::get_total_collections() const
 {
-	return m_totalCollections;
+	return m_stats.totalCollections;
 }
 
 std::size_t GarbageCollector::get_zero_count_size() const
@@ -890,5 +1070,5 @@ std::size_t GarbageCollector::get_zero_count_size() const
 
 std::size_t GarbageCollector::get_live_object_bytes() const
 {
-	return m_liveBytes;
+	return m_stats.liveBytes;
 }

@@ -918,7 +918,7 @@ void ByteCodeEmitter::emit_identifier_load(const SyntaxNode* node, const Express
 
 			if (field->get_linking() == LINK_STATIC)
 			{
-				m_encoder.emit_load_static_field(field);
+				m_encoder.emit_load_static_field(field, shape_of(field->get_return_type()));
 				eval_push_type(field->get_return_type());
 				return;
 			}
@@ -1338,7 +1338,7 @@ void ByteCodeEmitter::visit_invokation_expression(const InvokationExpressionSynt
 		FieldSymbol* field = static_cast<FieldSymbol*>(bound);
 		if (field->get_linking() == LINK_STATIC)
 		{
-			m_encoder.emit_load_static_field(field);
+			m_encoder.emit_load_static_field(field, shape_of(field->get_return_type()));
 			eval_push(sizeof(void*));
 		}
 		else

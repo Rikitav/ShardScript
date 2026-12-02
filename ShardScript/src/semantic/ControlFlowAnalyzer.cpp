@@ -831,6 +831,16 @@ void ControlFlowAnalyzer::analyze_variable_statement(const VariableStatementSynt
 	if ((node->get_expression() == nullptr))
 		return;
 
+	// TODO(warning): report a locally stored value that owns something and is never
+	// released. The shape of the check: the variable's type declares a `drop` or
+	// implements IDisposable, the initializer creates the value here (not borrowed
+	// from a parameter or a field), nothing defers it (`defer v: T`, a scope drop, a
+	// `using`-style release), and it never escapes the frame. None of those four is
+	// visible from this pass alone: the "does not escape" half is the placement
+	// analyzer's verdict, which runs after semantics. Options are a warning pass over
+	// the emitted placement verdicts, or recording the escape contract on the symbol
+	// here and deciding in report_effect_diagnostics. Until it exists, such a value is
+	// reclaimed silently and its drop only runs because the collector finalizes it.
 	analyze_expression_for_use(node->get_expression());
 	mark_assigned(variable);
 }

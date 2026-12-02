@@ -21,17 +21,18 @@ namespace shard
 		std::uint32_t control = 0;
 		std::uint32_t payloadBytes = 0;
 
-		// bits 0..27 count the incoming references held by fields of heap objects;
-		// only a heap-to-object store changes them, a stack slot never does
-		static constexpr std::uint32_t REFERENCE_COUNT_MASK = 0x0FFFFFFFu;
-		static constexpr std::uint32_t FINALIZED = 1u << 28;			// the type's drop already ran, so it never runs twice
-		static constexpr std::uint32_t MARKED = 1u << 29;			// reachable from a frame slot; lives only inside a ZCT pass
-		static constexpr std::uint32_t LISTED_IN_ZCT = 1u << 30;	// already queued, so a second drop to zero cannot duplicate it
-		static constexpr std::uint32_t STACK_PINNED = 1u << 31;	// frame-resident or eval entry: never counted, never freed
-
-		// eval entries only: the payload holds a reference to the value rather than
-		// the value itself. Pinned objects carry no counts, so the bit is free here
-		static constexpr std::uint32_t ENTRY_TAG = 1u << 28;
+		// The control word has four partitions: a count, five state bits, and two
+		// spare. The count keeps 24 bits because a single object cannot have more
+		// than that many live referrers in this runtime, and the state bits below
+		// are what the collector needs to tell one storage state from another.
+		static constexpr std::uint32_t REFERENCE_COUNT_MASK = 0x00FFFFFFu;	// bits 0..23
+		static constexpr std::uint32_t YOUNG = 1u << 24;			// listed in the young table: freed by the pass that graduates it, never before
+		static constexpr std::uint32_t LISTED_IN_ZCT = 1u << 25;	// queued for a pass, so a second drop to zero cannot duplicate it
+		static constexpr std::uint32_t FINALIZED = 1u << 26;		// the type's drop already ran, so it never runs twice
+		static constexpr std::uint32_t MARKED = 1u << 27;			// reachable from a root; lives only inside a walk
+		static constexpr std::uint32_t ENTRY_TAG = 1u << 28;		// eval entries only: the payload holds a reference to the value rather than the value itself
+		static constexpr std::uint32_t STACK_PINNED = 1u << 29;	// frame-resident or eval entry: never counted, never freed
+		// bits 30..31 are spare
 
 		static constexpr bool is_finalized(std::uint32_t control)
 		{
@@ -51,6 +52,11 @@ namespace shard
 		static constexpr bool is_listed(std::uint32_t control)
 		{
 			return (control & LISTED_IN_ZCT) != 0;
+		}
+
+		static constexpr bool is_young(std::uint32_t control)
+		{
+			return (control & YOUNG) != 0;
 		}
 
 		static constexpr bool is_stack_pinned(std::uint32_t control)
@@ -76,6 +82,21 @@ namespace shard
 		bool is_listed_in_zct() const
 		{
 			return is_listed(control);
+		}
+
+		bool is_young() const
+		{
+			return shard::ObjectHeader::is_young(control);
+		}
+
+		void set_young()
+		{
+			control |= YOUNG;
+		}
+
+		void clear_young()
+		{
+			control &= ~YOUNG;
 		}
 
 		bool is_finalized() const

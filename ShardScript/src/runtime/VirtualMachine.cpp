@@ -1521,9 +1521,16 @@ void VirtualMachine::process_code(CallStackFrame* frame, ByteCodeDecoder& decode
 		case OpCode::LOADSTATICFIELD:
 		{
 			FieldSymbol* field = decoder.absorb_field_symbol();
-			ObjectInstance storage = m_collector.get_static_storage(field);
+			const TypeShape* shape = decoder.absorb_shape_operand();
+			ObjectInstance storage = m_collector.get_static_storage(field, shape);
 
-			const TypeShape* shape = storage.get_shape();
+			if (storage.get_memory() == nullptr)
+			{
+				std::byte* none = nullptr;
+				frame->push_entry(shape, true, &none, sizeof(std::byte*));
+				break;
+			}
+
 			push_instance(frame, read_pointer_slot(m_collector, shape, storage.get_memory()));
 			break;
 		}
@@ -1531,10 +1538,13 @@ void VirtualMachine::process_code(CallStackFrame* frame, ByteCodeDecoder& decode
 		case OpCode::STORESTATICFIELD:
 		{
 			FieldSymbol* field = decoder.absorb_field_symbol();
+			const TypeShape* shape = decoder.absorb_shape_operand();
 			ObjectInstance value = frame->pop_entry();
-			ObjectInstance storage = m_collector.get_static_storage(field);
+			ObjectInstance storage = m_collector.get_static_storage(field, shape);
 
-			const TypeShape* shape = storage.get_shape();
+			if (storage.get_memory() == nullptr)
+				break;
+
 			write_pointer_slot(m_collector, shape, storage.get_memory(), value, false);
 			break;
 		}

@@ -170,7 +170,7 @@ void ByteCodeEmitter::emit_assignment(const BinaryExpressionSyntax* node)
 			emit_converted(node->get_right());
 			m_encoder.emit_duplicate();
 			eval_push(sizeof(void*));
-			m_encoder.emit_store_static_field(field);
+			m_encoder.emit_store_static_field(field, shape_of(field->get_return_type()));
 			eval_pop();
 			return;
 		}
@@ -323,7 +323,7 @@ void ByteCodeEmitter::emit_compound_assignment(const BinaryExpressionSyntax* nod
 		FieldSymbol* field = static_cast<FieldSymbol*>(bound);
 		if (field->get_linking() == LINK_STATIC)
 		{
-			m_encoder.emit_load_static_field(field);
+			m_encoder.emit_load_static_field(field, shape_of(field->get_return_type()));
 			eval_push(sizeof(void*));
 
 			emit_converted(node->get_right());
@@ -332,7 +332,7 @@ void ByteCodeEmitter::emit_compound_assignment(const BinaryExpressionSyntax* nod
 
 			m_encoder.emit_duplicate();
 			eval_push(sizeof(void*));
-			m_encoder.emit_store_static_field(field);
+			m_encoder.emit_store_static_field(field, shape_of(field->get_return_type()));
 			eval_pop();
 			return;
 		}

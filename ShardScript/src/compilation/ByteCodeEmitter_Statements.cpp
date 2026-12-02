@@ -1010,9 +1010,17 @@ MethodSymbol* ByteCodeEmitter::resolve_dispose_method(StructSymbol* type)
 	SymbolTable& table = get_symbol_table();
 	InterfaceSymbol* disposable = static_cast<InterfaceSymbol*>(table.get_standard_type(StandardTypes::IDisposable));
 	MethodSymbol* interfaceDispose = static_cast<MethodSymbol*>(table.get_standard_type(StandardTypes::IDisposable_Dispose));
-	
+
 	if ((type == nullptr) || (disposable == nullptr) || (interfaceDispose == nullptr))
 		return nullptr;
+
+	// a nullable slot holds the value's payload behind a null test the defer emits
+	while (type->get_kind() == SyntaxKind::NullableType)
+	{
+		type = static_cast<NullableTypeSymbol*>(type)->get_underlaying_type();
+		if (type == nullptr)
+			return nullptr;
+	}
 
 	// an interface-typed slot has no concrete implementation to name: the call has to be dispatched through the vtable
 	if ((type == disposable) || (type->get_kind() == SyntaxKind::InterfaceDeclaration))
@@ -1090,8 +1098,44 @@ void ByteCodeEmitter::visit_defer_variable(const DeferVariableSyntax* node)
 	}
 	else
 	{
-		emit_call_method(dispose);
-		eval_pop();
+		// only a non-null value owns anything: probing with a duplicate leaves the
+		// value in place to serve as the receiver
+		const bool nullable = symbol->get_type()->get_kind() == SyntaxKind::NullableType;
+		std::int32_t entryDepth = m_evalDepth;
+
+		if (nullable)
+		{
+			m_encoder.emit_duplicate();
+			eval_push(sizeof(void*));
+
+			std::size_t nullAt = mark_position();
+			m_encoder.emit_branch_null(0);
+			eval_pop();
+
+			// the same retype emit_receiver applies to a nullable receiver
+			m_encoder.emit_assert_nonnull();
+			eval_pop();
+			eval_push_type(owner_type_of(dispose));
+
+			emit_call_method(dispose);
+			eval_pop();
+
+			std::size_t endAt = mark_position();
+			m_encoder.emit_jump(0);
+
+			// the null path still holds the value it loaded, and owns nothing
+			patch_jump(nullAt);
+			m_evalDepth = entryDepth;
+			m_encoder.emit_pop();
+			eval_pop();
+
+			patch_jump(endAt);
+		}
+		else
+		{
+			emit_call_method(dispose);
+			eval_pop();
+		}
 	}
 
 	m_encoder.emit_defer_break();

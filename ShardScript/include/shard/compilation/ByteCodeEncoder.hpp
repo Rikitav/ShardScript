@@ -20,6 +20,9 @@
 
 namespace shard
 {
+	class TypeShape;
+
+
 	class SHARD_API ByteCodeEncoder
 	{
 		VirtualProgramImage& m_image;
@@ -118,8 +121,10 @@ namespace shard
 		void emit_store_array_element();
 		void emit_array_length();
 
-		void emit_load_static_field(FieldSymbol* field);
-		void emit_store_static_field(FieldSymbol* field);
+		// the shape travels with the field: a static is stored under both, and resolving it
+		// at the access site would put a cache probe on every load and store
+		void emit_load_static_field(FieldSymbol* field, const TypeShape* shape);
+		void emit_store_static_field(FieldSymbol* field, const TypeShape* shape);
 
 		void emit_is_not_null();
 		void emit_assert_nonnull();

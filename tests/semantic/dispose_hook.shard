@@ -59,6 +59,13 @@ struct Holder
     public Slot: Resource?;
 }
 
+// a nullable slot owns whatever it holds, and a null one owns nothing
+func ScopedNullable(value: Resource?) -> void
+{
+    defer scoped: Resource? = value;
+    println("nullable body");
+}
+
 public static func Main() -> void
 {
     // released exactly once, when Scoped returns
@@ -78,6 +85,13 @@ public static func Main() -> void
     {
         println("caught");
     }
+    println(Resource.Released);
+
+    // a nullable defer releases a value it holds and skips a null one
+    ScopedNullable(new Resource(11));
+    println(Resource.Released);
+
+    ScopedNullable(null);
     println(Resource.Released);
 
     // a dropped reference is reclaimed but never disposed: no scope owns it

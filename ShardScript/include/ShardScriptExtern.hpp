@@ -1802,7 +1802,7 @@ extern "C"
 	SHARD_API shard_status_t shard_ByteCodeEncoder_emit_load_field(shard_ByteCodeEncoder_t self, std::uint32_t p0);
 	SHARD_API shard_status_t shard_ByteCodeEncoder_emit_load_local(shard_ByteCodeEncoder_t self, std::uint16_t p0);
 	SHARD_API shard_status_t shard_ByteCodeEncoder_emit_load_slot_addr(shard_ByteCodeEncoder_t self, std::uint16_t p0);
-	SHARD_API shard_status_t shard_ByteCodeEncoder_emit_load_static_field(shard_ByteCodeEncoder_t self, const void* p0);
+	SHARD_API shard_status_t shard_ByteCodeEncoder_emit_load_static_field(shard_ByteCodeEncoder_t self, const void* p0, const void* p1);
 	SHARD_API shard_status_t shard_ByteCodeEncoder_emit_load_type_argument(shard_ByteCodeEncoder_t self, std::uint16_t p0, const void* p1);
 	SHARD_API shard_status_t shard_ByteCodeEncoder_emit_logical_and(shard_ByteCodeEncoder_t self);
 	SHARD_API shard_status_t shard_ByteCodeEncoder_emit_logical_not(shard_ByteCodeEncoder_t self);
@@ -1829,7 +1829,7 @@ extern "C"
 	SHARD_API shard_status_t shard_ByteCodeEncoder_emit_store_current_exception(shard_ByteCodeEncoder_t self);
 	SHARD_API shard_status_t shard_ByteCodeEncoder_emit_store_field(shard_ByteCodeEncoder_t self, std::uint32_t p0);
 	SHARD_API shard_status_t shard_ByteCodeEncoder_emit_store_local(shard_ByteCodeEncoder_t self, std::uint16_t p0);
-	SHARD_API shard_status_t shard_ByteCodeEncoder_emit_store_static_field(shard_ByteCodeEncoder_t self, const void* p0);
+	SHARD_API shard_status_t shard_ByteCodeEncoder_emit_store_static_field(shard_ByteCodeEncoder_t self, const void* p0, const void* p1);
 	SHARD_API shard_status_t shard_ByteCodeEncoder_emit_throw(shard_ByteCodeEncoder_t self);
 	SHARD_API shard_status_t shard_ByteCodeEncoder_paste_data(void* p0, std::size_t p1, const void* p2, std::size_t p3);
 	SHARD_API int shard_OpCode(int value);
@@ -1906,7 +1906,7 @@ extern "C"
 	SHARD_API shard_status_t shard_GarbageCollector_collect(shard_GarbageCollector_t self);
 	SHARD_API shard_GarbageCollector_GcHeader_t shard_GarbageCollector_get_header(unsigned char* p0);
 	SHARD_API std::size_t shard_GarbageCollector_get_instance_count(shard_GarbageCollector_t self);
-	SHARD_API shard_status_t shard_GarbageCollector_get_static_storage(shard_GarbageCollector_t self, const void* p0, shard_ObjectInstance_t* out_value);
+	SHARD_API shard_status_t shard_GarbageCollector_get_static_storage(shard_GarbageCollector_t self, const void* p0, const void* p1, shard_ObjectInstance_t* out_value);
 	SHARD_API std::size_t shard_GarbageCollector_get_total_allocated_bytes(shard_GarbageCollector_t self);
 	SHARD_API std::size_t shard_GarbageCollector_get_total_allocations(shard_GarbageCollector_t self);
 	SHARD_API std::size_t shard_GarbageCollector_get_total_collections(shard_GarbageCollector_t self);

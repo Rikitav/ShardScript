@@ -129,6 +129,11 @@ FieldSymbol* ByteCodeDecoder::absorb_field_symbol()
 	return resolve_as<FieldSymbol>(offset, SyntaxKind::FieldDeclaration);
 }
 
+const TypeShape* ByteCodeDecoder::absorb_shape_operand()
+{
+	return reinterpret_cast<const TypeShape*>(absorb_value<std::size_t>());
+}
+
 ArrayTypeSymbol* ByteCodeDecoder::absorb_array_symbol()
 {
 	const std::size_t offset = absorb_value<std::size_t>();

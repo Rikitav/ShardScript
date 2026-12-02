@@ -467,16 +467,18 @@ void ByteCodeEncoder::emit_array_length()
 	append_data_value(m_image.get_text_section(), OpCode::ARRAYLENGTH);
 }
 
-void ByteCodeEncoder::emit_load_static_field(FieldSymbol* field)
+void ByteCodeEncoder::emit_load_static_field(FieldSymbol* field, const TypeShape* shape)
 {
 	append_data_value(m_image.get_text_section(), OpCode::LOADSTATICFIELD);
 	append_symbol_operand(m_image.get_text_section(), field);
+	append_symbol_operand(m_image.get_text_section(), shape);
 }
 
-void ByteCodeEncoder::emit_store_static_field(FieldSymbol* field)
+void ByteCodeEncoder::emit_store_static_field(FieldSymbol* field, const TypeShape* shape)
 {
 	append_data_value(m_image.get_text_section(), OpCode::STORESTATICFIELD);
 	append_symbol_operand(m_image.get_text_section(), field);
+	append_symbol_operand(m_image.get_text_section(), shape);
 }
 
 void ByteCodeEncoder::emit_is_not_null()
