@@ -44,13 +44,19 @@ namespace
 		}
 	}
 
+	// Pairs with shard_make_new and shard_box_value: those place the object inside a block from
+	// gmt::mem_alloc, so the release runs the destructor and hands the block back to the same
+	// allocator. `delete` sends a mimalloc block to the CRT heap and takes the process with it.
 	template <class T>
 	inline void shard_release(T* value)
 	{
+		if (value == nullptr)
+			return;
+
 		if constexpr (std::is_destructible_v<T>)
-		{
-			delete value;
-		}
+			value->~T();
+
+		gmt::mem_free(value);
 	}
 }
 
