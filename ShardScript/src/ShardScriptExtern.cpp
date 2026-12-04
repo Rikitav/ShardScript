@@ -3,6 +3,8 @@
 
 #include <exception>
 #include <new>
+#include <filesystem>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -66,6 +68,17 @@ namespace
 		}
 
 		gmt::mem_free(value);
+	}
+
+	// An object the engine built with new belongs to whoever it was handed to, and
+	// new/delete is the pair that owns it: gmt::mem_free is the wrong allocator here.
+	template <class T>
+	inline void shard_delete(T* value)
+	{
+		if (value)
+		{
+			delete value;
+		}
 	}
 }
 
@@ -541,12 +554,16 @@ extern "C"
 		}
 	}
 
-	SHARD_API void* gmt_ansi_to_wide(const char* narrow)
+	SHARD_API wchar_t* gmt_ansi_to_wide(const char* narrow)
 	{
 	try
 	{
 		auto result = gmt::ansi_to_wide(std::string_view(narrow ? narrow : ""));
-		return static_cast<void*>(shard_box_value<std::basic_string<wchar_t, std::char_traits<wchar_t>, gmt::allocator<wchar_t>>>(std::move(result)));
+		std::wstring_view view(result);
+		auto* buffer = new wchar_t[view.size() + 1];
+		view.copy(buffer, view.size());
+		buffer[view.size()] = L'\0';
+		return buffer;
 	}
 	catch (...)
 	{
@@ -754,12 +771,16 @@ extern "C"
 	}
 	}
 
-	SHARD_API void* gmt_utf16_to_wide(const void* ptr)
+	SHARD_API wchar_t* gmt_utf16_to_wide(const void* ptr)
 	{
 	try
 	{
 		auto result = gmt::utf16_to_wide(ptr);
-		return static_cast<void*>(shard_box_value<std::basic_string<wchar_t, std::char_traits<wchar_t>, gmt::allocator<wchar_t>>>(std::move(result)));
+		std::wstring_view view(result);
+		auto* buffer = new wchar_t[view.size() + 1];
+		view.copy(buffer, view.size());
+		buffer[view.size()] = L'\0';
+		return buffer;
 	}
 	catch (...)
 	{
@@ -767,12 +788,16 @@ extern "C"
 	}
 	}
 
-	SHARD_API void* gmt_utf8_to_wide(const char* narrow)
+	SHARD_API wchar_t* gmt_utf8_to_wide(const char* narrow)
 	{
 	try
 	{
 		auto result = gmt::utf8_to_wide(std::string_view(narrow ? narrow : ""));
-		return static_cast<void*>(shard_box_value<std::basic_string<wchar_t, std::char_traits<wchar_t>, gmt::allocator<wchar_t>>>(std::move(result)));
+		std::wstring_view view(result);
+		auto* buffer = new wchar_t[view.size() + 1];
+		view.copy(buffer, view.size());
+		buffer[view.size()] = L'\0';
+		return buffer;
 	}
 	catch (...)
 	{
@@ -780,12 +805,16 @@ extern "C"
 	}
 	}
 
-	SHARD_API void* gmt_wide_to_ansi(const wchar_t* wstr)
+	SHARD_API char* gmt_wide_to_ansi(const wchar_t* wstr)
 	{
 	try
 	{
 		auto result = gmt::wide_to_ansi(std::wstring_view(wstr ? wstr : L""));
-		return static_cast<void*>(shard_box_value<std::basic_string<char, std::char_traits<char>, gmt::allocator<char>>>(std::move(result)));
+		std::string_view view(result);
+		auto* buffer = new char[view.size() + 1];
+		view.copy(buffer, view.size());
+		buffer[view.size()] = '\0';
+		return buffer;
 	}
 	catch (...)
 	{
@@ -793,12 +822,16 @@ extern "C"
 	}
 	}
 
-	SHARD_API void* gmt_wide_to_narrow(const wchar_t* wstr)
+	SHARD_API char* gmt_wide_to_narrow(const wchar_t* wstr)
 	{
 	try
 	{
 		auto result = gmt::wide_to_narrow(std::wstring_view(wstr ? wstr : L""));
-		return static_cast<void*>(shard_box_value<std::basic_string<char, std::char_traits<char>, gmt::allocator<char>>>(std::move(result)));
+		std::string_view view(result);
+		auto* buffer = new char[view.size() + 1];
+		view.copy(buffer, view.size());
+		buffer[view.size()] = '\0';
+		return buffer;
 	}
 	catch (...)
 	{
@@ -806,12 +839,16 @@ extern "C"
 	}
 	}
 
-	SHARD_API void* gmt_wide_to_utf8(const wchar_t* wstr)
+	SHARD_API char* gmt_wide_to_utf8(const wchar_t* wstr)
 	{
 	try
 	{
 		auto result = gmt::wide_to_utf8(std::wstring_view(wstr ? wstr : L""));
-		return static_cast<void*>(shard_box_value<std::basic_string<char, std::char_traits<char>, gmt::allocator<char>>>(std::move(result)));
+		std::string_view view(result);
+		auto* buffer = new char[view.size() + 1];
+		view.copy(buffer, view.size());
+		buffer[view.size()] = '\0';
+		return buffer;
 	}
 	catch (...)
 	{
@@ -822,7 +859,7 @@ extern "C"
 	// ----------------------------------------------------------------------
 	// core / platform
 	// ----------------------------------------------------------------------
-	SHARD_API shard_status_t shard_ApplicationDomain_ApplicationDomain_create(void* program, const void* state, shard_ApplicationDomain_t* out_handle)
+	SHARD_API shard_status_t shard_ApplicationDomain_ApplicationDomain_create(shard_VirtualProgramImage_t program, const void* state, shard_ApplicationDomain_t* out_handle)
 	{
 	if (!out_handle)
 	{
@@ -831,7 +868,7 @@ extern "C"
 	*out_handle = nullptr;
 	try
 	{
-		auto* value = shard_make_new<shard::ApplicationDomain>(std::move(*static_cast<std::unique_ptr<shard::VirtualProgramImage, gmt::object_deleter<shard::VirtualProgramImage>>*>(program)), *static_cast<const std::shared_ptr<shard::CompilationState>*>(state));
+		auto* value = shard_make_new<shard::ApplicationDomain>(std::unique_ptr<shard::VirtualProgramImage>(static_cast<shard::VirtualProgramImage*>(program)), *static_cast<const std::shared_ptr<shard::CompilationState>*>(state));
 		if (!value)
 		{
 			return SHARD_STATUS_ERROR_UNSUPPORTED;
@@ -1178,52 +1215,21 @@ extern "C"
 	}
 	}
 
-	SHARD_API shard_status_t shard_CompilationContext_compile(shard_CompilationContext_t self, void** out_value)
+	SHARD_API shard_ApplicationDomain_t shard_CompilationContext_compile(shard_CompilationContext_t self)
 	{
 	if (!self)
 	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
+		return nullptr;
 	}
-	if (!out_value)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	*out_value = nullptr;
 	try
 	{
 		auto result = self->compile();
-		auto* boxed = shard_box_value<shard::ApplicationDomain>(std::move(result));
-		if (!boxed)
-		{
-			return SHARD_STATUS_ERROR_UNSUPPORTED;
-		}
-		*out_value = boxed;
-		return SHARD_STATUS_OK;
+		return result.release();
 	}
-		catch (const std::invalid_argument&)
-		{
-			return SHARD_STATUS_ERROR_INVALID_ARGUMENT;
-		}
-		catch (const std::out_of_range&)
-		{
-			return SHARD_STATUS_ERROR_INDEX_OUT_OF_BOUNDS;
-		}
-		catch (const std::length_error&)
-		{
-			return SHARD_STATUS_ERROR_LENGTH_EXCEEDED;
-		}
-		catch (const std::bad_alloc&)
-		{
-			return SHARD_STATUS_ERROR_OUT_OF_MEMORY;
-		}
-		catch (const std::exception&)
-		{
-			return SHARD_STATUS_ERROR_EXECUTION_FAILED;
-		}
-		catch (...)
-		{
-			return SHARD_STATUS_ERROR_UNHANDLED_EXCEPTION;
-		}
+	catch (...)
+	{
+		return nullptr;
+	}
 	}
 
 	SHARD_API int shard_CompilationContext_emit_program(shard_CompilationContext_t self)
@@ -1736,26 +1742,26 @@ extern "C"
 	}
 	}
 
-	SHARD_API shard_status_t shard_FileReader_get_name(shard_FileReader_t self, void** out_value)
+	SHARD_API shard_status_t shard_FileReader_get_name(shard_FileReader_t self, wchar_t* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
-	if (!out_value)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	*out_value = nullptr;
 	try
 	{
 		auto result = self->get_name();
-		auto* boxed = shard_box_value<std::basic_string<wchar_t, std::char_traits<wchar_t>, gmt::allocator<wchar_t>>>(std::move(result));
-		if (!boxed)
+		std::wstring_view view(result);
+		if (out_len)
 		{
-			return SHARD_STATUS_ERROR_UNSUPPORTED;
+			*out_len = view.size();
 		}
-		*out_value = boxed;
+		if (buffer && buffer_len > 0)
+		{
+			const std::size_t count = view.size() < buffer_len - 1 ? view.size() : buffer_len - 1;
+			view.copy(buffer, count);
+			buffer[count] = L'\0';
+		}
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -3499,26 +3505,26 @@ extern "C"
 	}
 	}
 
-	SHARD_API shard_status_t shard_SourceTextProvider_get_name(shard_SourceTextProvider_t self, void** out_value)
+	SHARD_API shard_status_t shard_SourceTextProvider_get_name(shard_SourceTextProvider_t self, wchar_t* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
-	if (!out_value)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	*out_value = nullptr;
 	try
 	{
 		auto result = self->get_name();
-		auto* boxed = shard_box_value<std::basic_string<wchar_t, std::char_traits<wchar_t>, gmt::allocator<wchar_t>>>(std::move(result));
-		if (!boxed)
+		std::wstring_view view(result);
+		if (out_len)
 		{
-			return SHARD_STATUS_ERROR_UNSUPPORTED;
+			*out_len = view.size();
 		}
-		*out_value = boxed;
+		if (buffer && buffer_len > 0)
+		{
+			const std::size_t count = view.size() < buffer_len - 1 ? view.size() : buffer_len - 1;
+			view.copy(buffer, count);
+			buffer[count] = L'\0';
+		}
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -3725,26 +3731,26 @@ extern "C"
 	}
 	}
 
-	SHARD_API shard_status_t shard_StringStreamReader_get_name(shard_StringStreamReader_t self, void** out_value)
+	SHARD_API shard_status_t shard_StringStreamReader_get_name(shard_StringStreamReader_t self, wchar_t* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
-	if (!out_value)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	*out_value = nullptr;
 	try
 	{
 		auto result = self->get_name();
-		auto* boxed = shard_box_value<std::basic_string<wchar_t, std::char_traits<wchar_t>, gmt::allocator<wchar_t>>>(std::move(result));
-		if (!boxed)
+		std::wstring_view view(result);
+		if (out_len)
 		{
-			return SHARD_STATUS_ERROR_UNSUPPORTED;
+			*out_len = view.size();
 		}
-		*out_value = boxed;
+		if (buffer && buffer_len > 0)
+		{
+			const std::size_t count = view.size() < buffer_len - 1 ? view.size() : buffer_len - 1;
+			view.copy(buffer, count);
+			buffer[count] = L'\0';
+		}
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -4954,26 +4960,27 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_ArgumentsListSyntax_get_arguments(shard_ArgumentsListSyntax_t self, void** out_value)
+	SHARD_API shard_status_t shard_ArgumentsListSyntax_get_arguments(shard_ArgumentsListSyntax_t self, shard_ArgumentSyntax_t* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
-	if (!out_value)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	*out_value = nullptr;
 	try
 	{
 		auto result = self->get_arguments();
-		auto* boxed = shard_box_value<std::span<shard::ArgumentSyntax *const>>(std::move(result));
-		if (!boxed)
+		if (out_len)
 		{
-			return SHARD_STATUS_ERROR_UNSUPPORTED;
+			*out_len = result.size();
 		}
-		*out_value = boxed;
+		if (buffer && buffer_len > 0)
+		{
+			const size_t count = result.size() < buffer_len ? result.size() : buffer_len;
+			for (size_t i = 0; i < count; ++i)
+			{
+				buffer[i] = static_cast<shard_ArgumentSyntax_t>(result[i]);
+			}
+		}
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -5146,7 +5153,7 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_ArgumentsListSyntax_set_arguments(shard_ArgumentsListSyntax_t self, const void* arguments)
+	SHARD_API shard_status_t shard_ArgumentsListSyntax_set_arguments(shard_ArgumentsListSyntax_t self, shard_ArgumentSyntax_t* arguments, size_t arguments_count)
 	{
 	if (!self)
 	{
@@ -5154,7 +5161,7 @@ extern "C"
 	}
 	try
 	{
-		self->set_arguments(*static_cast<const std::span<shard::ArgumentSyntax *>*>(arguments));
+		self->set_arguments(std::span<shard::ArgumentSyntax*>(arguments, arguments_count));
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -5496,26 +5503,26 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_ArrayTypeSyntax_get_qualifier(shard_ArrayTypeSyntax_t self, void** out_value)
+	SHARD_API shard_status_t shard_ArrayTypeSyntax_get_qualifier(shard_ArrayTypeSyntax_t self, wchar_t* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
-	if (!out_value)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	*out_value = nullptr;
 	try
 	{
 		auto result = self->get_qualifier();
-		auto* boxed = shard_box_value<std::basic_string<wchar_t, std::char_traits<wchar_t>, gmt::allocator<wchar_t>>>(std::move(result));
-		if (!boxed)
+		std::wstring_view view(result);
+		if (out_len)
 		{
-			return SHARD_STATUS_ERROR_UNSUPPORTED;
+			*out_len = view.size();
 		}
-		*out_value = boxed;
+		if (buffer && buffer_len > 0)
+		{
+			const std::size_t count = view.size() < buffer_len - 1 ? view.size() : buffer_len - 1;
+			view.copy(buffer, count);
+			buffer[count] = L'\0';
+		}
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -6702,26 +6709,27 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_AttributesListSyntax_get_attributes(shard_AttributesListSyntax_t self, void** out_value)
+	SHARD_API shard_status_t shard_AttributesListSyntax_get_attributes(shard_AttributesListSyntax_t self, shard_AttributeSyntax_t* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
-	if (!out_value)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	*out_value = nullptr;
 	try
 	{
 		auto result = self->get_attributes();
-		auto* boxed = shard_box_value<std::span<shard::AttributeSyntax *const>>(std::move(result));
-		if (!boxed)
+		if (out_len)
 		{
-			return SHARD_STATUS_ERROR_UNSUPPORTED;
+			*out_len = result.size();
 		}
-		*out_value = boxed;
+		if (buffer && buffer_len > 0)
+		{
+			const size_t count = result.size() < buffer_len ? result.size() : buffer_len;
+			for (size_t i = 0; i < count; ++i)
+			{
+				buffer[i] = static_cast<shard_AttributeSyntax_t>(result[i]);
+			}
+		}
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -6894,7 +6902,7 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_AttributesListSyntax_set_attributes(shard_AttributesListSyntax_t self, const void* attributes)
+	SHARD_API shard_status_t shard_AttributesListSyntax_set_attributes(shard_AttributesListSyntax_t self, shard_AttributeSyntax_t* attributes, size_t attributes_count)
 	{
 	if (!self)
 	{
@@ -6902,7 +6910,7 @@ extern "C"
 	}
 	try
 	{
-		self->set_attributes(*static_cast<const std::span<shard::AttributeSyntax *>*>(attributes));
+		self->set_attributes(std::span<shard::AttributeSyntax*>(attributes, attributes_count));
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -7430,26 +7438,27 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_BaseTypesListSyntax_get_types(shard_BaseTypesListSyntax_t self, void** out_value)
+	SHARD_API shard_status_t shard_BaseTypesListSyntax_get_types(shard_BaseTypesListSyntax_t self, shard_TypeSyntax_t* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
-	if (!out_value)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	*out_value = nullptr;
 	try
 	{
 		auto result = self->get_types();
-		auto* boxed = shard_box_value<std::span<shard::TypeSyntax *const>>(std::move(result));
-		if (!boxed)
+		if (out_len)
 		{
-			return SHARD_STATUS_ERROR_UNSUPPORTED;
+			*out_len = result.size();
 		}
-		*out_value = boxed;
+		if (buffer && buffer_len > 0)
+		{
+			const size_t count = result.size() < buffer_len ? result.size() : buffer_len;
+			for (size_t i = 0; i < count; ++i)
+			{
+				buffer[i] = static_cast<shard_TypeSyntax_t>(result[i]);
+			}
+		}
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -7478,7 +7487,7 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_BaseTypesListSyntax_set_types(shard_BaseTypesListSyntax_t self, const void* types)
+	SHARD_API shard_status_t shard_BaseTypesListSyntax_set_types(shard_BaseTypesListSyntax_t self, shard_TypeSyntax_t* types, size_t types_count)
 	{
 	if (!self)
 	{
@@ -7486,7 +7495,7 @@ extern "C"
 	}
 	try
 	{
-		self->set_types(*static_cast<const std::span<shard::TypeSyntax *>*>(types));
+		self->set_types(std::span<shard::TypeSyntax*>(types, types_count));
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -9388,26 +9397,27 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_CollectionExpressionSyntax_get_values(shard_CollectionExpressionSyntax_t self, void** out_value)
+	SHARD_API shard_status_t shard_CollectionExpressionSyntax_get_values(shard_CollectionExpressionSyntax_t self, shard_ExpressionSyntax_t* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
-	if (!out_value)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	*out_value = nullptr;
 	try
 	{
 		auto result = self->get_values();
-		auto* boxed = shard_box_value<std::span<shard::ExpressionSyntax *const>>(std::move(result));
-		if (!boxed)
+		if (out_len)
 		{
-			return SHARD_STATUS_ERROR_UNSUPPORTED;
+			*out_len = result.size();
 		}
-		*out_value = boxed;
+		if (buffer && buffer_len > 0)
+		{
+			const size_t count = result.size() < buffer_len ? result.size() : buffer_len;
+			for (size_t i = 0; i < count; ++i)
+			{
+				buffer[i] = static_cast<shard_ExpressionSyntax_t>(result[i]);
+			}
+		}
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -9510,7 +9520,7 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_CollectionExpressionSyntax_set_values(shard_CollectionExpressionSyntax_t self, const void* values)
+	SHARD_API shard_status_t shard_CollectionExpressionSyntax_set_values(shard_CollectionExpressionSyntax_t self, shard_ExpressionSyntax_t* values, size_t values_count)
 	{
 	if (!self)
 	{
@@ -9518,7 +9528,7 @@ extern "C"
 	}
 	try
 	{
-		self->set_values(*static_cast<const std::span<shard::ExpressionSyntax *>*>(values));
+		self->set_values(std::span<shard::ExpressionSyntax*>(values, values_count));
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -13538,26 +13548,27 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_EnumDeclarationSyntax_get_fields(shard_EnumDeclarationSyntax_t self, void** out_value)
+	SHARD_API shard_status_t shard_EnumDeclarationSyntax_get_fields(shard_EnumDeclarationSyntax_t self, shard_EnumFieldDeclarationSyntax_t* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
-	if (!out_value)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	*out_value = nullptr;
 	try
 	{
 		auto result = self->get_fields();
-		auto* boxed = shard_box_value<std::span<shard::EnumFieldDeclarationSyntax *const>>(std::move(result));
-		if (!boxed)
+		if (out_len)
 		{
-			return SHARD_STATUS_ERROR_UNSUPPORTED;
+			*out_len = result.size();
 		}
-		*out_value = boxed;
+		if (buffer && buffer_len > 0)
+		{
+			const size_t count = result.size() < buffer_len ? result.size() : buffer_len;
+			for (size_t i = 0; i < count; ++i)
+			{
+				buffer[i] = static_cast<shard_EnumFieldDeclarationSyntax_t>(result[i]);
+			}
+		}
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -13869,7 +13880,7 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_EnumDeclarationSyntax_set_fields(shard_EnumDeclarationSyntax_t self, const void* fields)
+	SHARD_API shard_status_t shard_EnumDeclarationSyntax_set_fields(shard_EnumDeclarationSyntax_t self, shard_EnumFieldDeclarationSyntax_t* fields, size_t fields_count)
 	{
 	if (!self)
 	{
@@ -13877,7 +13888,7 @@ extern "C"
 	}
 	try
 	{
-		self->set_fields(*static_cast<const std::span<shard::EnumFieldDeclarationSyntax *>*>(fields));
+		self->set_fields(std::span<shard::EnumFieldDeclarationSyntax*>(fields, fields_count));
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -16221,26 +16232,26 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_GenericTypeSyntax_get_qualifier(shard_GenericTypeSyntax_t self, void** out_value)
+	SHARD_API shard_status_t shard_GenericTypeSyntax_get_qualifier(shard_GenericTypeSyntax_t self, wchar_t* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
-	if (!out_value)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	*out_value = nullptr;
 	try
 	{
 		auto result = self->get_qualifier();
-		auto* boxed = shard_box_value<std::basic_string<wchar_t, std::char_traits<wchar_t>, gmt::allocator<wchar_t>>>(std::move(result));
-		if (!boxed)
+		std::wstring_view view(result);
+		if (out_len)
 		{
-			return SHARD_STATUS_ERROR_UNSUPPORTED;
+			*out_len = view.size();
 		}
-		*out_value = boxed;
+		if (buffer && buffer_len > 0)
+		{
+			const std::size_t count = view.size() < buffer_len - 1 ? view.size() : buffer_len - 1;
+			view.copy(buffer, count);
+			buffer[count] = L'\0';
+		}
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -16568,26 +16579,26 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_IdentifierNameTypeSyntax_get_qualifier(shard_IdentifierNameTypeSyntax_t self, void** out_value)
+	SHARD_API shard_status_t shard_IdentifierNameTypeSyntax_get_qualifier(shard_IdentifierNameTypeSyntax_t self, wchar_t* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
-	if (!out_value)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	*out_value = nullptr;
 	try
 	{
 		auto result = self->get_qualifier();
-		auto* boxed = shard_box_value<std::basic_string<wchar_t, std::char_traits<wchar_t>, gmt::allocator<wchar_t>>>(std::move(result));
-		if (!boxed)
+		std::wstring_view view(result);
+		if (out_len)
 		{
-			return SHARD_STATUS_ERROR_UNSUPPORTED;
+			*out_len = view.size();
 		}
-		*out_value = boxed;
+		if (buffer && buffer_len > 0)
+		{
+			const std::size_t count = view.size() < buffer_len - 1 ? view.size() : buffer_len - 1;
+			view.copy(buffer, count);
+			buffer[count] = L'\0';
+		}
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -20712,26 +20723,26 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_NamespaceDirectiveSyntax_get_qualifier_string(shard_NamespaceDirectiveSyntax_t self, void** out_value)
+	SHARD_API shard_status_t shard_NamespaceDirectiveSyntax_get_qualifier_string(shard_NamespaceDirectiveSyntax_t self, wchar_t* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
-	if (!out_value)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	*out_value = nullptr;
 	try
 	{
 		auto result = self->get_qualifier_string();
-		auto* boxed = shard_box_value<std::basic_string<wchar_t, std::char_traits<wchar_t>, gmt::allocator<wchar_t>>>(std::move(result));
-		if (!boxed)
+		std::wstring_view view(result);
+		if (out_len)
 		{
-			return SHARD_STATUS_ERROR_UNSUPPORTED;
+			*out_len = view.size();
 		}
-		*out_value = boxed;
+		if (buffer && buffer_len > 0)
+		{
+			const std::size_t count = view.size() < buffer_len - 1 ? view.size() : buffer_len - 1;
+			view.copy(buffer, count);
+			buffer[count] = L'\0';
+		}
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -21062,26 +21073,26 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_NullableTypeSyntax_get_qualifier(shard_NullableTypeSyntax_t self, void** out_value)
+	SHARD_API shard_status_t shard_NullableTypeSyntax_get_qualifier(shard_NullableTypeSyntax_t self, wchar_t* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
-	if (!out_value)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	*out_value = nullptr;
 	try
 	{
 		auto result = self->get_qualifier();
-		auto* boxed = shard_box_value<std::basic_string<wchar_t, std::char_traits<wchar_t>, gmt::allocator<wchar_t>>>(std::move(result));
-		if (!boxed)
+		std::wstring_view view(result);
+		if (out_len)
 		{
-			return SHARD_STATUS_ERROR_UNSUPPORTED;
+			*out_len = view.size();
 		}
-		*out_value = boxed;
+		if (buffer && buffer_len > 0)
+		{
+			const std::size_t count = view.size() < buffer_len - 1 ? view.size() : buffer_len - 1;
+			view.copy(buffer, count);
+			buffer[count] = L'\0';
+		}
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -22652,26 +22663,27 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_ParametersListSyntax_get_parameters(shard_ParametersListSyntax_t self, void** out_value)
+	SHARD_API shard_status_t shard_ParametersListSyntax_get_parameters(shard_ParametersListSyntax_t self, shard_ParameterSyntax_t* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
-	if (!out_value)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	*out_value = nullptr;
 	try
 	{
 		auto result = self->get_parameters();
-		auto* boxed = shard_box_value<std::span<shard::ParameterSyntax *const>>(std::move(result));
-		if (!boxed)
+		if (out_len)
 		{
-			return SHARD_STATUS_ERROR_UNSUPPORTED;
+			*out_len = result.size();
 		}
-		*out_value = boxed;
+		if (buffer && buffer_len > 0)
+		{
+			const size_t count = result.size() < buffer_len ? result.size() : buffer_len;
+			for (size_t i = 0; i < count; ++i)
+			{
+				buffer[i] = static_cast<shard_ParameterSyntax_t>(result[i]);
+			}
+		}
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -22774,7 +22786,7 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_ParametersListSyntax_set_parameters(shard_ParametersListSyntax_t self, const void* parameters)
+	SHARD_API shard_status_t shard_ParametersListSyntax_set_parameters(shard_ParametersListSyntax_t self, shard_ParameterSyntax_t* parameters, size_t parameters_count)
 	{
 	if (!self)
 	{
@@ -22782,7 +22794,7 @@ extern "C"
 	}
 	try
 	{
-		self->set_parameters(*static_cast<const std::span<shard::ParameterSyntax *>*>(parameters));
+		self->set_parameters(std::span<shard::ParameterSyntax*>(parameters, parameters_count));
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -22954,26 +22966,26 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_PredefinedTypeSyntax_get_qualifier(shard_PredefinedTypeSyntax_t self, void** out_value)
+	SHARD_API shard_status_t shard_PredefinedTypeSyntax_get_qualifier(shard_PredefinedTypeSyntax_t self, wchar_t* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
-	if (!out_value)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	*out_value = nullptr;
 	try
 	{
 		auto result = self->get_qualifier();
-		auto* boxed = shard_box_value<std::basic_string<wchar_t, std::char_traits<wchar_t>, gmt::allocator<wchar_t>>>(std::move(result));
-		if (!boxed)
+		std::wstring_view view(result);
+		if (out_len)
 		{
-			return SHARD_STATUS_ERROR_UNSUPPORTED;
+			*out_len = view.size();
 		}
-		*out_value = boxed;
+		if (buffer && buffer_len > 0)
+		{
+			const std::size_t count = view.size() < buffer_len - 1 ? view.size() : buffer_len - 1;
+			view.copy(buffer, count);
+			buffer[count] = L'\0';
+		}
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -24079,26 +24091,26 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_QualifiedNameTypeSyntax_get_qualifier(shard_QualifiedNameTypeSyntax_t self, void** out_value)
+	SHARD_API shard_status_t shard_QualifiedNameTypeSyntax_get_qualifier(shard_QualifiedNameTypeSyntax_t self, wchar_t* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
-	if (!out_value)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	*out_value = nullptr;
 	try
 	{
 		auto result = self->get_qualifier();
-		auto* boxed = shard_box_value<std::basic_string<wchar_t, std::char_traits<wchar_t>, gmt::allocator<wchar_t>>>(std::move(result));
-		if (!boxed)
+		std::wstring_view view(result);
+		if (out_len)
 		{
-			return SHARD_STATUS_ERROR_UNSUPPORTED;
+			*out_len = view.size();
 		}
-		*out_value = boxed;
+		if (buffer && buffer_len > 0)
+		{
+			const std::size_t count = view.size() < buffer_len - 1 ? view.size() : buffer_len - 1;
+			view.copy(buffer, count);
+			buffer[count] = L'\0';
+		}
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -25614,26 +25626,27 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_StatementsBlockSyntax_get_statements(shard_StatementsBlockSyntax_t self, void** out_value)
+	SHARD_API shard_status_t shard_StatementsBlockSyntax_get_statements(shard_StatementsBlockSyntax_t self, shard_StatementSyntax_t* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
-	if (!out_value)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	*out_value = nullptr;
 	try
 	{
 		auto result = self->get_statements();
-		auto* boxed = shard_box_value<std::span<shard::StatementSyntax *const>>(std::move(result));
-		if (!boxed)
+		if (out_len)
 		{
-			return SHARD_STATUS_ERROR_UNSUPPORTED;
+			*out_len = result.size();
 		}
-		*out_value = boxed;
+		if (buffer && buffer_len > 0)
+		{
+			const size_t count = result.size() < buffer_len ? result.size() : buffer_len;
+			for (size_t i = 0; i < count; ++i)
+			{
+				buffer[i] = static_cast<shard_StatementSyntax_t>(result[i]);
+			}
+		}
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -25736,7 +25749,7 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_StatementsBlockSyntax_set_statements(shard_StatementsBlockSyntax_t self, const void* statements)
+	SHARD_API shard_status_t shard_StatementsBlockSyntax_set_statements(shard_StatementsBlockSyntax_t self, shard_StatementSyntax_t* statements, size_t statements_count)
 	{
 	if (!self)
 	{
@@ -25744,7 +25757,7 @@ extern "C"
 	}
 	try
 	{
-		self->set_statements(*static_cast<const std::span<shard::StatementSyntax *>*>(statements));
+		self->set_statements(std::span<shard::StatementSyntax*>(statements, statements_count));
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -26484,26 +26497,27 @@ extern "C"
 	}
 	}
 
-	SHARD_API shard_status_t shard_SyntaxTree_get_units(shard_SyntaxTree_t self, void** out_value)
+	SHARD_API shard_status_t shard_SyntaxTree_get_units(shard_SyntaxTree_t self, shard_TranslationUnitSyntax_t* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
-	if (!out_value)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	*out_value = nullptr;
 	try
 	{
 		auto result = self->get_units();
-		auto* boxed = shard_box_value<std::span<shard::TranslationUnitSyntax *const>>(std::move(result));
-		if (!boxed)
+		if (out_len)
 		{
-			return SHARD_STATUS_ERROR_UNSUPPORTED;
+			*out_len = result.size();
 		}
-		*out_value = boxed;
+		if (buffer && buffer_len > 0)
+		{
+			const size_t count = result.size() < buffer_len ? result.size() : buffer_len;
+			for (size_t i = 0; i < count; ++i)
+			{
+				buffer[i] = static_cast<shard_TranslationUnitSyntax_t>(result[i]);
+			}
+		}
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -30007,26 +30021,27 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_TranslationUnitSyntax_get_members(shard_TranslationUnitSyntax_t self, void** out_value)
+	SHARD_API shard_status_t shard_TranslationUnitSyntax_get_members(shard_TranslationUnitSyntax_t self, shard_MemberDeclarationSyntax_t* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
-	if (!out_value)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	*out_value = nullptr;
 	try
 	{
 		auto result = self->get_members();
-		auto* boxed = shard_box_value<std::span<shard::MemberDeclarationSyntax *const>>(std::move(result));
-		if (!boxed)
+		if (out_len)
 		{
-			return SHARD_STATUS_ERROR_UNSUPPORTED;
+			*out_len = result.size();
 		}
-		*out_value = boxed;
+		if (buffer && buffer_len > 0)
+		{
+			const size_t count = result.size() < buffer_len ? result.size() : buffer_len;
+			for (size_t i = 0; i < count; ++i)
+			{
+				buffer[i] = static_cast<shard_MemberDeclarationSyntax_t>(result[i]);
+			}
+		}
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -30072,26 +30087,27 @@ extern "C"
 	}
 	}
 
-	SHARD_API shard_status_t shard_TranslationUnitSyntax_get_usings(shard_TranslationUnitSyntax_t self, void** out_value)
+	SHARD_API shard_status_t shard_TranslationUnitSyntax_get_usings(shard_TranslationUnitSyntax_t self, shard_UsingDirectiveSyntax_t* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
-	if (!out_value)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	*out_value = nullptr;
 	try
 	{
 		auto result = self->get_usings();
-		auto* boxed = shard_box_value<std::span<shard::UsingDirectiveSyntax *const>>(std::move(result));
-		if (!boxed)
+		if (out_len)
 		{
-			return SHARD_STATUS_ERROR_UNSUPPORTED;
+			*out_len = result.size();
 		}
-		*out_value = boxed;
+		if (buffer && buffer_len > 0)
+		{
+			const size_t count = result.size() < buffer_len ? result.size() : buffer_len;
+			for (size_t i = 0; i < count; ++i)
+			{
+				buffer[i] = static_cast<shard_UsingDirectiveSyntax_t>(result[i]);
+			}
+		}
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -30144,7 +30160,7 @@ extern "C"
 	return SHARD_STATUS_ERROR_DELETED_OPERATION;
 	}
 
-	SHARD_API shard_status_t shard_TranslationUnitSyntax_set_members(shard_TranslationUnitSyntax_t self, const void* members)
+	SHARD_API shard_status_t shard_TranslationUnitSyntax_set_members(shard_TranslationUnitSyntax_t self, shard_MemberDeclarationSyntax_t* members, size_t members_count)
 	{
 	if (!self)
 	{
@@ -30152,7 +30168,7 @@ extern "C"
 	}
 	try
 	{
-		self->set_members(*static_cast<const std::span<shard::MemberDeclarationSyntax *>*>(members));
+		self->set_members(std::span<shard::MemberDeclarationSyntax*>(members, members_count));
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -30218,7 +30234,7 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_TranslationUnitSyntax_set_usings(shard_TranslationUnitSyntax_t self, const void* usings)
+	SHARD_API shard_status_t shard_TranslationUnitSyntax_set_usings(shard_TranslationUnitSyntax_t self, shard_UsingDirectiveSyntax_t* usings, size_t usings_count)
 	{
 	if (!self)
 	{
@@ -30226,7 +30242,7 @@ extern "C"
 	}
 	try
 	{
-		self->set_usings(*static_cast<const std::span<shard::UsingDirectiveSyntax *>*>(usings));
+		self->set_usings(std::span<shard::UsingDirectiveSyntax*>(usings, usings_count));
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -30350,26 +30366,27 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_TryStatementSyntax_get_catch_clauses(shard_TryStatementSyntax_t self, void** out_value)
+	SHARD_API shard_status_t shard_TryStatementSyntax_get_catch_clauses(shard_TryStatementSyntax_t self, shard_CatchClauseSyntax_t* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
-	if (!out_value)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	*out_value = nullptr;
 	try
 	{
 		auto result = self->get_catch_clauses();
-		auto* boxed = shard_box_value<std::span<shard::CatchClauseSyntax *const>>(std::move(result));
-		if (!boxed)
+		if (out_len)
 		{
-			return SHARD_STATUS_ERROR_UNSUPPORTED;
+			*out_len = result.size();
 		}
-		*out_value = boxed;
+		if (buffer && buffer_len > 0)
+		{
+			const size_t count = result.size() < buffer_len ? result.size() : buffer_len;
+			for (size_t i = 0; i < count; ++i)
+			{
+				buffer[i] = static_cast<shard_CatchClauseSyntax_t>(result[i]);
+			}
+		}
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -30511,7 +30528,7 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_TryStatementSyntax_set_catch_clauses(shard_TryStatementSyntax_t self, const void* catchClauses)
+	SHARD_API shard_status_t shard_TryStatementSyntax_set_catch_clauses(shard_TryStatementSyntax_t self, shard_CatchClauseSyntax_t* catchClauses, size_t catchClauses_count)
 	{
 	if (!self)
 	{
@@ -30519,7 +30536,7 @@ extern "C"
 	}
 	try
 	{
-		self->set_catch_clauses(*static_cast<const std::span<shard::CatchClauseSyntax *>*>(catchClauses));
+		self->set_catch_clauses(std::span<shard::CatchClauseSyntax*>(catchClauses, catchClauses_count));
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -30861,26 +30878,27 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_TypeArgumentsListSyntax_get_types(shard_TypeArgumentsListSyntax_t self, void** out_value)
+	SHARD_API shard_status_t shard_TypeArgumentsListSyntax_get_types(shard_TypeArgumentsListSyntax_t self, shard_TypeSyntax_t* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
-	if (!out_value)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	*out_value = nullptr;
 	try
 	{
 		auto result = self->get_types();
-		auto* boxed = shard_box_value<std::span<shard::TypeSyntax *const>>(std::move(result));
-		if (!boxed)
+		if (out_len)
 		{
-			return SHARD_STATUS_ERROR_UNSUPPORTED;
+			*out_len = result.size();
 		}
-		*out_value = boxed;
+		if (buffer && buffer_len > 0)
+		{
+			const size_t count = result.size() < buffer_len ? result.size() : buffer_len;
+			for (size_t i = 0; i < count; ++i)
+			{
+				buffer[i] = static_cast<shard_TypeSyntax_t>(result[i]);
+			}
+		}
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -30983,7 +31001,7 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_TypeArgumentsListSyntax_set_types(shard_TypeArgumentsListSyntax_t self, const void* types)
+	SHARD_API shard_status_t shard_TypeArgumentsListSyntax_set_types(shard_TypeArgumentsListSyntax_t self, shard_TypeSyntax_t* types, size_t types_count)
 	{
 	if (!self)
 	{
@@ -30991,7 +31009,7 @@ extern "C"
 	}
 	try
 	{
-		self->set_types(*static_cast<const std::span<shard::TypeSyntax *>*>(types));
+		self->set_types(std::span<shard::TypeSyntax*>(types, types_count));
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -31191,26 +31209,27 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_TypeDeclarationSyntax_get_members(shard_TypeDeclarationSyntax_t self, void** out_value)
+	SHARD_API shard_status_t shard_TypeDeclarationSyntax_get_members(shard_TypeDeclarationSyntax_t self, shard_MemberDeclarationSyntax_t* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
-	if (!out_value)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	*out_value = nullptr;
 	try
 	{
 		auto result = self->get_members();
-		auto* boxed = shard_box_value<std::span<shard::MemberDeclarationSyntax *const>>(std::move(result));
-		if (!boxed)
+		if (out_len)
 		{
-			return SHARD_STATUS_ERROR_UNSUPPORTED;
+			*out_len = result.size();
 		}
-		*out_value = boxed;
+		if (buffer && buffer_len > 0)
+		{
+			const size_t count = result.size() < buffer_len ? result.size() : buffer_len;
+			for (size_t i = 0; i < count; ++i)
+			{
+				buffer[i] = static_cast<shard_MemberDeclarationSyntax_t>(result[i]);
+			}
+		}
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -31480,7 +31499,7 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_TypeDeclarationSyntax_set_members(shard_TypeDeclarationSyntax_t self, const void* members)
+	SHARD_API shard_status_t shard_TypeDeclarationSyntax_set_members(shard_TypeDeclarationSyntax_t self, shard_MemberDeclarationSyntax_t* members, size_t members_count)
 	{
 	if (!self)
 	{
@@ -31488,7 +31507,7 @@ extern "C"
 	}
 	try
 	{
-		self->set_members(*static_cast<const std::span<shard::MemberDeclarationSyntax *>*>(members));
+		self->set_members(std::span<shard::MemberDeclarationSyntax*>(members, members_count));
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -32132,26 +32151,27 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_TypeParametersListSyntax_get_parameters(shard_TypeParametersListSyntax_t self, void** out_value)
+	SHARD_API shard_status_t shard_TypeParametersListSyntax_get_parameters(shard_TypeParametersListSyntax_t self, shard_TypeParameterSyntax_t* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
-	if (!out_value)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	*out_value = nullptr;
 	try
 	{
 		auto result = self->get_parameters();
-		auto* boxed = shard_box_value<std::span<shard::TypeParameterSyntax *const>>(std::move(result));
-		if (!boxed)
+		if (out_len)
 		{
-			return SHARD_STATUS_ERROR_UNSUPPORTED;
+			*out_len = result.size();
 		}
-		*out_value = boxed;
+		if (buffer && buffer_len > 0)
+		{
+			const size_t count = result.size() < buffer_len ? result.size() : buffer_len;
+			for (size_t i = 0; i < count; ++i)
+			{
+				buffer[i] = static_cast<shard_TypeParameterSyntax_t>(result[i]);
+			}
+		}
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -32254,7 +32274,7 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_TypeParametersListSyntax_set_parameters(shard_TypeParametersListSyntax_t self, const void* parameters)
+	SHARD_API shard_status_t shard_TypeParametersListSyntax_set_parameters(shard_TypeParametersListSyntax_t self, shard_TypeParameterSyntax_t* parameters, size_t parameters_count)
 	{
 	if (!self)
 	{
@@ -32262,7 +32282,7 @@ extern "C"
 	}
 	try
 	{
-		self->set_parameters(*static_cast<const std::span<shard::TypeParameterSyntax *>*>(parameters));
+		self->set_parameters(std::span<shard::TypeParameterSyntax*>(parameters, parameters_count));
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -32349,26 +32369,26 @@ extern "C"
 	}
 	}
 
-	SHARD_API shard_status_t shard_TypeSyntax_get_qualifier(shard_TypeSyntax_t self, void** out_value)
+	SHARD_API shard_status_t shard_TypeSyntax_get_qualifier(shard_TypeSyntax_t self, wchar_t* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
-	if (!out_value)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	*out_value = nullptr;
 	try
 	{
 		auto result = self->get_qualifier();
-		auto* boxed = shard_box_value<std::basic_string<wchar_t, std::char_traits<wchar_t>, gmt::allocator<wchar_t>>>(std::move(result));
-		if (!boxed)
+		std::wstring_view view(result);
+		if (out_len)
 		{
-			return SHARD_STATUS_ERROR_UNSUPPORTED;
+			*out_len = view.size();
 		}
-		*out_value = boxed;
+		if (buffer && buffer_len > 0)
+		{
+			const std::size_t count = view.size() < buffer_len - 1 ? view.size() : buffer_len - 1;
+			view.copy(buffer, count);
+			buffer[count] = L'\0';
+		}
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -33488,26 +33508,26 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_UsingDirectiveSyntax_get_qualifier_string(shard_UsingDirectiveSyntax_t self, void** out_value)
+	SHARD_API shard_status_t shard_UsingDirectiveSyntax_get_qualifier_string(shard_UsingDirectiveSyntax_t self, wchar_t* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
-	if (!out_value)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	*out_value = nullptr;
 	try
 	{
 		auto result = self->get_qualifier_string();
-		auto* boxed = shard_box_value<std::basic_string<wchar_t, std::char_traits<wchar_t>, gmt::allocator<wchar_t>>>(std::move(result));
-		if (!boxed)
+		std::wstring_view view(result);
+		if (out_len)
 		{
-			return SHARD_STATUS_ERROR_UNSUPPORTED;
+			*out_len = view.size();
 		}
-		*out_value = boxed;
+		if (buffer && buffer_len > 0)
+		{
+			const std::size_t count = view.size() < buffer_len - 1 ? view.size() : buffer_len - 1;
+			view.copy(buffer, count);
+			buffer[count] = L'\0';
+		}
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -34392,26 +34412,27 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_WhereClauseSyntax_get_constraint_types(shard_WhereClauseSyntax_t self, void** out_value)
+	SHARD_API shard_status_t shard_WhereClauseSyntax_get_constraint_types(shard_WhereClauseSyntax_t self, shard_TypeSyntax_t* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
-	if (!out_value)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	*out_value = nullptr;
 	try
 	{
 		auto result = self->get_constraint_types();
-		auto* boxed = shard_box_value<std::span<shard::TypeSyntax *const>>(std::move(result));
-		if (!boxed)
+		if (out_len)
 		{
-			return SHARD_STATUS_ERROR_UNSUPPORTED;
+			*out_len = result.size();
 		}
-		*out_value = boxed;
+		if (buffer && buffer_len > 0)
+		{
+			const size_t count = result.size() < buffer_len ? result.size() : buffer_len;
+			for (size_t i = 0; i < count; ++i)
+			{
+				buffer[i] = static_cast<shard_TypeSyntax_t>(result[i]);
+			}
+		}
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -34621,7 +34642,7 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_WhereClauseSyntax_set_constraint_types(shard_WhereClauseSyntax_t self, const void* constraintTypes)
+	SHARD_API shard_status_t shard_WhereClauseSyntax_set_constraint_types(shard_WhereClauseSyntax_t self, shard_TypeSyntax_t* constraintTypes, size_t constraintTypes_count)
 	{
 	if (!self)
 	{
@@ -34629,7 +34650,7 @@ extern "C"
 	}
 	try
 	{
-		self->set_constraint_types(*static_cast<const std::span<shard::TypeSyntax *>*>(constraintTypes));
+		self->set_constraint_types(std::span<shard::TypeSyntax*>(constraintTypes, constraintTypes_count));
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -34827,26 +34848,27 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_WhereClausesListSyntax_get_clauses(shard_WhereClausesListSyntax_t self, void** out_value)
+	SHARD_API shard_status_t shard_WhereClausesListSyntax_get_clauses(shard_WhereClausesListSyntax_t self, shard_WhereClauseSyntax_t* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
-	if (!out_value)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	*out_value = nullptr;
 	try
 	{
 		auto result = self->get_clauses();
-		auto* boxed = shard_box_value<std::span<shard::WhereClauseSyntax *const>>(std::move(result));
-		if (!boxed)
+		if (out_len)
 		{
-			return SHARD_STATUS_ERROR_UNSUPPORTED;
+			*out_len = result.size();
 		}
-		*out_value = boxed;
+		if (buffer && buffer_len > 0)
+		{
+			const size_t count = result.size() < buffer_len ? result.size() : buffer_len;
+			for (size_t i = 0; i < count; ++i)
+			{
+				buffer[i] = static_cast<shard_WhereClauseSyntax_t>(result[i]);
+			}
+		}
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -34923,7 +34945,7 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_WhereClausesListSyntax_set_clauses(shard_WhereClausesListSyntax_t self, const void* clauses)
+	SHARD_API shard_status_t shard_WhereClausesListSyntax_set_clauses(shard_WhereClausesListSyntax_t self, shard_WhereClauseSyntax_t* clauses, size_t clauses_count)
 	{
 	if (!self)
 	{
@@ -34931,7 +34953,7 @@ extern "C"
 	}
 	try
 	{
-		self->set_clauses(*static_cast<const std::span<shard::WhereClauseSyntax *>*>(clauses));
+		self->set_clauses(std::span<shard::WhereClauseSyntax*>(clauses, clauses_count));
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -37058,21 +37080,53 @@ extern "C"
 	}
 	}
 
-	SHARD_API void* shard_DelegateTypeSymbol_get_parameters(shard_DelegateTypeSymbol_t self)
+	SHARD_API shard_status_t shard_DelegateTypeSymbol_get_parameters(shard_DelegateTypeSymbol_t self, shard_ParameterSymbol_t* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
-		return nullptr;
+		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
 	try
 	{
-		auto&& result = self->get_parameters();
-		return const_cast<void*>(static_cast<const void*>(std::addressof(result)));
+		auto result = self->get_parameters();
+		if (out_len)
+		{
+			*out_len = result.size();
+		}
+		if (buffer && buffer_len > 0)
+		{
+			const size_t count = result.size() < buffer_len ? result.size() : buffer_len;
+			for (size_t i = 0; i < count; ++i)
+			{
+				buffer[i] = static_cast<shard_ParameterSymbol_t>(result[i]);
+			}
+		}
+		return SHARD_STATUS_OK;
 	}
-	catch (...)
-	{
-		return nullptr;
-	}
+		catch (const std::invalid_argument&)
+		{
+			return SHARD_STATUS_ERROR_INVALID_ARGUMENT;
+		}
+		catch (const std::out_of_range&)
+		{
+			return SHARD_STATUS_ERROR_INDEX_OUT_OF_BOUNDS;
+		}
+		catch (const std::length_error&)
+		{
+			return SHARD_STATUS_ERROR_LENGTH_EXCEEDED;
+		}
+		catch (const std::bad_alloc&)
+		{
+			return SHARD_STATUS_ERROR_OUT_OF_MEMORY;
+		}
+		catch (const std::exception&)
+		{
+			return SHARD_STATUS_ERROR_EXECUTION_FAILED;
+		}
+		catch (...)
+		{
+			return SHARD_STATUS_ERROR_UNHANDLED_EXCEPTION;
+		}
 	}
 
 	SHARD_API shard_StructSymbol_t shard_DelegateTypeSymbol_get_return_type(shard_DelegateTypeSymbol_t self)
@@ -37092,21 +37146,53 @@ extern "C"
 	}
 	}
 
-	SHARD_API void* shard_DelegateTypeSymbol_get_type_parameters(shard_DelegateTypeSymbol_t self)
+	SHARD_API shard_status_t shard_DelegateTypeSymbol_get_type_parameters(shard_DelegateTypeSymbol_t self, shard_TypeParameterSymbol_t* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
-		return nullptr;
+		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
 	try
 	{
-		auto&& result = self->get_type_parameters();
-		return const_cast<void*>(static_cast<const void*>(std::addressof(result)));
+		auto result = self->get_type_parameters();
+		if (out_len)
+		{
+			*out_len = result.size();
+		}
+		if (buffer && buffer_len > 0)
+		{
+			const size_t count = result.size() < buffer_len ? result.size() : buffer_len;
+			for (size_t i = 0; i < count; ++i)
+			{
+				buffer[i] = static_cast<shard_TypeParameterSymbol_t>(result[i]);
+			}
+		}
+		return SHARD_STATUS_OK;
 	}
-	catch (...)
-	{
-		return nullptr;
-	}
+		catch (const std::invalid_argument&)
+		{
+			return SHARD_STATUS_ERROR_INVALID_ARGUMENT;
+		}
+		catch (const std::out_of_range&)
+		{
+			return SHARD_STATUS_ERROR_INDEX_OUT_OF_BOUNDS;
+		}
+		catch (const std::length_error&)
+		{
+			return SHARD_STATUS_ERROR_LENGTH_EXCEEDED;
+		}
+		catch (const std::bad_alloc&)
+		{
+			return SHARD_STATUS_ERROR_OUT_OF_MEMORY;
+		}
+		catch (const std::exception&)
+		{
+			return SHARD_STATUS_ERROR_EXECUTION_FAILED;
+		}
+		catch (...)
+		{
+			return SHARD_STATUS_ERROR_UNHANDLED_EXCEPTION;
+		}
 	}
 
 	SHARD_API shard_status_t shard_DelegateTypeSymbol_on_symbol_declared(shard_DelegateTypeSymbol_t self, shard_SyntaxSymbol_t symbol)
@@ -37197,7 +37283,7 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_DelegateTypeSymbol_set_parameters(shard_DelegateTypeSymbol_t self, const void* parameters)
+	SHARD_API shard_status_t shard_DelegateTypeSymbol_set_parameters(shard_DelegateTypeSymbol_t self, shard_ParameterSymbol_t* parameters, size_t parameters_count)
 	{
 	if (!self)
 	{
@@ -37205,7 +37291,7 @@ extern "C"
 	}
 	try
 	{
-		self->set_parameters(*static_cast<const std::vector<shard::ParameterSymbol *, gmt::allocator<shard::ParameterSymbol *>>*>(parameters));
+		self->set_parameters(gmt::vector<shard::ParameterSymbol*>(parameters, parameters + parameters_count));
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -37271,7 +37357,7 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_DelegateTypeSymbol_set_type_parameters(shard_DelegateTypeSymbol_t self, const void* type_parameters)
+	SHARD_API shard_status_t shard_DelegateTypeSymbol_set_type_parameters(shard_DelegateTypeSymbol_t self, shard_TypeParameterSymbol_t* type_parameters, size_t type_parameters_count)
 	{
 	if (!self)
 	{
@@ -37279,7 +37365,7 @@ extern "C"
 	}
 	try
 	{
-		self->set_type_parameters(*static_cast<const std::vector<shard::TypeParameterSymbol *, gmt::allocator<shard::TypeParameterSymbol *>>*>(type_parameters));
+		self->set_type_parameters(gmt::vector<shard::TypeParameterSymbol*>(type_parameters, type_parameters + type_parameters_count));
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -39680,21 +39766,53 @@ extern "C"
 	}
 	}
 
-	SHARD_API void* shard_GenericMethodSymbol_get_type_arguments(shard_GenericMethodSymbol_t self)
+	SHARD_API shard_status_t shard_GenericMethodSymbol_get_type_arguments(shard_GenericMethodSymbol_t self, shard_StructSymbol_t* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
-		return nullptr;
+		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
 	try
 	{
-		auto&& result = self->get_type_arguments();
-		return const_cast<void*>(static_cast<const void*>(std::addressof(result)));
+		auto result = self->get_type_arguments();
+		if (out_len)
+		{
+			*out_len = result.size();
+		}
+		if (buffer && buffer_len > 0)
+		{
+			const size_t count = result.size() < buffer_len ? result.size() : buffer_len;
+			for (size_t i = 0; i < count; ++i)
+			{
+				buffer[i] = static_cast<shard_StructSymbol_t>(result[i]);
+			}
+		}
+		return SHARD_STATUS_OK;
 	}
-	catch (...)
-	{
-		return nullptr;
-	}
+		catch (const std::invalid_argument&)
+		{
+			return SHARD_STATUS_ERROR_INVALID_ARGUMENT;
+		}
+		catch (const std::out_of_range&)
+		{
+			return SHARD_STATUS_ERROR_INDEX_OUT_OF_BOUNDS;
+		}
+		catch (const std::length_error&)
+		{
+			return SHARD_STATUS_ERROR_LENGTH_EXCEEDED;
+		}
+		catch (const std::bad_alloc&)
+		{
+			return SHARD_STATUS_ERROR_OUT_OF_MEMORY;
+		}
+		catch (const std::exception&)
+		{
+			return SHARD_STATUS_ERROR_EXECUTION_FAILED;
+		}
+		catch (...)
+		{
+			return SHARD_STATUS_ERROR_UNHANDLED_EXCEPTION;
+		}
 	}
 
 	SHARD_API shard_MethodSymbol_t shard_GenericMethodSymbol_get_underlaying_method(shard_GenericMethodSymbol_t self)
@@ -39728,7 +39846,7 @@ extern "C"
 	return SHARD_STATUS_ERROR_DELETED_OPERATION;
 	}
 
-	SHARD_API shard_status_t shard_GenericMethodSymbol_set_type_arguments(shard_GenericMethodSymbol_t self, const void* type_arguments)
+	SHARD_API shard_status_t shard_GenericMethodSymbol_set_type_arguments(shard_GenericMethodSymbol_t self, shard_StructSymbol_t* type_arguments, size_t type_arguments_count)
 	{
 	if (!self)
 	{
@@ -39736,7 +39854,7 @@ extern "C"
 	}
 	try
 	{
-		self->set_type_arguments(*static_cast<const std::span<shard::StructSymbol *const>*>(type_arguments));
+		self->set_type_arguments(std::span<shard::StructSymbol*>(type_arguments, type_arguments_count));
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -40006,21 +40124,53 @@ extern "C"
 	}
 	}
 
-	SHARD_API void* shard_IndexatorSymbol_get_parameters(shard_IndexatorSymbol_t self)
+	SHARD_API shard_status_t shard_IndexatorSymbol_get_parameters(shard_IndexatorSymbol_t self, shard_ParameterSymbol_t* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
-		return nullptr;
+		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
 	try
 	{
-		auto&& result = self->get_parameters();
-		return const_cast<void*>(static_cast<const void*>(std::addressof(result)));
+		auto result = self->get_parameters();
+		if (out_len)
+		{
+			*out_len = result.size();
+		}
+		if (buffer && buffer_len > 0)
+		{
+			const size_t count = result.size() < buffer_len ? result.size() : buffer_len;
+			for (size_t i = 0; i < count; ++i)
+			{
+				buffer[i] = static_cast<shard_ParameterSymbol_t>(result[i]);
+			}
+		}
+		return SHARD_STATUS_OK;
 	}
-	catch (...)
-	{
-		return nullptr;
-	}
+		catch (const std::invalid_argument&)
+		{
+			return SHARD_STATUS_ERROR_INVALID_ARGUMENT;
+		}
+		catch (const std::out_of_range&)
+		{
+			return SHARD_STATUS_ERROR_INDEX_OUT_OF_BOUNDS;
+		}
+		catch (const std::length_error&)
+		{
+			return SHARD_STATUS_ERROR_LENGTH_EXCEEDED;
+		}
+		catch (const std::bad_alloc&)
+		{
+			return SHARD_STATUS_ERROR_OUT_OF_MEMORY;
+		}
+		catch (const std::exception&)
+		{
+			return SHARD_STATUS_ERROR_EXECUTION_FAILED;
+		}
+		catch (...)
+		{
+			return SHARD_STATUS_ERROR_UNHANDLED_EXCEPTION;
+		}
 	}
 
 	SHARD_API shard_status_t shard_IndexatorSymbol_on_symbol_declared(shard_IndexatorSymbol_t self, shard_SyntaxSymbol_t symbol)
@@ -41428,21 +41578,53 @@ extern "C"
 	}
 	}
 
-	SHARD_API void* shard_MethodSymbol_get_parameters(shard_MethodSymbol_t self)
+	SHARD_API shard_status_t shard_MethodSymbol_get_parameters(shard_MethodSymbol_t self, shard_ParameterSymbol_t* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
-		return nullptr;
+		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
 	try
 	{
-		auto&& result = self->get_parameters();
-		return const_cast<void*>(static_cast<const void*>(std::addressof(result)));
+		auto result = self->get_parameters();
+		if (out_len)
+		{
+			*out_len = result.size();
+		}
+		if (buffer && buffer_len > 0)
+		{
+			const size_t count = result.size() < buffer_len ? result.size() : buffer_len;
+			for (size_t i = 0; i < count; ++i)
+			{
+				buffer[i] = static_cast<shard_ParameterSymbol_t>(result[i]);
+			}
+		}
+		return SHARD_STATUS_OK;
 	}
-	catch (...)
-	{
-		return nullptr;
-	}
+		catch (const std::invalid_argument&)
+		{
+			return SHARD_STATUS_ERROR_INVALID_ARGUMENT;
+		}
+		catch (const std::out_of_range&)
+		{
+			return SHARD_STATUS_ERROR_INDEX_OUT_OF_BOUNDS;
+		}
+		catch (const std::length_error&)
+		{
+			return SHARD_STATUS_ERROR_LENGTH_EXCEEDED;
+		}
+		catch (const std::bad_alloc&)
+		{
+			return SHARD_STATUS_ERROR_OUT_OF_MEMORY;
+		}
+		catch (const std::exception&)
+		{
+			return SHARD_STATUS_ERROR_EXECUTION_FAILED;
+		}
+		catch (...)
+		{
+			return SHARD_STATUS_ERROR_UNHANDLED_EXCEPTION;
+		}
 	}
 
 	SHARD_API shard_StructSymbol_t shard_MethodSymbol_get_return_type(shard_MethodSymbol_t self)
@@ -41462,21 +41644,53 @@ extern "C"
 	}
 	}
 
-	SHARD_API void* shard_MethodSymbol_get_type_parameters(shard_MethodSymbol_t self)
+	SHARD_API shard_status_t shard_MethodSymbol_get_type_parameters(shard_MethodSymbol_t self, shard_TypeParameterSymbol_t* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
-		return nullptr;
+		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
 	try
 	{
-		auto&& result = self->get_type_parameters();
-		return const_cast<void*>(static_cast<const void*>(std::addressof(result)));
+		auto result = self->get_type_parameters();
+		if (out_len)
+		{
+			*out_len = result.size();
+		}
+		if (buffer && buffer_len > 0)
+		{
+			const size_t count = result.size() < buffer_len ? result.size() : buffer_len;
+			for (size_t i = 0; i < count; ++i)
+			{
+				buffer[i] = static_cast<shard_TypeParameterSymbol_t>(result[i]);
+			}
+		}
+		return SHARD_STATUS_OK;
 	}
-	catch (...)
-	{
-		return nullptr;
-	}
+		catch (const std::invalid_argument&)
+		{
+			return SHARD_STATUS_ERROR_INVALID_ARGUMENT;
+		}
+		catch (const std::out_of_range&)
+		{
+			return SHARD_STATUS_ERROR_INDEX_OUT_OF_BOUNDS;
+		}
+		catch (const std::length_error&)
+		{
+			return SHARD_STATUS_ERROR_LENGTH_EXCEEDED;
+		}
+		catch (const std::bad_alloc&)
+		{
+			return SHARD_STATUS_ERROR_OUT_OF_MEMORY;
+		}
+		catch (const std::exception&)
+		{
+			return SHARD_STATUS_ERROR_EXECUTION_FAILED;
+		}
+		catch (...)
+		{
+			return SHARD_STATUS_ERROR_UNHANDLED_EXCEPTION;
+		}
 	}
 
 	SHARD_API int shard_MethodSymbol_is_method(shard_MethodSymbol_t self)
@@ -43396,26 +43610,26 @@ extern "C"
 	}
 	}
 
-	SHARD_API shard_status_t shard_SemanticModel_get_type_display_name(shard_SemanticModel_t self, shard_StructSymbol_t type, void** out_value)
+	SHARD_API shard_status_t shard_SemanticModel_get_type_display_name(shard_SemanticModel_t self, shard_StructSymbol_t type, wchar_t* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
-	if (!out_value)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	*out_value = nullptr;
 	try
 	{
 		auto result = self->get_type_display_name(type);
-		auto* boxed = shard_box_value<std::basic_string<wchar_t, std::char_traits<wchar_t>, gmt::allocator<wchar_t>>>(std::move(result));
-		if (!boxed)
+		std::wstring_view view(result);
+		if (out_len)
 		{
-			return SHARD_STATUS_ERROR_UNSUPPORTED;
+			*out_len = view.size();
 		}
-		*out_value = boxed;
+		if (buffer && buffer_len > 0)
+		{
+			const std::size_t count = view.size() < buffer_len - 1 ? view.size() : buffer_len - 1;
+			view.copy(buffer, count);
+			buffer[count] = L'\0';
+		}
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -43712,7 +43926,7 @@ extern "C"
 	}
 	}
 
-	SHARD_API shard_StructSymbol_t shard_SemanticModel_substitute_type_by_span_struct_symbol_const(shard_SemanticModel_t self, shard_StructSymbol_t type, const void* typeArguments)
+	SHARD_API shard_StructSymbol_t shard_SemanticModel_substitute_type_by_span_struct_symbol_const(shard_SemanticModel_t self, shard_StructSymbol_t type, shard_StructSymbol_t* typeArguments, size_t typeArguments_count)
 	{
 	if (!self)
 	{
@@ -43720,7 +43934,7 @@ extern "C"
 	}
 	try
 	{
-		auto result = self->substitute_type(type, *static_cast<const std::span<shard::StructSymbol *const>*>(typeArguments));
+		auto result = self->substitute_type(type, std::span<shard::StructSymbol*>(typeArguments, typeArguments_count));
 		return result;
 	}
 	catch (...)
@@ -43946,26 +44160,27 @@ extern "C"
 	}
 	}
 
-	SHARD_API shard_status_t shard_SemanticScope_find_overloads(shard_SemanticScope_t self, const wchar_t* name, void** out_value)
+	SHARD_API shard_status_t shard_SemanticScope_find_overloads(shard_SemanticScope_t self, const wchar_t* name, shard_SyntaxSymbol_t* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
-	if (!out_value)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	*out_value = nullptr;
 	try
 	{
 		auto result = self->find_overloads(std::wstring_view(name ? name : L""));
-		auto* boxed = shard_box_value<std::span<shard::SyntaxSymbol *const>>(std::move(result));
-		if (!boxed)
+		if (out_len)
 		{
-			return SHARD_STATUS_ERROR_UNSUPPORTED;
+			*out_len = result.size();
 		}
-		*out_value = boxed;
+		if (buffer && buffer_len > 0)
+		{
+			const size_t count = result.size() < buffer_len ? result.size() : buffer_len;
+			for (size_t i = 0; i < count; ++i)
+			{
+				buffer[i] = static_cast<shard_SyntaxSymbol_t>(result[i]);
+			}
+		}
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -48587,7 +48802,7 @@ extern "C"
 	}
 	}
 
-	SHARD_API shard_DelegateTypeSymbol_t shard_SymbolFactory_create_delegate_by_overload_with_struct_symbol_and_vector_parameter_symbol(shard_SymbolFactory_t self, const wchar_t* name, shard_SyntaxSymbol_t parent, shard_StructSymbol_t returnType, const void* parameters)
+	SHARD_API shard_DelegateTypeSymbol_t shard_SymbolFactory_create_delegate_by_overload_with_struct_symbol_and_vector_parameter_symbol(shard_SymbolFactory_t self, const wchar_t* name, shard_SyntaxSymbol_t parent, shard_StructSymbol_t returnType, shard_ParameterSymbol_t* parameters, size_t parameters_count)
 	{
 	if (!self)
 	{
@@ -48595,7 +48810,7 @@ extern "C"
 	}
 	try
 	{
-		auto result = self->create_delegate(std::wstring_view(name ? name : L""), parent, returnType, *static_cast<const std::vector<shard::ParameterSymbol *, gmt::allocator<shard::ParameterSymbol *>>*>(parameters));
+		auto result = self->create_delegate(std::wstring_view(name ? name : L""), parent, returnType, gmt::vector<shard::ParameterSymbol*>(parameters, parameters + parameters_count));
 		return result;
 	}
 	catch (...)
@@ -48723,7 +48938,7 @@ extern "C"
 	}
 	}
 
-	SHARD_API shard_GenericTypeSymbol_t shard_SymbolFactory_create_generic_type_by_struct_symbol_with_span_struct_symbol_const(shard_SymbolFactory_t self, shard_StructSymbol_t underlayingType, const void* typeArguments)
+	SHARD_API shard_GenericTypeSymbol_t shard_SymbolFactory_create_generic_type_by_struct_symbol_with_span_struct_symbol_const(shard_SymbolFactory_t self, shard_StructSymbol_t underlayingType, shard_StructSymbol_t* typeArguments, size_t typeArguments_count)
 	{
 	if (!self)
 	{
@@ -48731,7 +48946,7 @@ extern "C"
 	}
 	try
 	{
-		auto result = self->create_generic_type(underlayingType, *static_cast<const std::span<shard::StructSymbol *const>*>(typeArguments));
+		auto result = self->create_generic_type(underlayingType, std::span<shard::StructSymbol*>(typeArguments, typeArguments_count));
 		return result;
 	}
 	catch (...)
@@ -48791,7 +49006,7 @@ extern "C"
 	}
 	}
 
-	SHARD_API shard_IndexatorSymbol_t shard_SymbolFactory_create_indexator_by_overload_with_struct_symbol_and_vector_parameter_symbol(shard_SymbolFactory_t self, const wchar_t* name, shard_SyntaxSymbol_t parent, shard_StructSymbol_t returnType, const void* parameters)
+	SHARD_API shard_IndexatorSymbol_t shard_SymbolFactory_create_indexator_by_overload_with_struct_symbol_and_vector_parameter_symbol(shard_SymbolFactory_t self, const wchar_t* name, shard_SyntaxSymbol_t parent, shard_StructSymbol_t returnType, shard_ParameterSymbol_t* parameters, size_t parameters_count)
 	{
 	if (!self)
 	{
@@ -48799,7 +49014,7 @@ extern "C"
 	}
 	try
 	{
-		auto result = self->create_indexator(std::wstring_view(name ? name : L""), parent, returnType, *static_cast<const std::vector<shard::ParameterSymbol *, gmt::allocator<shard::ParameterSymbol *>>*>(parameters));
+		auto result = self->create_indexator(std::wstring_view(name ? name : L""), parent, returnType, gmt::vector<shard::ParameterSymbol*>(parameters, parameters + parameters_count));
 		return result;
 	}
 	catch (...)
@@ -49516,7 +49731,7 @@ extern "C"
 	}
 	}
 
-	SHARD_API shard_status_t shard_SymbolTable_bind_type_arguments(shard_SymbolTable_t self, shard_SyntaxNode_t node, const void* typeArguments)
+	SHARD_API shard_status_t shard_SymbolTable_bind_type_arguments(shard_SymbolTable_t self, shard_SyntaxNode_t node, shard_StructSymbol_t* typeArguments, size_t typeArguments_count)
 	{
 	if (!self)
 	{
@@ -49524,7 +49739,7 @@ extern "C"
 	}
 	try
 	{
-		self->bind_type_arguments(node, *static_cast<const std::span<shard::StructSymbol *const>*>(typeArguments));
+		self->bind_type_arguments(node, std::span<shard::StructSymbol*>(typeArguments, typeArguments_count));
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -49624,7 +49839,7 @@ extern "C"
 	}
 	}
 
-	SHARD_API shard_GenericMethodSymbol_t shard_SymbolTable_find_generic_method(shard_SymbolTable_t self, shard_MethodSymbol_t underlaying, const void* typeArguments)
+	SHARD_API shard_GenericMethodSymbol_t shard_SymbolTable_find_generic_method(shard_SymbolTable_t self, shard_MethodSymbol_t underlaying, shard_StructSymbol_t* typeArguments, size_t typeArguments_count)
 	{
 	if (!self)
 	{
@@ -49632,7 +49847,7 @@ extern "C"
 	}
 	try
 	{
-		auto result = self->find_generic_method(underlaying, *static_cast<const std::span<shard::StructSymbol *const>*>(typeArguments));
+		auto result = self->find_generic_method(underlaying, std::span<shard::StructSymbol*>(typeArguments, typeArguments_count));
 		return result;
 	}
 	catch (...)
@@ -49641,7 +49856,7 @@ extern "C"
 	}
 	}
 
-	SHARD_API shard_GenericTypeSymbol_t shard_SymbolTable_find_generic_type(shard_SymbolTable_t self, shard_StructSymbol_t underlaying, const void* typeArguments)
+	SHARD_API shard_GenericTypeSymbol_t shard_SymbolTable_find_generic_type(shard_SymbolTable_t self, shard_StructSymbol_t underlaying, shard_StructSymbol_t* typeArguments, size_t typeArguments_count)
 	{
 	if (!self)
 	{
@@ -49649,7 +49864,7 @@ extern "C"
 	}
 	try
 	{
-		auto result = self->find_generic_type(underlaying, *static_cast<const std::span<shard::StructSymbol *const>*>(typeArguments));
+		auto result = self->find_generic_type(underlaying, std::span<shard::StructSymbol*>(typeArguments, typeArguments_count));
 		return result;
 	}
 	catch (...)
@@ -49709,7 +49924,7 @@ extern "C"
 	}
 	}
 
-	SHARD_API shard_GenericMethodSymbol_t shard_SymbolTable_find_or_create_generic_method(shard_SymbolTable_t self, shard_MethodSymbol_t underlaying, const void* typeArguments, shard_StructSymbol_t returnType)
+	SHARD_API shard_GenericMethodSymbol_t shard_SymbolTable_find_or_create_generic_method(shard_SymbolTable_t self, shard_MethodSymbol_t underlaying, shard_StructSymbol_t* typeArguments, size_t typeArguments_count, shard_StructSymbol_t returnType)
 	{
 	if (!self)
 	{
@@ -49717,7 +49932,7 @@ extern "C"
 	}
 	try
 	{
-		auto result = self->find_or_create_generic_method(underlaying, *static_cast<const std::span<shard::StructSymbol *const>*>(typeArguments), returnType);
+		auto result = self->find_or_create_generic_method(underlaying, std::span<shard::StructSymbol*>(typeArguments, typeArguments_count), returnType);
 		return result;
 	}
 	catch (...)
@@ -49726,7 +49941,7 @@ extern "C"
 	}
 	}
 
-	SHARD_API shard_GenericTypeSymbol_t shard_SymbolTable_find_or_create_generic_type(shard_SymbolTable_t self, shard_StructSymbol_t underlaying, const void* typeArguments)
+	SHARD_API shard_GenericTypeSymbol_t shard_SymbolTable_find_or_create_generic_type(shard_SymbolTable_t self, shard_StructSymbol_t underlaying, shard_StructSymbol_t* typeArguments, size_t typeArguments_count)
 	{
 	if (!self)
 	{
@@ -49734,7 +49949,7 @@ extern "C"
 	}
 	try
 	{
-		auto result = self->find_or_create_generic_type(underlaying, *static_cast<const std::span<shard::StructSymbol *const>*>(typeArguments));
+		auto result = self->find_or_create_generic_type(underlaying, std::span<shard::StructSymbol*>(typeArguments, typeArguments_count));
 		return result;
 	}
 	catch (...)
@@ -49760,26 +49975,27 @@ extern "C"
 	}
 	}
 
-	SHARD_API shard_status_t shard_SymbolTable_find_root_functions(shard_SymbolTable_t self, const wchar_t* name, void** out_value)
+	SHARD_API shard_status_t shard_SymbolTable_find_root_functions(shard_SymbolTable_t self, const wchar_t* name, shard_MethodSymbol_t* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
-	if (!out_value)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	*out_value = nullptr;
 	try
 	{
 		auto result = self->find_root_functions(std::wstring_view(name ? name : L""));
-		auto* boxed = shard_box_value<std::span<shard::MethodSymbol *const>>(std::move(result));
-		if (!boxed)
+		if (out_len)
 		{
-			return SHARD_STATUS_ERROR_UNSUPPORTED;
+			*out_len = result.size();
 		}
-		*out_value = boxed;
+		if (buffer && buffer_len > 0)
+		{
+			const size_t count = result.size() < buffer_len ? result.size() : buffer_len;
+			for (size_t i = 0; i < count; ++i)
+			{
+				buffer[i] = static_cast<shard_MethodSymbol_t>(result[i]);
+			}
+		}
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -50097,26 +50313,27 @@ extern "C"
 	}
 	}
 
-	SHARD_API shard_status_t shard_SymbolTable_lookup_type_arguments(shard_SymbolTable_t self, shard_SyntaxNode_t node, void** out_value)
+	SHARD_API shard_status_t shard_SymbolTable_lookup_type_arguments(shard_SymbolTable_t self, shard_SyntaxNode_t node, shard_StructSymbol_t* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
-	if (!out_value)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	*out_value = nullptr;
 	try
 	{
 		auto result = self->lookup_type_arguments(node);
-		auto* boxed = shard_box_value<std::span<shard::StructSymbol *const>>(std::move(result));
-		if (!boxed)
+		if (out_len)
 		{
-			return SHARD_STATUS_ERROR_UNSUPPORTED;
+			*out_len = result.size();
 		}
-		*out_value = boxed;
+		if (buffer && buffer_len > 0)
+		{
+			const size_t count = result.size() < buffer_len ? result.size() : buffer_len;
+			for (size_t i = 0; i < count; ++i)
+			{
+				buffer[i] = static_cast<shard_StructSymbol_t>(result[i]);
+			}
+		}
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -50290,26 +50507,26 @@ extern "C"
 	}
 	}
 
-	SHARD_API shard_status_t shard_SyntaxSymbol_get_full_name(shard_SyntaxSymbol_t self, void** out_value)
+	SHARD_API shard_status_t shard_SyntaxSymbol_get_full_name(shard_SyntaxSymbol_t self, wchar_t* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
-	if (!out_value)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	*out_value = nullptr;
 	try
 	{
 		auto result = self->get_full_name();
-		auto* boxed = shard_box_value<std::basic_string<wchar_t, std::char_traits<wchar_t>, gmt::allocator<wchar_t>>>(std::move(result));
-		if (!boxed)
+		std::wstring_view view(result);
+		if (out_len)
 		{
-			return SHARD_STATUS_ERROR_UNSUPPORTED;
+			*out_len = view.size();
 		}
-		*out_value = boxed;
+		if (buffer && buffer_len > 0)
+		{
+			const std::size_t count = view.size() < buffer_len - 1 ? view.size() : buffer_len - 1;
+			view.copy(buffer, count);
+			buffer[count] = L'\0';
+		}
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -52172,21 +52389,53 @@ extern "C"
 		}
 	}
 
-	SHARD_API void* shard_TypeParameterSymbol_get_constraints(shard_TypeParameterSymbol_t self)
+	SHARD_API shard_status_t shard_TypeParameterSymbol_get_constraints(shard_TypeParameterSymbol_t self, shard_StructSymbol_t* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
-		return nullptr;
+		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
 	try
 	{
-		auto&& result = self->get_constraints();
-		return const_cast<void*>(static_cast<const void*>(std::addressof(result)));
+		auto result = self->get_constraints();
+		if (out_len)
+		{
+			*out_len = result.size();
+		}
+		if (buffer && buffer_len > 0)
+		{
+			const size_t count = result.size() < buffer_len ? result.size() : buffer_len;
+			for (size_t i = 0; i < count; ++i)
+			{
+				buffer[i] = static_cast<shard_StructSymbol_t>(result[i]);
+			}
+		}
+		return SHARD_STATUS_OK;
 	}
-	catch (...)
-	{
-		return nullptr;
-	}
+		catch (const std::invalid_argument&)
+		{
+			return SHARD_STATUS_ERROR_INVALID_ARGUMENT;
+		}
+		catch (const std::out_of_range&)
+		{
+			return SHARD_STATUS_ERROR_INDEX_OUT_OF_BOUNDS;
+		}
+		catch (const std::length_error&)
+		{
+			return SHARD_STATUS_ERROR_LENGTH_EXCEEDED;
+		}
+		catch (const std::bad_alloc&)
+		{
+			return SHARD_STATUS_ERROR_OUT_OF_MEMORY;
+		}
+		catch (const std::exception&)
+		{
+			return SHARD_STATUS_ERROR_EXECUTION_FAILED;
+		}
+		catch (...)
+		{
+			return SHARD_STATUS_ERROR_UNHANDLED_EXCEPTION;
+		}
 	}
 
 	SHARD_API uint16_t shard_TypeParameterSymbol_get_type_argument_index(shard_TypeParameterSymbol_t self)
@@ -52652,21 +52901,53 @@ extern "C"
 	}
 	}
 
-	SHARD_API void* shard_FrameLayout_get_argument_types(shard_FrameLayout_t self)
+	SHARD_API shard_status_t shard_FrameLayout_get_argument_types(shard_FrameLayout_t self, shard_StructSymbol_t* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
-		return nullptr;
+		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
 	try
 	{
-		auto&& result = self->get_argument_types();
-		return const_cast<void*>(static_cast<const void*>(std::addressof(result)));
+		auto result = self->get_argument_types();
+		if (out_len)
+		{
+			*out_len = result.size();
+		}
+		if (buffer && buffer_len > 0)
+		{
+			const size_t count = result.size() < buffer_len ? result.size() : buffer_len;
+			for (size_t i = 0; i < count; ++i)
+			{
+				buffer[i] = static_cast<shard_StructSymbol_t>(result[i]);
+			}
+		}
+		return SHARD_STATUS_OK;
 	}
-	catch (...)
-	{
-		return nullptr;
-	}
+		catch (const std::invalid_argument&)
+		{
+			return SHARD_STATUS_ERROR_INVALID_ARGUMENT;
+		}
+		catch (const std::out_of_range&)
+		{
+			return SHARD_STATUS_ERROR_INDEX_OUT_OF_BOUNDS;
+		}
+		catch (const std::length_error&)
+		{
+			return SHARD_STATUS_ERROR_LENGTH_EXCEEDED;
+		}
+		catch (const std::bad_alloc&)
+		{
+			return SHARD_STATUS_ERROR_OUT_OF_MEMORY;
+		}
+		catch (const std::exception&)
+		{
+			return SHARD_STATUS_ERROR_EXECUTION_FAILED;
+		}
+		catch (...)
+		{
+			return SHARD_STATUS_ERROR_UNHANDLED_EXCEPTION;
+		}
 	}
 
 	SHARD_API size_t shard_FrameLayout_get_eval_slot_payload(shard_FrameLayout_t self)
@@ -52967,7 +53248,7 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_FrameLayout_set_argument_shapes(shard_FrameLayout_t self, const void* shapes)
+	SHARD_API shard_status_t shard_FrameLayout_set_argument_shapes(shard_FrameLayout_t self, shard_TypeShape_t* shapes, size_t shapes_count)
 	{
 	if (!self)
 	{
@@ -52975,7 +53256,7 @@ extern "C"
 	}
 	try
 	{
-		self->set_argument_shapes(*static_cast<const std::vector<const shard::TypeShape *, gmt::allocator<const shard::TypeShape *>>*>(shapes));
+		self->set_argument_shapes(gmt::vector<const shard::TypeShape*>(static_cast<const shard::TypeShape* const*>(static_cast<const void*>(shapes)), static_cast<const shard::TypeShape* const*>(static_cast<const void*>(shapes)) + shapes_count));
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -53078,7 +53359,7 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_FrameLayout_set_variable_shapes(shard_FrameLayout_t self, const void* shapes)
+	SHARD_API shard_status_t shard_FrameLayout_set_variable_shapes(shard_FrameLayout_t self, shard_TypeShape_t* shapes, size_t shapes_count)
 	{
 	if (!self)
 	{
@@ -53086,7 +53367,7 @@ extern "C"
 	}
 	try
 	{
-		self->set_variable_shapes(*static_cast<const std::vector<const shard::TypeShape *, gmt::allocator<const shard::TypeShape *>>*>(shapes));
+		self->set_variable_shapes(gmt::vector<const shard::TypeShape*>(static_cast<const shard::TypeShape* const*>(static_cast<const void*>(shapes)), static_cast<const shard::TypeShape* const*>(static_cast<const void*>(shapes)) + shapes_count));
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -53814,7 +54095,7 @@ extern "C"
 	}
 	}
 
-	SHARD_API shard_TypeShape_t shard_PragmaticModel_find_or_create_type_shape(shard_PragmaticModel_t self, shard_SemanticModel_t model, shard_StructSymbol_t baseType, const void* genericArgs)
+	SHARD_API shard_TypeShape_t shard_PragmaticModel_find_or_create_type_shape(shard_PragmaticModel_t self, shard_SemanticModel_t model, shard_StructSymbol_t baseType, shard_StructSymbol_t* genericArgs, size_t genericArgs_count)
 	{
 	if (!self)
 	{
@@ -53822,7 +54103,7 @@ extern "C"
 	}
 	try
 	{
-		auto result = self->find_or_create_type_shape(*model, baseType, *static_cast<const std::span<shard::StructSymbol *const>*>(genericArgs));
+		auto result = self->find_or_create_type_shape(*model, baseType, std::span<shard::StructSymbol*>(genericArgs, genericArgs_count));
 		return result;
 	}
 	catch (...)
@@ -53831,7 +54112,7 @@ extern "C"
 	}
 	}
 
-	SHARD_API shard_TypeShape_t shard_PragmaticModel_find_type_shape(shard_PragmaticModel_t self, shard_SemanticModel_t model, shard_StructSymbol_t baseType, const void* genericArgs)
+	SHARD_API shard_TypeShape_t shard_PragmaticModel_find_type_shape(shard_PragmaticModel_t self, shard_SemanticModel_t model, shard_StructSymbol_t baseType, shard_StructSymbol_t* genericArgs, size_t genericArgs_count)
 	{
 	if (!self)
 	{
@@ -53839,7 +54120,7 @@ extern "C"
 	}
 	try
 	{
-		auto result = self->find_type_shape(*model, baseType, *static_cast<const std::span<shard::StructSymbol *const>*>(genericArgs));
+		auto result = self->find_type_shape(*model, baseType, std::span<shard::StructSymbol*>(genericArgs, genericArgs_count));
 		return result;
 	}
 	catch (...)
@@ -54291,7 +54572,7 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_PragmaticModel_set_local_order(shard_PragmaticModel_t self, shard_MethodSymbol_t method, const void* locals)
+	SHARD_API shard_status_t shard_PragmaticModel_set_local_order(shard_PragmaticModel_t self, shard_MethodSymbol_t method, shard_SyntaxSymbol_t* locals, size_t locals_count)
 	{
 	if (!self)
 	{
@@ -54299,7 +54580,7 @@ extern "C"
 	}
 	try
 	{
-		self->set_local_order(method, *static_cast<const std::vector<shard::SyntaxSymbol *, gmt::allocator<shard::SyntaxSymbol *>>*>(locals));
+		self->set_local_order(method, gmt::vector<shard::SyntaxSymbol*>(locals, locals + locals_count));
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -55189,7 +55470,7 @@ extern "C"
 	}
 	}
 
-	SHARD_API shard_TypeShape_t shard_TypeShapeCache_find_or_create_type_shape(shard_TypeShapeCache_t self, shard_SemanticModel_t model, shard_StructSymbol_t baseType, const void* genericArgs)
+	SHARD_API shard_TypeShape_t shard_TypeShapeCache_find_or_create_type_shape(shard_TypeShapeCache_t self, shard_SemanticModel_t model, shard_StructSymbol_t baseType, shard_StructSymbol_t* genericArgs, size_t genericArgs_count)
 	{
 	if (!self)
 	{
@@ -55197,7 +55478,7 @@ extern "C"
 	}
 	try
 	{
-		auto result = self->find_or_create_type_shape(*model, baseType, *static_cast<const std::span<shard::StructSymbol *const>*>(genericArgs));
+		auto result = self->find_or_create_type_shape(*model, baseType, std::span<shard::StructSymbol*>(genericArgs, genericArgs_count));
 		return result;
 	}
 	catch (...)
@@ -55206,7 +55487,7 @@ extern "C"
 	}
 	}
 
-	SHARD_API shard_TypeShape_t shard_TypeShapeCache_find_type_shape(shard_TypeShapeCache_t self, shard_SemanticModel_t model, shard_StructSymbol_t baseType, const void* genericArgs)
+	SHARD_API shard_TypeShape_t shard_TypeShapeCache_find_type_shape(shard_TypeShapeCache_t self, shard_SemanticModel_t model, shard_StructSymbol_t baseType, shard_StructSymbol_t* genericArgs, size_t genericArgs_count)
 	{
 	if (!self)
 	{
@@ -55214,7 +55495,7 @@ extern "C"
 	}
 	try
 	{
-		auto result = self->find_type_shape(*model, baseType, *static_cast<const std::span<shard::StructSymbol *const>*>(genericArgs));
+		auto result = self->find_type_shape(*model, baseType, std::span<shard::StructSymbol*>(genericArgs, genericArgs_count));
 		return result;
 	}
 	catch (...)
@@ -55407,21 +55688,53 @@ extern "C"
 	}
 	}
 
-	SHARD_API void* shard_TypeShape_get_generic_arguments(shard_TypeShape_t self)
+	SHARD_API shard_status_t shard_TypeShape_get_generic_arguments(shard_TypeShape_t self, shard_StructSymbol_t* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
-		return nullptr;
+		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
 	try
 	{
-		auto&& result = self->get_generic_arguments();
-		return const_cast<void*>(static_cast<const void*>(std::addressof(result)));
+		auto result = self->get_generic_arguments();
+		if (out_len)
+		{
+			*out_len = result.size();
+		}
+		if (buffer && buffer_len > 0)
+		{
+			const size_t count = result.size() < buffer_len ? result.size() : buffer_len;
+			for (size_t i = 0; i < count; ++i)
+			{
+				buffer[i] = static_cast<shard_StructSymbol_t>(result[i]);
+			}
+		}
+		return SHARD_STATUS_OK;
 	}
-	catch (...)
-	{
-		return nullptr;
-	}
+		catch (const std::invalid_argument&)
+		{
+			return SHARD_STATUS_ERROR_INVALID_ARGUMENT;
+		}
+		catch (const std::out_of_range&)
+		{
+			return SHARD_STATUS_ERROR_INDEX_OUT_OF_BOUNDS;
+		}
+		catch (const std::length_error&)
+		{
+			return SHARD_STATUS_ERROR_LENGTH_EXCEEDED;
+		}
+		catch (const std::bad_alloc&)
+		{
+			return SHARD_STATUS_ERROR_OUT_OF_MEMORY;
+		}
+		catch (const std::exception&)
+		{
+			return SHARD_STATUS_ERROR_EXECUTION_FAILED;
+		}
+		catch (...)
+		{
+			return SHARD_STATUS_ERROR_UNHANDLED_EXCEPTION;
+		}
 	}
 
 	SHARD_API size_t shard_TypeShape_get_object_bytes(shard_TypeShape_t self)
@@ -55706,7 +56019,7 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_TypeShape_set_vtable(shard_TypeShape_t self, const void* entries)
+	SHARD_API shard_status_t shard_TypeShape_set_vtable(shard_TypeShape_t self, shard_MethodSymbol_t* entries, size_t entries_count)
 	{
 	if (!self)
 	{
@@ -55714,7 +56027,7 @@ extern "C"
 	}
 	try
 	{
-		self->set_vtable(*static_cast<const std::vector<shard::MethodSymbol *, gmt::allocator<shard::MethodSymbol *>>*>(entries));
+		self->set_vtable(gmt::vector<shard::MethodSymbol*>(entries, entries + entries_count));
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -61726,7 +62039,7 @@ extern "C"
 	}
 	}
 
-	SHARD_API shard_NativeAsyncResource_t shard_AsyncRuntime_add_resource(shard_AsyncRuntime_t self, void* resource)
+	SHARD_API shard_NativeAsyncResource_t shard_AsyncRuntime_add_resource(shard_AsyncRuntime_t self, shard_NativeAsyncResource_t resource)
 	{
 	if (!self)
 	{
@@ -61734,7 +62047,7 @@ extern "C"
 	}
 	try
 	{
-		auto result = self->add_resource(std::move(*static_cast<std::unique_ptr<shard::NativeAsyncResource>*>(resource)));
+		auto result = self->add_resource(std::unique_ptr<shard::NativeAsyncResource>(static_cast<shard::NativeAsyncResource*>(resource)));
 		return result;
 	}
 	catch (...)
@@ -67813,22 +68126,22 @@ extern "C"
 	}
 	}
 
-	SHARD_API shard_status_t shard_PrimitiveMath_to_display_string(shard_ObjectInstance_t value_, void** out_value)
+	SHARD_API shard_status_t shard_PrimitiveMath_to_display_string(shard_ObjectInstance_t value_, wchar_t* buffer, size_t buffer_len, size_t* out_len)
 	{
-	if (!out_value)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	*out_value = nullptr;
 	try
 	{
 		auto result = shard::PrimitiveMath::to_display_string(*value_);
-		auto* boxed = shard_box_value<std::basic_string<wchar_t, std::char_traits<wchar_t>, gmt::allocator<wchar_t>>>(std::move(result));
-		if (!boxed)
+		std::wstring_view view(result);
+		if (out_len)
 		{
-			return SHARD_STATUS_ERROR_UNSUPPORTED;
+			*out_len = view.size();
 		}
-		*out_value = boxed;
+		if (buffer && buffer_len > 0)
+		{
+			const std::size_t count = view.size() < buffer_len - 1 ? view.size() : buffer_len - 1;
+			view.copy(buffer, count);
+			buffer[count] = L'\0';
+		}
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -67857,22 +68170,22 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_PrimitiveMath_to_display_string_by_overload_with_value(shard_PrimitiveShapes_t shapes, shard_ObjectInstance_t value_, void** out_value)
+	SHARD_API shard_status_t shard_PrimitiveMath_to_display_string_by_overload_with_value(shard_PrimitiveShapes_t shapes, shard_ObjectInstance_t value_, wchar_t* buffer, size_t buffer_len, size_t* out_len)
 	{
-	if (!out_value)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	*out_value = nullptr;
 	try
 	{
 		auto result = shard::PrimitiveMath::to_display_string(*shapes, *value_);
-		auto* boxed = shard_box_value<std::basic_string<wchar_t, std::char_traits<wchar_t>, gmt::allocator<wchar_t>>>(std::move(result));
-		if (!boxed)
+		std::wstring_view view(result);
+		if (out_len)
 		{
-			return SHARD_STATUS_ERROR_UNSUPPORTED;
+			*out_len = view.size();
 		}
-		*out_value = boxed;
+		if (buffer && buffer_len > 0)
+		{
+			const std::size_t count = view.size() < buffer_len - 1 ? view.size() : buffer_len - 1;
+			view.copy(buffer, count);
+			buffer[count] = L'\0';
+		}
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -68830,26 +69143,26 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_VirtualMachine_get_unhandled_message(shard_VirtualMachine_t self, void** out_value)
+	SHARD_API shard_status_t shard_VirtualMachine_get_unhandled_message(shard_VirtualMachine_t self, wchar_t* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
-	if (!out_value)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	*out_value = nullptr;
 	try
 	{
 		auto result = self->get_unhandled_message();
-		auto* boxed = shard_box_value<std::basic_string<wchar_t, std::char_traits<wchar_t>, gmt::allocator<wchar_t>>>(std::move(result));
-		if (!boxed)
+		std::wstring_view view(result);
+		if (out_len)
 		{
-			return SHARD_STATUS_ERROR_UNSUPPORTED;
+			*out_len = view.size();
 		}
-		*out_value = boxed;
+		if (buffer && buffer_len > 0)
+		{
+			const std::size_t count = view.size() < buffer_len - 1 ? view.size() : buffer_len - 1;
+			view.copy(buffer, count);
+			buffer[count] = L'\0';
+		}
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -74134,21 +74447,6 @@ extern "C"
 		shard_release<rs::stringintern::StringReference>(static_cast<rs::stringintern::StringReference*>(value));
 	}
 
-	SHARD_API void shard_dispose_shard_applicationdomain(void* value)
-	{
-		shard_release<shard::ApplicationDomain>(static_cast<shard::ApplicationDomain*>(value));
-	}
-
-	SHARD_API void shard_dispose_std_basic_string_char_std_char_traits_char_gmt_allocator_char(void* value)
-	{
-		shard_release<std::basic_string<char, std::char_traits<char>, gmt::allocator<char>>>(static_cast<std::basic_string<char, std::char_traits<char>, gmt::allocator<char>>*>(value));
-	}
-
-	SHARD_API void shard_dispose_std_basic_string_wchar_t_std_char_traits_wchar_t_gmt_allocator_wchar_t(void* value)
-	{
-		shard_release<std::basic_string<wchar_t, std::char_traits<wchar_t>, gmt::allocator<wchar_t>>>(static_cast<std::basic_string<wchar_t, std::char_traits<wchar_t>, gmt::allocator<wchar_t>>*>(value));
-	}
-
 	SHARD_API void shard_dispose_std_optional_bool(void* value)
 	{
 		shard_release<std::optional<bool>>(static_cast<std::optional<bool>*>(value));
@@ -74194,84 +74492,328 @@ extern "C"
 		shard_release<std::span<const shard::SyntaxToken>>(static_cast<std::span<const shard::SyntaxToken>*>(value));
 	}
 
-	SHARD_API void shard_dispose_std_span_shard_argumentsyntax_const(void* value)
+	SHARD_API void shard_ApplicationDomain_delete(shard_ApplicationDomain_t value)
 	{
-		shard_release<std::span<shard::ArgumentSyntax *const>>(static_cast<std::span<shard::ArgumentSyntax *const>*>(value));
+		shard_delete<shard::ApplicationDomain>(static_cast<shard::ApplicationDomain*>(value));
 	}
 
-	SHARD_API void shard_dispose_std_span_shard_attributesyntax_const(void* value)
+	// ----------------------------------------------------------------------
+	// Symbols back out of their builders (see the header)
+	// ----------------------------------------------------------------------
+	SHARD_API shard_AccessorSymbol_t shard_SymbolBuilder_AccessorSymbol_get_symbol(shard_SymbolBuilder_AccessorSymbol_t self)
 	{
-		shard_release<std::span<shard::AttributeSyntax *const>>(static_cast<std::span<shard::AttributeSyntax *const>*>(value));
+		if (!self)
+		{
+			return nullptr;
+		}
+
+		return self->get();
 	}
 
-	SHARD_API void shard_dispose_std_span_shard_catchclausesyntax_const(void* value)
+	SHARD_API shard_ConstructorSymbol_t shard_SymbolBuilder_ConstructorSymbol_get_symbol(shard_SymbolBuilder_ConstructorSymbol_t self)
 	{
-		shard_release<std::span<shard::CatchClauseSyntax *const>>(static_cast<std::span<shard::CatchClauseSyntax *const>*>(value));
+		if (!self)
+		{
+			return nullptr;
+		}
+
+		return self->get();
 	}
 
-	SHARD_API void shard_dispose_std_span_shard_enumfielddeclarationsyntax_const(void* value)
+	SHARD_API shard_DelegateTypeSymbol_t shard_SymbolBuilder_DelegateTypeSymbol_get_symbol(shard_SymbolBuilder_DelegateTypeSymbol_t self)
 	{
-		shard_release<std::span<shard::EnumFieldDeclarationSyntax *const>>(static_cast<std::span<shard::EnumFieldDeclarationSyntax *const>*>(value));
+		if (!self)
+		{
+			return nullptr;
+		}
+
+		return self->get();
 	}
 
-	SHARD_API void shard_dispose_std_span_shard_expressionsyntax_const(void* value)
+	SHARD_API shard_EnumSymbol_t shard_SymbolBuilder_EnumSymbol_get_symbol(shard_SymbolBuilder_EnumSymbol_t self)
 	{
-		shard_release<std::span<shard::ExpressionSyntax *const>>(static_cast<std::span<shard::ExpressionSyntax *const>*>(value));
+		if (!self)
+		{
+			return nullptr;
+		}
+
+		return self->get();
 	}
 
-	SHARD_API void shard_dispose_std_span_shard_memberdeclarationsyntax_const(void* value)
+	SHARD_API shard_FieldSymbol_t shard_SymbolBuilder_FieldSymbol_get_symbol(shard_SymbolBuilder_FieldSymbol_t self)
 	{
-		shard_release<std::span<shard::MemberDeclarationSyntax *const>>(static_cast<std::span<shard::MemberDeclarationSyntax *const>*>(value));
+		if (!self)
+		{
+			return nullptr;
+		}
+
+		return self->get();
 	}
 
-	SHARD_API void shard_dispose_std_span_shard_methodsymbol_const(void* value)
+	SHARD_API shard_IndexatorSymbol_t shard_SymbolBuilder_IndexatorSymbol_get_symbol(shard_SymbolBuilder_IndexatorSymbol_t self)
 	{
-		shard_release<std::span<shard::MethodSymbol *const>>(static_cast<std::span<shard::MethodSymbol *const>*>(value));
+		if (!self)
+		{
+			return nullptr;
+		}
+
+		return self->get();
 	}
 
-	SHARD_API void shard_dispose_std_span_shard_parametersyntax_const(void* value)
+	SHARD_API shard_InterfaceSymbol_t shard_SymbolBuilder_InterfaceSymbol_get_symbol(shard_SymbolBuilder_InterfaceSymbol_t self)
 	{
-		shard_release<std::span<shard::ParameterSyntax *const>>(static_cast<std::span<shard::ParameterSyntax *const>*>(value));
+		if (!self)
+		{
+			return nullptr;
+		}
+
+		return self->get();
 	}
 
-	SHARD_API void shard_dispose_std_span_shard_statementsyntax_const(void* value)
+	SHARD_API shard_MethodSymbol_t shard_SymbolBuilder_MethodSymbol_get_symbol(shard_SymbolBuilder_MethodSymbol_t self)
 	{
-		shard_release<std::span<shard::StatementSyntax *const>>(static_cast<std::span<shard::StatementSyntax *const>*>(value));
+		if (!self)
+		{
+			return nullptr;
+		}
+
+		return self->get();
 	}
 
-	SHARD_API void shard_dispose_std_span_shard_structsymbol_const(void* value)
+	SHARD_API shard_NamespaceSymbol_t shard_SymbolBuilder_NamespaceSymbol_get_symbol(shard_SymbolBuilder_NamespaceSymbol_t self)
 	{
-		shard_release<std::span<shard::StructSymbol *const>>(static_cast<std::span<shard::StructSymbol *const>*>(value));
+		if (!self)
+		{
+			return nullptr;
+		}
+
+		return self->get();
 	}
 
-	SHARD_API void shard_dispose_std_span_shard_syntaxsymbol_const(void* value)
+	SHARD_API shard_OperatorSymbol_t shard_SymbolBuilder_OperatorSymbol_get_symbol(shard_SymbolBuilder_OperatorSymbol_t self)
 	{
-		shard_release<std::span<shard::SyntaxSymbol *const>>(static_cast<std::span<shard::SyntaxSymbol *const>*>(value));
+		if (!self)
+		{
+			return nullptr;
+		}
+
+		return self->get();
 	}
 
-	SHARD_API void shard_dispose_std_span_shard_translationunitsyntax_const(void* value)
+	SHARD_API shard_PropertySymbol_t shard_SymbolBuilder_PropertySymbol_get_symbol(shard_SymbolBuilder_PropertySymbol_t self)
 	{
-		shard_release<std::span<shard::TranslationUnitSyntax *const>>(static_cast<std::span<shard::TranslationUnitSyntax *const>*>(value));
+		if (!self)
+		{
+			return nullptr;
+		}
+
+		return self->get();
 	}
 
-	SHARD_API void shard_dispose_std_span_shard_typeparametersyntax_const(void* value)
+	SHARD_API shard_StructSymbol_t shard_SymbolBuilder_StructSymbol_get_symbol(shard_SymbolBuilder_StructSymbol_t self)
 	{
-		shard_release<std::span<shard::TypeParameterSyntax *const>>(static_cast<std::span<shard::TypeParameterSyntax *const>*>(value));
+		if (!self)
+		{
+			return nullptr;
+		}
+
+		return self->get();
 	}
 
-	SHARD_API void shard_dispose_std_span_shard_typesyntax_const(void* value)
+	SHARD_API shard_TypeParameterSymbol_t shard_SymbolBuilder_TypeParameterSymbol_get_symbol(shard_SymbolBuilder_TypeParameterSymbol_t self)
 	{
-		shard_release<std::span<shard::TypeSyntax *const>>(static_cast<std::span<shard::TypeSyntax *const>*>(value));
+		if (!self)
+		{
+			return nullptr;
+		}
+
+		return self->get();
 	}
 
-	SHARD_API void shard_dispose_std_span_shard_usingdirectivesyntax_const(void* value)
+	// ----------------------------------------------------------------------
+	// Embedder conveniences (the matching declarations are in the header)
+	// ----------------------------------------------------------------------
+	SHARD_API shard_status_t shard_DiagnosticsContext_get_count(shard_DiagnosticsContext_t self, std::size_t* out_count)
 	{
-		shard_release<std::span<shard::UsingDirectiveSyntax *const>>(static_cast<std::span<shard::UsingDirectiveSyntax *const>*>(value));
+		if (!self)
+		{
+			return SHARD_STATUS_ERROR_NULL_POINTER;
+		}
+		if (!out_count)
+		{
+			return SHARD_STATUS_ERROR_NULL_POINTER;
+		}
+		try
+		{
+			*out_count = self->get_diagnostics().size();
+			return SHARD_STATUS_OK;
+		}
+			catch (const std::invalid_argument&)
+			{
+				return SHARD_STATUS_ERROR_INVALID_ARGUMENT;
+			}
+			catch (const std::out_of_range&)
+			{
+				return SHARD_STATUS_ERROR_INDEX_OUT_OF_BOUNDS;
+			}
+			catch (const std::length_error&)
+			{
+				return SHARD_STATUS_ERROR_LENGTH_EXCEEDED;
+			}
+			catch (const std::bad_alloc&)
+			{
+				return SHARD_STATUS_ERROR_OUT_OF_MEMORY;
+			}
+			catch (const std::exception&)
+			{
+				return SHARD_STATUS_ERROR_EXECUTION_FAILED;
+			}
+			catch (...)
+			{
+				return SHARD_STATUS_ERROR_UNHANDLED_EXCEPTION;
+			}
 	}
 
-	SHARD_API void shard_dispose_std_span_shard_whereclausesyntax_const(void* value)
+	SHARD_API shard_status_t shard_DiagnosticsContext_get_diagnostic_at(shard_DiagnosticsContext_t self, std::size_t index, shard_Diagnostic_t* out_value)
 	{
-		shard_release<std::span<shard::WhereClauseSyntax *const>>(static_cast<std::span<shard::WhereClauseSyntax *const>*>(value));
+		if (!self)
+		{
+			return SHARD_STATUS_ERROR_NULL_POINTER;
+		}
+		if (!out_value)
+		{
+			return SHARD_STATUS_ERROR_NULL_POINTER;
+		}
+		*out_value = nullptr;
+		try
+		{
+			auto diagnostics = self->get_diagnostics();
+			if (index >= diagnostics.size())
+			{
+				return SHARD_STATUS_ERROR_INDEX_OUT_OF_BOUNDS;
+			}
+			*out_value = const_cast<shard::Diagnostic*>(diagnostics.data() + index);
+			return SHARD_STATUS_OK;
+		}
+			catch (const std::invalid_argument&)
+			{
+				return SHARD_STATUS_ERROR_INVALID_ARGUMENT;
+			}
+			catch (const std::out_of_range&)
+			{
+				return SHARD_STATUS_ERROR_INDEX_OUT_OF_BOUNDS;
+			}
+			catch (const std::length_error&)
+			{
+				return SHARD_STATUS_ERROR_LENGTH_EXCEEDED;
+			}
+			catch (const std::bad_alloc&)
+			{
+				return SHARD_STATUS_ERROR_OUT_OF_MEMORY;
+			}
+			catch (const std::exception&)
+			{
+				return SHARD_STATUS_ERROR_EXECUTION_FAILED;
+			}
+			catch (...)
+			{
+				return SHARD_STATUS_ERROR_UNHANDLED_EXCEPTION;
+			}
+	}
+
+	SHARD_API shard_status_t shard_VirtualMachine_get_unhandled_message_w(shard_VirtualMachine_t self, wchar_t* buffer, std::size_t buffer_len, std::size_t* out_len)
+	{
+		if (!self)
+		{
+			return SHARD_STATUS_ERROR_NULL_POINTER;
+		}
+		try
+		{
+			auto result = self->get_unhandled_message();
+			const std::wstring_view view(result);
+			if (out_len)
+			{
+				*out_len = view.size();
+			}
+			if (buffer && buffer_len > 0)
+			{
+				const std::size_t count = view.size() < buffer_len - 1 ? view.size() : buffer_len - 1;
+				view.copy(buffer, count);
+				buffer[count] = L'\0';
+			}
+			return SHARD_STATUS_OK;
+		}
+			catch (const std::invalid_argument&)
+			{
+				return SHARD_STATUS_ERROR_INVALID_ARGUMENT;
+			}
+			catch (const std::out_of_range&)
+			{
+				return SHARD_STATUS_ERROR_INDEX_OUT_OF_BOUNDS;
+			}
+			catch (const std::length_error&)
+			{
+				return SHARD_STATUS_ERROR_LENGTH_EXCEEDED;
+			}
+			catch (const std::bad_alloc&)
+			{
+				return SHARD_STATUS_ERROR_OUT_OF_MEMORY;
+			}
+			catch (const std::exception&)
+			{
+				return SHARD_STATUS_ERROR_EXECUTION_FAILED;
+			}
+			catch (...)
+			{
+				return SHARD_STATUS_ERROR_UNHANDLED_EXCEPTION;
+			}
+	}
+
+	SHARD_API shard_status_t shard_CompilationContext_add_libraries_w(shard_CompilationContext_t self, const wchar_t* const* paths, std::size_t count)
+	{
+		if (!self)
+		{
+			return SHARD_STATUS_ERROR_NULL_POINTER;
+		}
+		if (paths == nullptr && count != 0)
+		{
+			return SHARD_STATUS_ERROR_NULL_POINTER;
+		}
+		try
+		{
+			gmt::vector<std::filesystem::path> resolved;
+			resolved.reserve(count);
+			for (std::size_t i = 0; i < count; ++i)
+			{
+				resolved.push_back(std::filesystem::path(paths[i] != nullptr ? paths[i] : L""));
+			}
+			self->add_libraries(resolved);
+			return SHARD_STATUS_OK;
+		}
+			catch (const std::invalid_argument&)
+			{
+				return SHARD_STATUS_ERROR_INVALID_ARGUMENT;
+			}
+			catch (const std::out_of_range&)
+			{
+				return SHARD_STATUS_ERROR_INDEX_OUT_OF_BOUNDS;
+			}
+			catch (const std::length_error&)
+			{
+				return SHARD_STATUS_ERROR_LENGTH_EXCEEDED;
+			}
+			catch (const std::bad_alloc&)
+			{
+				return SHARD_STATUS_ERROR_OUT_OF_MEMORY;
+			}
+			catch (const std::exception&)
+			{
+				return SHARD_STATUS_ERROR_EXECUTION_FAILED;
+			}
+			catch (...)
+			{
+				return SHARD_STATUS_ERROR_UNHANDLED_EXCEPTION;
+			}
 	}
 
 }
