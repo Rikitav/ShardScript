@@ -71,7 +71,9 @@ namespace shard
 			MethodSymbol* method = nullptr;
 			const ExpressionSyntax* closureSite = nullptr;
 
-			/// <summary>Declaration order, which is what the frame layout follows.</summary>
+			/// <summary>
+			/// Declaration order, which is what the frame layout follows.
+			/// </summary>
 			gmt::vector<SyntaxSymbol*> orderedLocals;
 			gmt::unordered_map<SyntaxSymbol*, Node> locals;
 			gmt::unordered_map<const ExpressionSyntax*, Node> sites;
