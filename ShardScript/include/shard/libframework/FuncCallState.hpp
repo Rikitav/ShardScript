@@ -6,6 +6,7 @@
 #include <shard/runtime/ObjectInstance.hpp>
 #include <shard/runtime/VirtualMachine.hpp>
 
+#include <shard/libframework/FieldView.hpp>
 #include <shard/libframework/NativeHandlers.hpp>
 #include <shard/libframework/Sink.hpp>
 
@@ -183,6 +184,12 @@ namespace shard
 		/// as the claim the store just established.
 		/// </summary>
 		Bounded<ObjectInstance> store_field(std::uint32_t slot, ObjectInstance value) const;
+
+		/// <summary>
+		/// One field of the receiver, for reading and for scalar writes that never needed a
+		/// claim: the same instance store_field writes a reference into.
+		/// </summary>
+		FieldView field(std::uint32_t slot) const;
 
 		bool get_boolean_argument(std::size_t index) const;
 		std::int64_t get_integer_argument(std::size_t index) const;

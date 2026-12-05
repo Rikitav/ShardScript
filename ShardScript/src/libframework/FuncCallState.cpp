@@ -264,6 +264,11 @@ Bounded<ObjectInstance> FuncCallState::store_field(std::uint32_t slot, ObjectIns
 	return Bounded<ObjectInstance>(value);
 }
 
+FieldView FuncCallState::field(std::uint32_t slot) const
+{
+	return FieldView(get_argument(0), slot);
+}
+
 bool FuncCallState::get_boolean_argument(std::size_t index) const
 {
 	return get_argument(index).as_boolean();

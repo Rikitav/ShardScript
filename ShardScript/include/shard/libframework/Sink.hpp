@@ -59,6 +59,8 @@ namespace shard
 
 		// ---- methods -----------------------------------------------------------
 
+		bool is_null() const { return m_value == nullptr; }
+
 		T raw() const { return m_value; }
 	};
 
@@ -95,6 +97,8 @@ namespace shard
 			: m_value(other.raw()) { }
 
 		// ---- methods -----------------------------------------------------------
+
+		bool is_null() const { return m_value == nullptr; }
 
 		T raw() const { return m_value; }
 	};
