@@ -7,6 +7,7 @@
 #include <shard/runtime/VirtualMachine.hpp>
 
 #include <shard/libframework/NativeHandlers.hpp>
+#include <shard/libframework/Sink.hpp>
 
 #include <shard/semantic/symbols/ConstructorSymbol.hpp>
 #include <shard/semantic/symbols/MethodSymbol.hpp>
@@ -163,6 +164,25 @@ namespace shard
 
 		std::size_t get_argument_count() const;
 		ObjectInstance get_argument(std::size_t index) const;
+
+		/// <summary>
+		/// An argument with the claim its storage actually supports: valid for this call and no
+		/// longer, which is what makes it unusable where a longer-lived value is required.
+		/// </summary>
+		Borrowed<ObjectInstance> borrow_argument(std::size_t index) const;
+
+		/// <summary>
+		/// Promotes a value to one that outlives the call, copying it onto the heap when its
+		/// storage is the frame. The holder keeps it alive and releases it at scope exit.
+		/// </summary>
+		Heaped<ObjectInstance> heaped(ObjectInstance value) const;
+
+		/// <summary>
+		/// Stores a reference into a slot of the receiver, which is what makes it outlive the
+		/// call: the receiver's field is the reference that keeps it. The stored value comes back
+		/// as the claim the store just established.
+		/// </summary>
+		Bounded<ObjectInstance> store_field(std::uint32_t slot, ObjectInstance value) const;
 
 		bool get_boolean_argument(std::size_t index) const;
 		std::int64_t get_integer_argument(std::size_t index) const;

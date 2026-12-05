@@ -244,6 +244,26 @@ ObjectInstance FuncCallState::get_argument(std::size_t index) const
 	return m_frame->get_local(static_cast<std::uint16_t>(index));
 }
 
+Borrowed<ObjectInstance> FuncCallState::borrow_argument(std::size_t index) const
+{
+	return Borrowed<ObjectInstance>(get_argument(index));
+}
+
+Heaped<ObjectInstance> FuncCallState::heaped(ObjectInstance value) const
+{
+	return Heaped<ObjectInstance>(value);
+}
+
+Bounded<ObjectInstance> FuncCallState::store_field(std::uint32_t slot, ObjectInstance value) const
+{
+	ObjectInstance receiver = get_argument(0);
+	if (receiver == nullptr)
+		throw std::invalid_argument("a store needs the receiver");
+
+	receiver.set_field(slot, value);
+	return Bounded<ObjectInstance>(value);
+}
+
 bool FuncCallState::get_boolean_argument(std::size_t index) const
 {
 	return get_argument(index).as_boolean();
