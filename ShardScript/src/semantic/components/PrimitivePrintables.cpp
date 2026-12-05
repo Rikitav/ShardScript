@@ -1,148 +1,77 @@
 #include <shard/semantic/SymbolTable.hpp>
-#include <shard/semantic/SymbolBuilder.hpp>
 
-#include <shard/semantic/symbols/StructSymbol.hpp>
 #include <shard/semantic/symbols/MethodSymbol.hpp>
 
-#include <shard/runtime/MethodCallState.hpp>
+#include <shard/LibraryMetadata.hpp>
+#include <shard/libframework/FuncCallState.hpp>
 
-#include <sstream>
+#include <gmt/Containers.hpp>
+
+#include <string>
 
 using namespace shard;
 
 namespace
 {
-	template<typename T>
-	static inline void make_printable(TypeSymbol*& symbol, SymbolTable* table, MethodSymbolDelegate toString)
+	static void primitive_boolean_to_string(FuncCallState& context)
 	{
-		SymbolBuilder<T> builder(table, static_cast<T*>(symbol));
-		builder.Implements(TRAIT_PRINTABLE);
+		context.set_return_string(context.get_boolean_argument(0) ? L"true" : L"false");
+	}
 
-		builder.AddMethod(L"ToString", SymbolTable::Primitives::String, LINK_INSTANCE)
-			.IsImplementationOf(TRAIT_PRINTABLE_ToString)
-			.SetCallback(toString);
+	static void primitive_integer_to_string(FuncCallState& context)
+	{
+		context.set_return_string(std::to_wstring(context.get_integer_argument(0)));
+	}
+
+	static void primitive_float_to_string(FuncCallState& context)
+	{
+		context.set_return_string(std::to_wstring(context.get_float_argument(0)));
+	}
+
+	static void primitive_char_to_string(FuncCallState& context)
+	{
+		context.set_return_string(gmt::wstring(1, context.get_char_argument(0)));
+	}
+
+	static void primitive_byte_to_string(FuncCallState& context)
+	{
+		context.set_return_string(std::to_wstring(context.get_integer_argument(0)));
+	}
+
+	static void primitive_nint_to_string(FuncCallState& context)
+	{
+		context.set_return_string(std::to_wstring(context.get_integer_argument(0)));
+	}
+
+	static void primitive_string_to_string(FuncCallState& context)
+	{
+		context.set_return(context.get_argument(0));
+	}
+
+	static void make_printable(SymbolTable& table, StructSymbol* symbol, StructSymbol* printable, FuncHandler callback)
+	{
+		MethodSymbol* toString = table.emplace<MethodSymbol>(L"ToString", symbol);
+		toString->set_return_type(table.get_string_primitive());
+		toString->set_accesibility(ACS_PUBLIC);
+		toString->set_linking(LINK_INSTANCE);
+		toString->set_calling_convention(CallingConvention::NativeSync);
+		toString->set_function_pointer(reinterpret_cast<void*>(callback));
+		toString->set_effects_computed(true);
+
+		symbol->methods.push_back(toString);
+		symbol->interfaces.push_back(printable);
 	}
 }
 
-static void primitive_boolean_to_string(const CallState& context)
+void SymbolTable::resolve_primitive_printables()
 {
-	bool value = context.Args[0].AsBoolean();
-	context.PlaceReturned(context.Collector.FromString(std::wstring(value ? L"true" : L"false")));
-	return;
-}
+	StructSymbol* printable = static_cast<StructSymbol*>(get_standard_type(StandardTypes::IPrintable));
 
-static void primitive_integer_to_string(const CallState& context)
-{
-	std::int64_t value = context.Args[0].AsInteger();
-	context.PlaceReturned(context.Collector.FromString(std::to_wstring(value)));
-	return;
-}
-
-static void primitive_double_to_string(const CallState& context)
-{
-	double value = context.Args[0].AsDouble();
-	context.PlaceReturned(context.Collector.FromString(std::to_wstring(value)));
-	return;
-}
-
-static void primitive_char_to_string(const CallState& context)
-{
-	wchar_t value = context.Args[0].AsCharacter();
-	context.PlaceReturned(context.Collector.FromString(std::wstring(1, value)));
-	return;
-}
-
-static void primitive_byte_to_string(const CallState& context)
-{
-	std::uint8_t value = context.Args[0].AsByte();
-	context.PlaceReturned(context.Collector.FromString(std::to_wstring(static_cast<int>(value))));
-	return;
-}
-
-static void primitive_string_to_string(const CallState& context)
-{
-	ObjectInstance self = context.Args[0];
-	context.PlaceReturned(self);
-	return;
-}
-
-static void primitive_array_to_string(const CallState& context)
-{
-	auto InvokeToString = [&](ObjectInstance instance) -> ObjectInstance
-	{
-		TypeSymbol* type = const_cast<TypeSymbol*>(instance.getInfo());
-		MethodSymbol* implementation = type->FindInterfaceImplementation(TRAIT_PRINTABLE_ToString);
-
-		if (implementation == nullptr)
-			return ObjectInstance();
-
-		context.Runtimer.InvokeMethod(implementation, { instance });
-		ObjectInstance result = context.Runtimer.CurrentFrame()->PopStack();
-		if (result.IsNullInstance() || result.getInfo() != SymbolTable::Primitives::String)
-			throw std::runtime_error("ToString did not return a string");
-
-		return result;
-	};
-
-	auto AppendAsString = [&](std::wostringstream& result, ObjectInstance instance) -> void
-	{
-		ObjectInstance asString = InvokeToString(instance);
-		if (asString.IsNullInstance())
-		{
-			result << instance.getInfo()->FullName;
-			return;
-		}
-
-		result << asString.AsString();
-		context.Collector.CollectInstance(asString);
-	};
-
-	ObjectInstance instance = context.Args[0]; // this
-	const ArrayTypeSymbol* array = static_cast<const ArrayTypeSymbol*>(instance.getInfo());
-	size_t size = instance.GetArrayLength();
-
-	if (size == 0)
-	{
-		context.PlaceReturned(context.Collector.FromString(L"[]"));
-		return;
-	}
-
-	std::wostringstream result;
-	result << L"[";
-
-	ObjectInstance element = instance.GetElement(0);
-	AppendAsString(result, element);
-	// context.Collector.CollectInstance(element);  // GetElement returns array-owned element, do not collect
-
-	for (size_t i = 1; i < size; ++i)
-	{
-		result << L", ";
-		ObjectInstance element = instance.GetElement(i);
-		AppendAsString(result, element);
-		// context.Collector.CollectInstance(element);  // GetElement returns array-owned element, do not collect
-	}
-
-	result << L"]";
-	context.PlaceReturned(context.Collector.FromString(result.str()));
-	return;
-}
-
-static void primitive_nint_to_string(const CallState& context)
-{
-	std::size_t self = reinterpret_cast<std::size_t>(context.Args[0].AsNint());
-	context.PlaceReturned(context.Collector.FromString(std::to_wstring(self)));
-	return;
-}
-
-void SymbolTable::ResolvePrimitivePrintables(SymbolTable* globalTable)
-{
-	// Make standard primitives implement IPrintable
-	make_printable<StructSymbol>(SymbolTable::Primitives::Boolean, globalTable, &primitive_boolean_to_string);
-	make_printable<StructSymbol>(SymbolTable::Primitives::Integer, globalTable, &primitive_integer_to_string);
-	make_printable<StructSymbol>(SymbolTable::Primitives::Double, globalTable, &primitive_double_to_string);
-	make_printable<StructSymbol>(SymbolTable::Primitives::Char, globalTable, &primitive_char_to_string);
-	make_printable<StructSymbol>(SymbolTable::Primitives::Byte, globalTable, &primitive_byte_to_string);
-	make_printable<ClassSymbol>(SymbolTable::Primitives::String, globalTable, &primitive_string_to_string);
-	make_printable<ClassSymbol>(SymbolTable::Primitives::Array, globalTable, &primitive_array_to_string);
-	make_printable<StructSymbol>(SymbolTable::Primitives::NativeInteger, globalTable, &primitive_nint_to_string);
+	make_printable(*this, m_boolean, printable, &primitive_boolean_to_string);
+	make_printable(*this, m_integer, printable, &primitive_integer_to_string);
+	make_printable(*this, m_float, printable, &primitive_float_to_string);
+	make_printable(*this, m_char, printable, &primitive_char_to_string);
+	make_printable(*this, m_byte, printable, &primitive_byte_to_string);
+	make_printable(*this, m_nativeInteger, printable, &primitive_nint_to_string);
+	make_printable(*this, m_string, printable, &primitive_string_to_string);
 }

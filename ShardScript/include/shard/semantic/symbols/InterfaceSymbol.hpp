@@ -1,24 +1,24 @@
 #pragma once
-#include <shard/ShardScriptAPI.hpp>
-
-#include <shard/semantic/symbols/TypeSymbol.hpp>
+#include <shard/Definitions.hpp>
 
 #include <shard/parsing/SyntaxKind.hpp>
+#include <shard/semantic/symbols/StructSymbol.hpp>
 
-#include <string>
+#include <string_view>
 
 namespace shard
 {
-    class SHARD_API InterfaceSymbol : public TypeSymbol
-    {
-    public:
-        inline InterfaceSymbol(const std::wstring& name) : TypeSymbol(name, SyntaxKind::InterfaceDeclaration)
-        {
-            Inlining = TypeInlining::ByReference;
-        }
+	class SHARD_API InterfaceSymbol final : public StructSymbol
+	{
+	public:
+		InterfaceSymbol(std::wstring_view name, SyntaxSymbol* parent);
+		InterfaceSymbol(gmt::StringReference name, SyntaxSymbol* parent);
+		virtual ~InterfaceSymbol() = default;
 
-        inline InterfaceSymbol(const InterfaceSymbol& other) = delete;
+		InterfaceSymbol(const InterfaceSymbol& other) = delete;
+		InterfaceSymbol& operator=(const InterfaceSymbol& other) = delete;
 
-        inline virtual ~InterfaceSymbol() override = default;
-    };
+		InterfaceSymbol(InterfaceSymbol&& other) = delete;
+		InterfaceSymbol& operator=(InterfaceSymbol&& other) = delete;
+	};
 }

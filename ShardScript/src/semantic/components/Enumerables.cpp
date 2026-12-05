@@ -1,156 +1,133 @@
-#include <shard/semantic/symbols/TypeSymbol.hpp>
-#include <shard/semantic/symbols/FieldSymbol.hpp>
-
-#include <shard/parsing/SyntaxNode.hpp>
-#include <shard/parsing/SyntaxKind.hpp>
-
-#include <shard/semantic/TypeLayout.hpp>
 #include <shard/semantic/SymbolTable.hpp>
-#include <shard/semantic/SymbolFactory.hpp>
-#include <shard/semantic/SymbolBuilder.hpp>
 
-#include <shard/runtime/ObjectInstance.hpp>
-#include <shard/runtime/MethodCallState.hpp>
-
-#include <cstdint>
+#include <shard/semantic/symbols/AccessorSymbol.hpp>
+#include <shard/semantic/symbols/FieldSymbol.hpp>
+#include <shard/semantic/symbols/IndexatorSymbol.hpp>
+#include <shard/semantic/symbols/InterfaceSymbol.hpp>
+#include <shard/semantic/symbols/MethodSymbol.hpp>
+#include <shard/semantic/symbols/ParameterSymbol.hpp>
+#include <shard/semantic/symbols/PropertySymbol.hpp>
+#include <shard/semantic/symbols/TypeParameterSymbol.hpp>
 
 using namespace shard;
 
-namespace
+void SymbolTable::resolve_enumerables()
 {
-	static inline void inherit_size(FieldSymbol* field)
-	{
-		TypeSymbol* parent = static_cast<TypeSymbol*>(field->Parent);
-		if (field->SlotIndex == std::numeric_limits<std::uint32_t>::max())
-			field->SlotIndex = parent->NextSlotIndex++;
+	// the runtime wires the getter's function pointer when a virtual machine exists
+	PropertySymbol* arrayLength = m_arena.emplace_obj<PropertySymbol>(L"Length", SyntaxKind::PropertyDeclaration, m_array);
+	arrayLength->set_return_type(m_integer);
+	arrayLength->set_accesibility(ACS_PUBLIC);
+	arrayLength->set_linking(LINK_INSTANCE);
 
-		parent->MemoryBytesSize = AlignUp(parent->MemoryBytesSize, GetTypeAlignment(field->ReturnType));
-		field->MemoryBytesOffset = parent->MemoryBytesSize;
-		parent->MemoryBytesSize += field->ReturnType->GetInlineSize();
-	}
-}
+	AccessorSymbol* arrayLengthGetter = m_arena.emplace_obj<AccessorSymbol>(L"get", arrayLength);
+	arrayLengthGetter->set_return_type(m_integer);
+	arrayLengthGetter->set_linking(LINK_INSTANCE);
+	arrayLengthGetter->set_accesibility(ACS_PUBLIC);
+	arrayLengthGetter->set_calling_convention(CallingConvention::NativeSync);
+	arrayLengthGetter->set_effects_computed(true);
 
-static void array_enumerator_MoveNext(const CallState& context)
-{
-	ObjectInstance self = context.Args[0];
-	std::int64_t index = self.GetField(CLASS_ARRAYENUMERATOR_IndexField->SlotIndex).AsInteger();
-	std::int64_t length = self.GetField(CLASS_ARRAYENUMERATOR_LengthField->SlotIndex).AsInteger();
+	arrayLength->set_getter(arrayLengthGetter);
+	m_array->properties.push_back(arrayLength);
 
-	index++;
-	self.SetField(CLASS_ARRAYENUMERATOR_IndexField->SlotIndex, context.Collector.FromInteger(index));
+	// lazy integer range sequence
+	StructSymbol* rangeEnumerable = m_arena.emplace_obj<StructSymbol>(L"RangeEnumerable", SyntaxKind::StructDeclaration, m_rootNamespace);
 
-	context.ReturnInteger(index < length);
-	return;
-}
+	FieldSymbol* rangeFromField = m_arena.emplace_obj<FieldSymbol>(L"_from", rangeEnumerable);
+	rangeFromField->set_return_type(m_integer);
+	rangeFromField->set_accesibility(ACS_PRIVATE);
+	rangeFromField->set_linking(LINK_INSTANCE);
 
-static void array_enumerator_Current_get(const CallState& context)
-{
-	ObjectInstance self = context.Args[0];
-	std::int64_t index = self.GetField(CLASS_ARRAYENUMERATOR_IndexField->SlotIndex).AsInteger();
-	ObjectInstance source = self.GetField(CLASS_ARRAYENUMERATOR_SourceField->SlotIndex);
-	ObjectInstance element = source.GetElement(static_cast<std::size_t>(index));
-	context.PlaceReturned(element);
-	return;
-}
+	FieldSymbol* rangeToField = m_arena.emplace_obj<FieldSymbol>(L"_to", rangeEnumerable);
+	rangeToField->set_return_type(m_integer);
+	rangeToField->set_accesibility(ACS_PRIVATE);
+	rangeToField->set_linking(LINK_INSTANCE);
 
-static void primitive_array_get_enumerator(const CallState& context)
-{
-	ObjectInstance array = context.Args[0];
-	const ArrayTypeSymbol* arrayType = static_cast<const ArrayTypeSymbol*>(array.getInfo());
-	TypeSymbol* concreteT = const_cast<TypeSymbol*>(arrayType->UnderlayingType);
+	FieldSymbol* rangeCurrentField = m_arena.emplace_obj<FieldSymbol>(L"_current", rangeEnumerable);
+	rangeCurrentField->set_return_type(m_integer);
+	rangeCurrentField->set_accesibility(ACS_PRIVATE);
+	rangeCurrentField->set_linking(LINK_INSTANCE);
 
-	ObjectInstance enumerator = context.Collector.AllocateGeneric(CLASS_ARRAYENUMERATOR, std::vector<TypeSymbol*>{ concreteT });
-	enumerator.SetField(CLASS_ARRAYENUMERATOR_SourceField->SlotIndex, array);
-	enumerator.SetField(CLASS_ARRAYENUMERATOR_IndexField->SlotIndex, context.Collector.FromInteger(static_cast<std::int64_t>(-1)));
-	enumerator.SetField(CLASS_ARRAYENUMERATOR_LengthField->SlotIndex, context.Collector.FromInteger(static_cast<std::int64_t>(array.GetArrayLength())));
+	MethodSymbol* rangeMoveNext = m_arena.emplace_obj<MethodSymbol>(L"MoveNext", rangeEnumerable);
+	rangeMoveNext->set_return_type(m_boolean);
+	rangeMoveNext->set_accesibility(ACS_PUBLIC);
+	rangeMoveNext->set_linking(LINK_INSTANCE);
+	rangeMoveNext->set_calling_convention(CallingConvention::NativeSync);
+	rangeMoveNext->set_effects_computed(true);
 
-	context.PlaceReturned(enumerator);
-	return;
-}
+	PropertySymbol* rangeCurrent = m_arena.emplace_obj<PropertySymbol>(L"Current", SyntaxKind::PropertyDeclaration, rangeEnumerable);
+	rangeCurrent->set_return_type(m_integer);
+	rangeCurrent->set_accesibility(ACS_PUBLIC);
+	rangeCurrent->set_linking(LINK_INSTANCE);
 
-static void primitive_array_Length_get(const CallState& context)
-{
-	ObjectInstance array = context.Args[0];
-	context.ReturnInteger(array.GetArrayLength());
-	return;
-}
+	AccessorSymbol* rangeCurrentGetter = m_arena.emplace_obj<AccessorSymbol>(L"get", rangeCurrent);
+	rangeCurrentGetter->set_return_type(m_integer);
+	rangeCurrentGetter->set_linking(LINK_INSTANCE);
+	rangeCurrentGetter->set_accesibility(ACS_PUBLIC);
+	rangeCurrentGetter->set_calling_convention(CallingConvention::NativeSync);
+	rangeCurrentGetter->set_effects_computed(true);
 
-static void primitive_array_GetElement(const CallState& context)
-{
-	ObjectInstance array = context.Args[0];
-	std::int64_t index = context.Args[1].AsInteger();
-	ObjectInstance element = array.GetElement(static_cast<std::size_t>(index), context.Frame);
-	context.PlaceReturned(element);
-	return;
-}
+	rangeCurrent->set_getter(rangeCurrentGetter);
 
-static void primitive_array_SetElement(const CallState& context)
-{
-	ObjectInstance array = context.Args[0];
-	std::int64_t index = context.Args[1].AsInteger();
-	ObjectInstance value = context.Args[2];
-	array.SetElement(static_cast<std::size_t>(index), value, context.Frame);
-	return;
-}
+	rangeEnumerable->fields.push_back(rangeFromField);
+	rangeEnumerable->fields.push_back(rangeToField);
+	rangeEnumerable->fields.push_back(rangeCurrentField);
+	rangeEnumerable->methods.push_back(rangeMoveNext);
+	rangeEnumerable->properties.push_back(rangeCurrent);
 
-void SymbolTable::ResolveEnumerables(SymbolTable* globalTable)
-{
-	SymbolFactory factory(globalTable);
+	set_standard_type(StandardTypes::RangeEnumerable, rangeEnumerable);
+	set_standard_type(StandardTypes::RangeEnumerable_FromField, rangeFromField);
+	set_standard_type(StandardTypes::RangeEnumerable_ToField, rangeToField);
+	set_standard_type(StandardTypes::RangeEnumerable_CurrentField, rangeCurrentField);
+	set_standard_type(StandardTypes::RangeEnumerable_MoveNext, rangeMoveNext);
+	set_standard_type(StandardTypes::RangeEnumerable_Current_get, rangeCurrentGetter);
 
-	// ArrayEnumerator<T>
-	{
-		SymbolBuilder<ClassSymbol> builder(globalTable, L"ArrayEnumerator", SymbolTable::Global::Namespace);
-		CLASS_ARRAYENUMERATOR = builder
-			.Implements(TRAIT_ENUMERATOR)
-			.DeclareGlobal();
+	// the for-in iteration contract for index-based collections
+	InterfaceSymbol* indexable = m_arena.emplace_obj<InterfaceSymbol>(L"IIndexable", m_rootNamespace);
 
-		CLASS_ARRAYENUMERATOR_T = builder
-			.AddTypeParameter(L"T");
+	TypeParameterSymbol* indexableT = m_arena.emplace_obj<TypeParameterSymbol>(L"T", indexable);
+	indexable->type_parameters.push_back(indexableT);
 
-		CLASS_ARRAYENUMERATOR_SourceField = builder
-			.AddField(L"_source", factory.Array(CLASS_ARRAYENUMERATOR_T), LINK_INSTANCE, ACS_PRIVATE);
+	PropertySymbol* indexableCount = m_arena.emplace_obj<PropertySymbol>(L"Count", SyntaxKind::PropertyDeclaration, indexable);
+	indexableCount->set_return_type(m_integer);
+	indexableCount->set_accesibility(ACS_PUBLIC);
+	indexableCount->set_linking(LINK_INSTANCE);
 
-		CLASS_ARRAYENUMERATOR_IndexField = builder
-			.AddField(L"_index", TYPE_INT, LINK_INSTANCE, ACS_PRIVATE);
+	// accessor names follow the implementation convention ('get_Count' for
+	// properties, 'get' for indexators): interface dispatch resolves by name
+	AccessorSymbol* indexableCountGetter = m_arena.emplace_obj<AccessorSymbol>(L"get_Count", indexableCount);
+	indexableCountGetter->set_return_type(m_integer);
+	indexableCountGetter->set_linking(LINK_INSTANCE);
+	indexableCountGetter->set_accesibility(ACS_PUBLIC);
+	indexableCountGetter->set_is_virtual(true);
 
-		CLASS_ARRAYENUMERATOR_LengthField = builder
-			.AddField(L"_length", TYPE_INT, LINK_INSTANCE, ACS_PRIVATE);
+	indexableCount->set_getter(indexableCountGetter);
 
-		inherit_size(CLASS_ARRAYENUMERATOR_SourceField);
-		inherit_size(CLASS_ARRAYENUMERATOR_IndexField);
-		inherit_size(CLASS_ARRAYENUMERATOR_LengthField);
+	IndexatorSymbol* indexableIndexator = m_arena.emplace_obj<IndexatorSymbol>(L"index", indexable);
+	indexableIndexator->set_return_type(indexableT);
+	indexableIndexator->set_accesibility(ACS_PUBLIC);
+	indexableIndexator->set_linking(LINK_INSTANCE);
 
-		builder.AddMethod(L"MoveNext", TYPE_BOOL, LINK_INSTANCE)
-			.IsImplementationOf(TRAIT_ENUMERATOR_MOVENEXT)
-			.SetCallback(&array_enumerator_MoveNext);
+	ParameterSymbol* indexableIndexParam = m_arena.emplace_obj<ParameterSymbol>(L"index", indexableIndexator);
+	indexableIndexParam->set_type(m_integer);
+	indexableIndexator->on_symbol_declared(indexableIndexParam);
 
-		builder.AddProperty(L"Current", CLASS_ARRAYENUMERATOR_T, LINK_INSTANCE)
-			.AddGetter()
-			.IsImplementationOf(TRAIT_ENUMERATOR_CURRENT_GET)
-			.SetCallback(&array_enumerator_Current_get);
-	}
+	AccessorSymbol* indexableGetAccessor = m_arena.emplace_obj<AccessorSymbol>(L"get", indexableIndexator);
+	indexableGetAccessor->set_return_type(indexableT);
+	indexableGetAccessor->set_linking(LINK_INSTANCE);
+	indexableGetAccessor->set_accesibility(ACS_PUBLIC);
+	indexableGetAccessor->set_is_virtual(true);
 
-	// Make the primitive array type implement IEnumerable<T> through a native GetEnumerator
-	{
-		SymbolBuilder<ClassSymbol> builder(globalTable, static_cast<ClassSymbol*>(TYPE_ARRAY));
-		builder.Implements(TRAIT_ENUMERABLE);
+	// indexator accessors carry their own copy of the index parameters,
+	// mirroring SymbolBuilder<IndexatorSymbol>::add_getter
+	ParameterSymbol* indexableGetParam = m_arena.emplace_obj<ParameterSymbol>(L"index", indexableGetAccessor);
+	indexableGetParam->set_type(m_integer);
+	indexableGetAccessor->on_symbol_declared(indexableGetParam);
 
-		GenericTypeSymbol* enumeratorReturnType = factory.GenericType(TRAIT_ENUMERATOR, { { L"T", TRAIT_ENUMERATOR->TypeParameters[0] } });
-		builder.AddMethod(L"GetEnumerator", enumeratorReturnType, LINK_INSTANCE)
-			.IsImplementationOf(TRAIT_ENUMERABLE_GETENUMERATOR)
-			.SetCallback(&primitive_array_get_enumerator);
+	indexableIndexator->set_getter(indexableGetAccessor);
 
-		builder.AddProperty(L"Length", TYPE_INT, LINK_INSTANCE)
-			.AddGetter()
-			.SetCallback(&primitive_array_Length_get);
+	indexable->properties.push_back(indexableCount);
+	indexable->indexators.push_back(indexableIndexator);
 
-		SymbolBuilder<IndexatorSymbol> arrayIndexer = std::move(builder.AddIndexer(TYPE_ANY, LINK_INSTANCE)
-			.AddParameter(L"index", TYPE_INT));
-
-		arrayIndexer.AddGetter()
-			.SetCallback(&primitive_array_GetElement);
-
-		arrayIndexer.AddSetter()
-			.SetCallback(&primitive_array_SetElement);
-	}
+	m_rootNamespace->members.push_back(indexable);
+	set_standard_type(StandardTypes::IIndexable, indexable);
 }

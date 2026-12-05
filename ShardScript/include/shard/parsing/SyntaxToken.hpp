@@ -1,44 +1,59 @@
 #pragma once
-#include <shard/ShardScriptAPI.hpp>
+#include <shard/Definitions.hpp>
 
-#include <shard/lexical/TokenType.hpp>
-#include <shard/analysis/TextLocation.hpp>
+#include <shard/parsing/TokenType.hpp>
+#include <shard/parsing/TextLocation.hpp>
 
-#include <string>
-#include <utility>
+#include <gmt/Interner.hpp>
+
+#include <string_view>
+#include <optional>
 
 namespace shard
 {
 	struct SHARD_API SyntaxToken
 	{
 	private:
-		inline static int counter = 0;
+		bool m_isMissing;
+		TokenType m_type;
+		TextLocation m_location;
+		gmt::StringReference m_lexeme;
 
 	public:
-		const int Index;
-		const bool IsMissing;
-		const TokenType Type;
-		const std::wstring Word;
-		const shard::TextLocation Location;
+		inline SyntaxToken() :
+			m_isMissing(true),
+			m_type(TokenType::Unknown),
+			m_location(),
+			m_lexeme()
+		{ }
 
-		inline SyntaxToken()
-			: Index(-1), IsMissing(true), Type(TokenType::Unknown), Word() { }
+		inline SyntaxToken(
+			const TokenType type,
+			const std::wstring_view lexeme,
+			const TextLocation& location,
+			const bool isMissing = false
+		) :
+			m_isMissing(isMissing),
+			m_type(type),
+			m_location(location),
+			m_lexeme(gmt::intern(lexeme))
+		{ }
 
-		inline SyntaxToken(const TokenType type, std::wstring word, const shard::TextLocation& location, const bool isMissing = false)
-			: Index(counter++), IsMissing(isMissing), Type(type), Word(std::move(word)), Location(location) { }
+		inline SyntaxToken(
+			const TokenType type,
+			const gmt::StringReference lexeme,
+			const TextLocation& location,
+			const bool isMissing = false
+		) :
+			m_isMissing(isMissing),
+			m_type(type),
+			m_location(location),
+			m_lexeme(lexeme)
+		{ }
 
-		inline SyntaxToken(const SyntaxToken& other)
-			: Index(other.Index), IsMissing(other.IsMissing), Type(other.Type), Word(other.Word), Location(other.Location) { }
-
-		inline SyntaxToken& operator=(const SyntaxToken& other)
-		{
-			if (this != &other)
-			{
-				this->~SyntaxToken();
-				new (this) SyntaxToken(other);
-			}
-
-			return *this;
-		}
+		inline bool is_missing() const { return m_isMissing; }
+		inline TokenType get_type() const { return m_type; }
+		inline const TextLocation& get_location() const { return m_location; }
+		inline const std::wstring_view get_lexeme() const { return gmt::resolve(m_lexeme); }
 	};
 }

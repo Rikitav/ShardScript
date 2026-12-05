@@ -1,1882 +1,1880 @@
-#include <shard/runtime/VirtualMachine.hpp>
-#include <shard/runtime/MethodCallState.hpp>
-#include <shard/runtime/CallStackFrame.hpp>
-#include <shard/runtime/ObjectInstance.hpp>
-#include <shard/runtime/GarbageCollector.hpp>
-#include <shard/runtime/EventLoop.hpp>
-#include <shard/runtime/NativeAsync.hpp>
+#include <shard/LibraryMetadata.hpp>
 
-#include <shard/compilation/ProgramDisassembler.hpp>
+#include <shard/runtime/VirtualMachine.hpp>
+
+#include <string>
+#include <shard/libframework/FuncCallState.hpp>
+#include <shard/runtime/AsyncRuntime.hpp>
+
 #include <shard/compilation/ByteCodeDecoder.hpp>
-#include <shard/compilation/OperationCode.hpp>
-#include <shard/compilation/ProgramVirtualImage.hpp>
+#include <shard/compilation/VirtualProgramImage.hpp>
 
 #include <shard/parsing/SyntaxKind.hpp>
-#include <shard/parsing/SyntaxFacts.hpp>
 
+#include <shard/pragmatic/FrameLayout.hpp>
+#include <shard/pragmatic/PragmaticModel.hpp>
+#include <shard/pragmatic/TypeShape.hpp>
+
+#include <shard/semantic/SemanticModel.hpp>
 #include <shard/semantic/SymbolTable.hpp>
-#include <shard/lexical/TokenType.hpp>
-
-#include <shard/semantic/symbols/TypeSymbol.hpp>
-#include <shard/semantic/symbols/MethodSymbol.hpp>
-#include <shard/semantic/symbols/OperatorSymbol.hpp>
 #include <shard/semantic/symbols/AccessorSymbol.hpp>
-#include <shard/semantic/symbols/PropertySymbol.hpp>
-#include <shard/semantic/symbols/InterfaceSymbol.hpp>
-#include <shard/semantic/symbols/ConstructorSymbol.hpp>
-#include <shard/semantic/symbols/ClassSymbol.hpp>
+#include <shard/semantic/symbols/ArrayTypeSymbol.hpp>
+#include <shard/semantic/symbols/DelegateTypeSymbol.hpp>
 #include <shard/semantic/symbols/FieldSymbol.hpp>
 #include <shard/semantic/symbols/GenericTypeSymbol.hpp>
-#include <shard/semantic/symbols/DelegateTypeSymbol.hpp>
-#include <shard/semantic/SemanticModel.hpp>
+#include <shard/semantic/symbols/IndexatorSymbol.hpp>
+#include <shard/semantic/symbols/MethodSymbol.hpp>
+#include <shard/semantic/symbols/NullableTypeSymbol.hpp>
+#include <shard/semantic/symbols/PropertySymbol.hpp>
+#include <shard/semantic/symbols/StructSymbol.hpp>
 
-#include <shard/ApplicationDomain.hpp>
+#include <gmt/Allocator.hpp>
+#include <gmt/Concat.hpp>
+#include <gmt/Containers.hpp>
+#include <gmt/SmallVector.hpp>
+#include <gmt/Strings.hpp>
 
-#include <cstring>
-#include <vector>
-#include <map>
-#include <algorithm>
 #include <stdexcept>
-#include <cstdint>
-#include <initializer_list>
-#include <string>
-#include <exception>
 
 using namespace shard;
 
 namespace
 {
-	static ClassSymbol* GetExceptionClassDefinition(shard::TypeSymbol* type)
+	std::size_t native_argument_count(MethodSymbol* method)
 	{
-		if (type == nullptr)
-			return nullptr;
+		std::size_t count = method->get_parameters().size();
+		if (method->get_linking() == LINK_INSTANCE)
+			++count;
 
-		if (type->Kind == SyntaxKind::GenericType)
-			return static_cast<ClassSymbol*>(static_cast<GenericTypeSymbol*>(type)->UnderlayingType);
-
-		if (type->Kind == SyntaxKind::ClassDeclaration)
-			return static_cast<ClassSymbol*>(type);
-
-		return nullptr;
+		return count;
 	}
 
-	static FieldSymbol* FindThrowableBackingField(shard::TypeSymbol* type, MethodSymbol* interfaceGetter)
+	void native_array_length(FuncCallState& state)
 	{
-		if (type == nullptr || interfaceGetter == nullptr)
-			return nullptr;
-
-		ClassSymbol* definition = GetExceptionClassDefinition(type);
-		if (definition == nullptr)
-			return nullptr;
-
-		auto it = definition->InterfaceMethodMap.find(interfaceGetter);
-		if (it == definition->InterfaceMethodMap.end())
-			return nullptr;
-
-		MethodSymbol* implementation = it->second;
-		if (implementation == nullptr || implementation->Parent == nullptr)
-			return nullptr;
-
-		if (implementation->Parent->Kind != SyntaxKind::PropertyDeclaration)
-			return nullptr;
-
-		PropertySymbol* property = static_cast<PropertySymbol*>(implementation->Parent);
-		return property->BackingField;
+		state.set_return_integer(state.get_argument(0).as_length());
 	}
 
-	static void VerifyInstanceNotNull(ObjectInstance instance, const char* operation)
+	void native_range_move_next(FuncCallState& state)
 	{
-		if (instance.IsNullInstance())
-		{
-			throw std::runtime_error("Cannot perform operation on null instance.");
-		}
+		ObjectInstance self = state.get_argument(0);
+		SymbolTable& table = state.get_vm().get_model().get_table();
+
+		FieldSymbol* currentField = static_cast<FieldSymbol*>(table.get_standard_type(StandardTypes::RangeEnumerable_CurrentField));
+		FieldSymbol* toField = static_cast<FieldSymbol*>(table.get_standard_type(StandardTypes::RangeEnumerable_ToField));
+
+		ObjectInstance current = self.get_field(currentField);
+		std::int64_t value = current.as_integer() + 1;
+		current.write_integer(value);
+
+		state.set_return_boolean(value < self.get_field(toField).as_integer());
 	}
 
-
-	static bool IsPendingTask(ObjectInstance task, GarbageCollector& gc)
+	void native_range_current_get(FuncCallState& state)
 	{
-		if (task.IsNullInstance() || !gc.IsTaskLike(task))
-			return false;
+		SymbolTable& table = state.get_vm().get_model().get_table();
+		FieldSymbol* currentField = static_cast<FieldSymbol*>(table.get_standard_type(StandardTypes::RangeEnumerable_CurrentField));
 
-		const shard::TypeSymbol* info = task.getInfo();
-		FieldSymbol* stateField = nullptr;
-		if (info->Name == L"Task")
-			stateField = SymbolTable::StandardTypes::Task_StateField;
-		else if (info->Name == L"ValueTask")
-			stateField = SymbolTable::StandardTypes::ValueTask_StateField;
-
-		if (stateField == nullptr)
-			return false;
-
-		return GetTaskState(task, stateField) == AsyncState::PENDING;
-	}
-
-	static void BindTaskToFrame(ObjectInstance task, CallStackFrame* frame, GarbageCollector& gc)
-	{
-		if (task.IsNullInstance() || frame == nullptr || !gc.IsTaskLike(task))
-			return;
-
-		if (gc.GetFrameOwner(task).get() == frame)
-			return;
-
-		gc.ReleaseFrameOwner(task);
-		if (!IsPendingTask(task, gc))
-			return;
-
-		gc.BindToFrame(task, frame->shared_from_this());
-	}
-
-	static SemanticModel::TypeParameterResolver MakeFrameResolver(CallStackFrame* frame)
-	{
-		return [frame](TypeParameterSymbol* param) -> shard::TypeSymbol*
-		{
-			if (frame == nullptr || param == nullptr)
-				return nullptr;
-
-			return frame->ResolveType(param);
-		};
-	}
-
-	static void HaltTaskObject(ObjectInstance task, GarbageCollector& gc)
-	{
-		if (task.IsNullInstance() || !gc.IsTaskLike(task))
-			return;
-
-		const shard::TypeSymbol* info = task.getInfo();
-		ObjectInstance exception = CreateRuntimeException(gc,
-			L"Task halted because the virtual machine has stopped");
-
-		if (info->Name == L"Task")
-		{
-			SetTaskState(task, SymbolTable::StandardTypes::Task_StateField, AsyncState::FAULTED, gc);
-			task.SetField(SymbolTable::StandardTypes::Task_ExceptionField->SlotIndex, exception);
-		}
-		else if (info->Name == L"ValueTask")
-		{
-			SetTaskState(task, SymbolTable::StandardTypes::ValueTask_StateField, AsyncState::FAULTED, gc);
-			task.SetField(SymbolTable::StandardTypes::ValueTask_ExceptionField->SlotIndex, exception);
-		}
-
-		gc.ReleaseFrameOwner(task);
+		state.set_return_integer(state.get_argument(0).get_field(currentField).as_integer());
 	}
 }
 
-void VirtualMachine::ProcessCode(CallStackFrame* frame, ByteCodeDecoder& decoder, const OpCode opCode)
+namespace
 {
-	auto primitiveShape = [&](TypeSymbol* primitive) -> TypeShape*
+	// the collector retains a doomed instance and hands it over after the sweep
+	void run_finalizer(void* context, std::byte* payload)
 	{
-		return program.TypeShapes->GetOrCreateShape(primitive);
-	};
+		VirtualMachine& vm = *static_cast<VirtualMachine*>(context);
+		const TypeShape* shape = GarbageCollector::get_header(payload)->shape;
+		vm.finalize_instance(ObjectInstance(shape, payload, &vm.get_collector()));
+	}
+}
 
-	auto pushPrimitiveResult = [&](ObjectInstance result) -> void
+VirtualMachine::VirtualMachine(VirtualProgramImage& program, SemanticModel& model, PragmaticModel& pragmatic)
+	: m_program(program)
+	, m_model(model)
+	, m_pragmatic(pragmatic)
+	, m_collector(model, pragmatic)
+{
+	SymbolTable& table = m_model.get_table();
+	m_collector.set_finalizer_runner(&run_finalizer, this);
+	m_primitiveShapes.boolean = resolve_shape(table.get_boolean_primitive());
+	m_primitiveShapes.integer = resolve_shape(table.get_integer_primitive());
+	m_primitiveShapes.floatReal = resolve_shape(table.get_float_primitive());
+	m_primitiveShapes.character = resolve_shape(table.get_char_primitive());
+	m_primitiveShapes.nint = resolve_shape(table.get_nint_primitive());
+	m_primitiveShapes.byte = resolve_shape(table.get_byte_primitive());
+	m_primitiveShapes.string = resolve_shape(table.get_string_primitive());
+
+	for (PropertySymbol* property : table.get_array_primitive()->properties)
 	{
-		if (!result.IsNullInstance() && result.getShape() != nullptr && !result.getShape()->IsReferenceType())
+		if ((property == nullptr) || property->get_name() != L"Length")
+			continue;
+
+		if (!(property->get_getter() == nullptr))
+			property->get_getter()->set_function_pointer(reinterpret_cast<void*>(&native_array_length));
+	}
+
+	SyntaxSymbol* rangeMoveNext = table.get_standard_type(StandardTypes::RangeEnumerable_MoveNext);
+	if (rangeMoveNext != nullptr && rangeMoveNext->is_method())
+		static_cast<MethodSymbol*>(rangeMoveNext)->set_function_pointer(reinterpret_cast<void*>(&native_range_move_next));
+
+	SyntaxSymbol* rangeCurrentGet = table.get_standard_type(StandardTypes::RangeEnumerable_Current_get);
+	if (rangeCurrentGet != nullptr && rangeCurrentGet->is_method())
+		static_cast<MethodSymbol*>(rangeCurrentGet)->set_function_pointer(reinterpret_cast<void*>(&native_range_current_get));
+
+	m_async = gmt::make_unique<AsyncRuntime>(*this);
+}
+
+VirtualMachine::~VirtualMachine()
+{
+	// suspended async frames are not part of the active chain; release them
+	// before the collector and the frame pool die
+	if (m_async)
+	{
+		m_async->nativeResources.clear();
+
+		for (auto& [key, record] : m_async->tasks)
 		{
-			const TypeShape* shape = result.getShape();
-			frame->PushInline(shape, result.getMemory());
-			garbageCollector.DestroyInstance(result);
-			return;
+			if (record.child == nullptr)
+				continue;
+
+			m_collector.unregister_frame(record.child);
+			CallStackFrame::destroy(record.child, &m_framePool);
+			record.child = nullptr;
 		}
 
-		frame->PushReference(result);
-	};
+		m_async->tasks.clear();
+		m_async->runnable.clear();
+		m_async->runnableHead = 0;
+		m_async->pendingContinuations.clear();
+	}
 
-	auto executeBinary = [&](TokenType token) -> void
+	while (m_currentFrame != nullptr)
+		pop_frame();
+}
+
+const TypeShape* VirtualMachine::resolve_shape(StructSymbol* type)
+{
+	if (type == nullptr)
+		return nullptr;
+
+	return m_pragmatic.find_or_create_type_shape(m_model, type);
+}
+
+const TypeShape* VirtualMachine::resolve_static_shape(CallStackFrame* frame, FieldSymbol* field)
+{
+	if ((field == nullptr) || (field->get_return_type() == nullptr))
+		return nullptr;
+
+	StructSymbol* declared = field->get_return_type();
+	if (!m_model.contains_type_parameter(declared))
+		return resolve_shape(declared);
+
+	// the field names a parameter of the type that declares it. The instantiation this
+	// frame belongs to carries that type's arguments in declaration order, so the shape
+	// is a property of the running instantiation, not of the emission context.
+	MethodSymbol* method = (frame != nullptr) ? frame->get_method() : nullptr;
+	if ((method == nullptr) || !method->get_is_generic_instantiation())
+		return nullptr;
+
+	const gmt::vector<StructSymbol*>& arguments = static_cast<GenericMethodSymbol*>(method)->get_type_arguments();
+	if (arguments.empty())
+		return nullptr;
+
+	declared = m_model.substitute_type(declared, std::span<StructSymbol* const>(arguments.data(), arguments.size()));
+	if (m_model.contains_type_parameter(declared))
+		return nullptr;
+
+	return resolve_shape(declared);
+}
+
+CallStackFrame* VirtualMachine::push_frame(MethodSymbol* method, const FrameLayout* layout, std::byte* externalReturnEntry, std::size_t externalReturnPayload)
+{
+	// call opcodes already fetched the layout to size their argument stack;
+	// only host-initiated invocations pay for the lookup here
+	if (layout == nullptr)
+		layout = m_pragmatic.find_frame_layout(method);
+
+	CallStackFrame* frame = CallStackFrame::create(method, layout, m_model, m_pragmatic, m_currentFrame, &m_collector, externalReturnEntry, externalReturnPayload, &m_framePool);
+	m_collector.register_frame(frame);
+	m_currentFrame = frame;
+	return frame;
+}
+
+void VirtualMachine::pop_frame()
+{
+	CallStackFrame* frame = m_currentFrame;
+	m_currentFrame = frame->get_previous();
+	abandon_children(frame);
+	prune_tasks_for_frame(frame);
+	m_collector.unregister_frame(frame);
+	CallStackFrame::destroy(frame, &m_framePool);
+}
+
+bool VirtualMachine::is_void_method(MethodSymbol* method) const
+{
+	if ((method->get_return_type() == nullptr))
+		return true;
+
+	return method->get_return_type() == m_model.get_table().get_void_primitive();
+}
+
+bool VirtualMachine::is_instance_of(const TypeShape* objectShape, StructSymbol* targetType) const
+{
+	if (objectShape == nullptr || (targetType == nullptr))
+		return false;
+
+	StructSymbol* baseType = objectShape->get_base_type();
+	while (baseType->get_kind() == SyntaxKind::NullableType)
+		baseType = static_cast<NullableTypeSymbol*>(baseType)->get_underlaying_type();
+
+	while (targetType->get_kind() == SyntaxKind::NullableType)
+		targetType = static_cast<NullableTypeSymbol*>(targetType)->get_underlaying_type();
+
+	if (baseType == targetType)
+		return true;
+
+	for (StructSymbol* interfaceType : baseType->interfaces)
 	{
-		ObjectInstance right = frame->PopStack();
-		ObjectInstance left = frame->PopStack();
+		if (interfaceType == nullptr)
+			continue;
 
-		if (right.IsNullInstance() || left.IsNullInstance())
-		{
-			bool equal = false;
-			frame->PushInline(primitiveShape(SymbolTable::Primitives::Boolean), &equal);
-			return;
-		}
+		StructSymbol* candidate = interfaceType;
+		if (candidate->get_kind() == SyntaxKind::GenericType)
+			candidate = static_cast<GenericTypeSymbol*>(candidate)->get_underlaying_type();
 
-		if (token == TokenType::DivOperator || token == TokenType::ModOperator)
+		if (candidate == targetType)
+			return true;
+	}
+
+	return false;
+}
+
+void VirtualMachine::push_scalar(CallStackFrame* frame, const ScalarResult& result)
+{
+	std::size_t bytes = result.shape != nullptr ? result.shape->get_size() : sizeof(std::uint64_t);
+	frame->push_entry(result.shape, false, &result.payload, bytes);
+}
+
+void VirtualMachine::propagate_exception(CallStackFrame* into, ObjectInstance exception)
+{
+	into->set_current_exception(exception);
+	into->set_interruption(InterruptionReason::ExceptionRaised);
+}
+
+void VirtualMachine::throw_value(CallStackFrame* frame, ObjectInstance value)
+{
+	ObjectInstance payload = value;
+	const TypeShape* shape = value.get_shape();
+
+	if (shape != nullptr && !shape->is_reference())
+	{
+		// primitives are boxed so in-flight exceptions are uniformly heap objects (E7)
+		std::uint64_t scratch = 0;
+		std::memcpy(&scratch, value.get_memory(), shape->get_size());
+
+		payload = m_collector.allocate_instance(shape);
+		std::memcpy(payload.get_memory(), &scratch, shape->get_size());
+	}
+
+	inject_stack_trace(payload, frame);
+	propagate_exception(frame, payload);
+}
+
+gmt::wstring VirtualMachine::build_stack_trace(CallStackFrame* frame) const
+{
+	gmt::wstring trace;
+
+	for (CallStackFrame* current = frame; current != nullptr; current = current->get_previous())
+	{
+		MethodSymbol* method = current->get_method();
+		if (method == nullptr)
+			continue;
+
+		// a native frame is engine code, not a script frame
+		const CallingConvention convention = method->get_calling_convention();
+		if (convention == CallingConvention::NativeSync || convention == CallingConvention::NativeAsync)
+			continue;
+
+		trace.append(L"    at ");
+		trace.append(method->get_full_name());
+		trace.append(L"\n");
+	}
+
+	if (!trace.empty())
+		trace.shrink_to_fit();
+
+	return trace;
+}
+
+void VirtualMachine::inject_stack_trace(ObjectInstance exception, CallStackFrame* frame)
+{
+	if ((exception == nullptr) || (exception.get_shape() == nullptr))
+		return;
+
+	const TypeShape* shape = exception.get_shape();
+	if (!shape->is_reference())
+		return;
+
+	StructSymbol* baseType = shape->get_base_type();
+	if (baseType == nullptr)
+		return;
+
+	SymbolTable& table = m_model.get_table();
+	StructSymbol* throwableType = static_cast<StructSymbol*>(table.get_standard_type(StandardTypes::IThrowable));
+	if (!is_instance_of(shape, throwableType))
+		return;
+
+	gmt::wstring trace = build_stack_trace(frame);
+	if (trace.empty())
+		return;
+
+	// the standard exceptions expose a dedicated backing field; other
+	// implementations are traced through the interface property setter
+	FieldSymbol* stackTraceField = nullptr;
+	if (baseType == table.get_standard_type(StandardTypes::RuntimeException))
+	{
+		stackTraceField = static_cast<FieldSymbol*>(table.get_standard_type(StandardTypes::RuntimeException_StackTraceField));
+	}
+	else if (baseType == table.get_standard_type(StandardTypes::UndefinedBehaviour))
+	{
+		stackTraceField = static_cast<FieldSymbol*>(table.get_standard_type(StandardTypes::UndefinedBehaviour_StackTraceField));
+	}
+	else
+	{
+		for (FieldSymbol* field : baseType->fields)
 		{
-			const TypeSymbol* rightType = right.getInfo();
-			if (rightType != nullptr && (rightType == TYPE_INT || rightType == TYPE_CHAR || rightType == TYPE_BYTE || rightType == TYPE_NINT || rightType->Kind == SyntaxKind::EnumDeclaration))
+			if (field == nullptr)
+				continue;
+
+			if (field->get_name() == L"_stackTrace")
 			{
-				if (right.AsInteger() == 0)
-					throw std::runtime_error("DivideByZeroException");
+				stackTraceField = field;
+				break;
 			}
 		}
+	}
 
-		ObjectInstance result = primitiveMath.ExecuteBinary(token, left, right);
-		if (result.IsNullInstance())
-			result = InvokeOperatorMethod(left, token, right);
-
-		pushPrimitiveResult(result);
-		CallStackFrame::DiscardValue(right, garbageCollector);
-		CallStackFrame::DiscardValue(left, garbageCollector);
-	};
-
-	auto executeUnary = [&](TokenType token) -> void
+	AccessorSymbol* setter = nullptr;
+	if (stackTraceField == nullptr)
 	{
-		ObjectInstance operand = frame->PopStack();
+		SyntaxSymbol* interfaceSetter = table.get_standard_type(StandardTypes::IThrowable_setStackTrace);
+		if ((interfaceSetter == nullptr) || !interfaceSetter->is_method())
+			return;
 
-		if (operand.IsNullInstance())
-			throw std::runtime_error("Cannot perform operation on null instance");
+		setter = static_cast<AccessorSymbol*>(interfaceSetter);
+	}
 
-		ObjectInstance result = primitiveMath.ExecuteUnary(token, operand);
-		if (result.IsNullInstance())
-			result = InvokeOperatorMethod(operand, token);
+	// the allocations below may trigger a collection; keep the exception alive
+	m_collector.add_root(exception);
+	ObjectInstance traceString = create_string(trace);
 
-		pushPrimitiveResult(result);
-		CallStackFrame::DiscardValue(operand, garbageCollector);
-	};
+	if (stackTraceField != nullptr)
+	{
+		exception.set_field(stackTraceField, traceString);
+	}
+	else
+	{
+		ObjectInstance arguments[2] = { exception, traceString };
+		ObjectInstance ignored;
+		try_invoke(setter, std::span<const ObjectInstance>(arguments, 2), ignored);
+	}
 
-	switch (opCode)
+	m_collector.remove_root(exception);
+}
+
+void VirtualMachine::raise_runtime_exception(std::wstring_view message)
+{
+	raise_exception(build_runtime_exception(message));
+}
+
+ObjectInstance VirtualMachine::build_runtime_exception(std::wstring_view message)
+{
+	SymbolTable& table = m_model.get_table();
+	StructSymbol* exceptionType = static_cast<StructSymbol*>(table.get_standard_type(StandardTypes::RuntimeException));
+
+	const TypeShape* shape = m_pragmatic.find_or_create_type_shape(m_model, exceptionType);
+	ObjectInstance exception = m_collector.allocate_instance(shape);
+	m_collector.add_root(exception);
+
+	FieldSymbol* messageField = static_cast<FieldSymbol*>(table.get_standard_type(StandardTypes::RuntimeException_MessageField));
+	FieldSymbol* stackTraceField = static_cast<FieldSymbol*>(table.get_standard_type(StandardTypes::RuntimeException_StackTraceField));
+
+	exception.set_field(messageField, create_string(message));
+	exception.set_field(stackTraceField, create_string(L""));
+	m_collector.remove_root(exception);
+
+	inject_stack_trace(exception, m_currentFrame);
+
+	return exception;
+}
+
+void VirtualMachine::raise_exception(ObjectInstance exception)
+{
+	if (m_exceptionCapture != nullptr)
+	{
+		*m_exceptionCapture = exception;
+		return;
+	}
+
+	if (m_currentFrame == nullptr)
+	{
+		m_hasUnhandledException = true;
+		m_unhandledException = exception;
+		return;
+	}
+
+	propagate_exception(m_currentFrame, exception);
+}
+
+ObjectInstance VirtualMachine::create_string(std::wstring_view value)
+{
+	return m_collector.allocate_string(value);
+}
+
+
+void VirtualMachine::execute_frame(CallStackFrame* frame)
+{
+	MethodSymbol* method = frame->get_method();
+	std::size_t entry = reinterpret_cast<std::size_t>(method->get_function_pointer());
+	std::size_t resume = frame->get_instruction_pointer();
+
+	if (frame->get_interruption() == InterruptionReason::Awaiting)
+		frame->set_interruption(InterruptionReason::None);
+
+	// Resume within the method's original bounds so backward jumps remain valid.
+	ByteCodeDecoder decoder(m_program.get_text_section(), entry);
+	if (resume != 0)
+		decoder.set_cursor(resume);
+
+	while (true)
+	{
+		InterruptionReason interruption = frame->get_interruption();
+		if (interruption == InterruptionReason::ExceptionRaised)
+		{
+			if (handle_exception_in_frame(frame, decoder))
+				continue;
+
+			return;
+		}
+
+		if (interruption == InterruptionReason::ValueReturned)
+			return;
+
+		if (interruption == InterruptionReason::Awaiting)
+			return;
+
+		if (decoder.is_eof())
+			return;
+
+		OpCode opcode = decoder.absorb_opcode();
+		process_code(frame, decoder, opcode);
+	}
+}
+
+void VirtualMachine::finalize_instance(ObjectInstance instance)
+{
+	if (instance == nullptr)
+		return;
+
+	ObjectHeader* header = header_of(instance.get_memory());
+	if (header->is_finalized())
+		return;
+
+	const TypeShape* shape = header->shape;
+	MethodSymbol* dropMethod = shape != nullptr ? shape->get_drop_method() : nullptr;
+	if (dropMethod == nullptr)
+		return;
+
+	// the mark goes first: a drop that raises, or that is re-entered, cannot run twice
+	header->set_finalized();
+
+	m_collector.pin(instance);
+	const ObjectInstance arguments[1] = { instance };
+	ObjectInstance ignored = ObjectInstance::null();
+	try_invoke(dropMethod, std::span<const ObjectInstance>(arguments, 1), ignored);
+	m_collector.unpin(1);
+}
+
+ObjectInstance VirtualMachine::invoke(MethodSymbol* method, std::span<const ObjectInstance> arguments, std::byte* destination, std::size_t destinationBytes, const FrameLayout* layout, std::uint32_t interfaceSlot)
+{
+	if (method->get_is_virtual())
+		return invoke_virtual(method, arguments, interfaceSlot, destination, destinationBytes);
+
+	const CallingConvention convention = method->get_calling_convention();
+	if (method->get_is_async() && convention == CallingConvention::Managed)
+		return invoke_async_method(method, arguments, layout);
+
+	switch (convention)
+	{
+		case CallingConvention::Managed:
+			return invoke_managed(method, arguments, destination, destinationBytes, layout);
+
+		case CallingConvention::NativeSync:
+			return invoke_native(method, arguments, destination, destinationBytes);
+
+		case CallingConvention::NativeAsync:
+			return invoke_native_async(method, arguments, destination, destinationBytes);
+
+		default:
+			break;
+	}
+
+	throw std::runtime_error(("Method calling convention was 'None': " + std::string(method->get_name().begin(), method->get_name().end())).c_str());
+}
+
+ObjectInstance VirtualMachine::try_invoke(MethodSymbol* method, std::span<const ObjectInstance> arguments, ObjectInstance& outException, std::byte* destination, std::size_t destinationBytes)
+{
+	ObjectInstance capture = ObjectInstance::null();
+	ObjectInstance* previousCapture = m_exceptionCapture;
+	m_exceptionCapture = &capture;
+
+	ObjectInstance result = invoke(method, arguments, destination, destinationBytes);
+
+	m_exceptionCapture = previousCapture;
+	outException = capture;
+	return capture != nullptr ? ObjectInstance::null() : result;
+}
+
+ObjectInstance VirtualMachine::invoke_managed(MethodSymbol* method, std::span<const ObjectInstance> arguments, std::byte* destination, std::size_t destinationBytes, const FrameLayout* layout)
+{
+	StructSymbol* declaredReturn = is_void_method(method) ? nullptr : method->get_return_type();
+	const TypeShape* returnShape = nullptr;
+	if (declaredReturn != nullptr && !m_model.contains_type_parameter(declaredReturn))
+	{
+		if (layout != nullptr && layout->has_return_shape())
+		{
+			returnShape = layout->get_return_shape();
+		}
+		else
+		{
+			returnShape = resolve_shape(declaredReturn);
+			if (layout != nullptr)
+				layout->set_return_shape(returnShape);
+		}
+	}
+
+	// a copying return writes the whole object body into our storage, so the caller's
+	// destination is only taken when it is sized for the declared shape
+	const std::size_t payloadBytes = returnShape != nullptr ? returnShape->get_size() : 0;
+	std::byte* returnEntry = destination;
+	std::size_t returnBytes = destinationBytes;
+	bool ownsEntry = false;
+
+	if (payloadBytes > 0 && (returnEntry == nullptr || returnBytes < payloadBytes))
+	{
+		ObjectInstance storage = m_collector.allocate_instance(returnShape);
+		m_collector.pin(storage);
+		ownsEntry = true;
+		returnEntry = storage.get_memory();
+		returnBytes = payloadBytes;
+	}
+
+	CallStackFrame* frame = push_frame(method, layout, returnEntry, returnBytes);
+	for (std::size_t i = 0; i < arguments.size(); ++i)
+		frame->set_local(static_cast<std::uint16_t>(i), arguments[i]);
+
+	execute_frame(frame);
+
+	bool raised = frame->get_interruption() == InterruptionReason::ExceptionRaised;
+	ObjectInstance exception = frame->get_current_exception();
+	ObjectInstance result = raised || is_void_method(method) ? ObjectInstance::null() : frame->get_return_slot();
+
+	pop_frame();
+	if (ownsEntry)
+		m_collector.unpin(1);
+
+	if (raised)
+	{
+		if (m_exceptionCapture != nullptr)
+		{
+			*m_exceptionCapture = exception;
+			return ObjectInstance::null();
+		}
+
+		if (m_currentFrame == nullptr)
+		{
+			m_hasUnhandledException = true;
+			m_unhandledException = exception;
+			return ObjectInstance::null();
+		}
+
+		propagate_exception(m_currentFrame, exception);
+		return ObjectInstance::null();
+	}
+
+	return result;
+}
+
+ObjectInstance VirtualMachine::invoke_native_callback(FuncHandler callback, MethodSymbol* method, std::span<const ObjectInstance> arguments, std::byte* destination, std::size_t destinationBytes)
+{
+	// the arguments only need pinning until the frame's own slots hold them
+	for (const ObjectInstance& argument : arguments)
+		m_collector.pin(argument);
+
+	// a native invoked by another native carries no method symbol of its own
+	FrameLayout& layout = method != nullptr
+		? m_pragmatic.get_or_create_native_layout(m_model, method)
+		: m_pragmatic.get_or_create_dispatch_layout(arguments.size());
+
+	// the frame writes value results straight into the caller's storage, so a
+	// destination that cannot hold the declared shape is left to the frame
+	const TypeShape* returnShape = layout.has_return_shape() ? layout.get_return_shape() : nullptr;
+	if (returnShape != nullptr && returnShape->get_size() > destinationBytes)
+	{
+		destination = nullptr;
+		destinationBytes = 0;
+	}
+
+	CallStackFrame* frame = push_frame(method, &layout, destination, destinationBytes);
+	for (std::size_t i = 0; i < arguments.size(); ++i)
+		frame->set_argument(static_cast<std::uint16_t>(i), arguments[i]);
+
+	m_collector.unpin(arguments.size());
+
+	FuncCallState state(*this, frame, method);
+
+	try
+	{
+		callback(state);
+	}
+	catch (const std::exception& error)
+	{
+		raise_runtime_exception(gmt::utf8_to_wide(error.what()));
+	}
+
+	ObjectInstance result = frame->get_return_slot();
+	const bool raised = frame->get_interruption() == InterruptionReason::ExceptionRaised;
+	ObjectInstance exception = frame->get_current_exception();
+	pop_frame();
+
+	if (!raised)
+		return result;
+
+	if (m_currentFrame == nullptr)
+	{
+		m_hasUnhandledException = true;
+		m_unhandledException = exception;
+		return ObjectInstance::null();
+	}
+
+	propagate_exception(m_currentFrame, exception);
+	return ObjectInstance::null();
+}
+
+ObjectInstance VirtualMachine::invoke_native(MethodSymbol* method, std::span<const ObjectInstance> arguments, std::byte* destination, std::size_t destinationBytes)
+{
+	FuncHandler callback = reinterpret_cast<FuncHandler>(method->get_function_pointer());
+	return invoke_native_callback(callback, method, arguments, destination, destinationBytes);
+}
+
+ObjectInstance VirtualMachine::invoke_native_handler(FuncHandler handler, std::span<const ObjectInstance> arguments)
+{
+	return invoke_native_callback(handler, nullptr, arguments, nullptr, 0);
+}
+
+ObjectInstance VirtualMachine::invoke_virtual(MethodSymbol* interfaceMethod, std::span<const ObjectInstance> arguments, std::uint32_t interfaceSlot, std::byte* destination, std::size_t destinationBytes)
+{
+	if (arguments.empty())
+	{
+		raise_runtime_exception(gmt::wconcat(L"virtual member '", interfaceMethod->get_name(), L"' was invoked without a receiver"));
+		return ObjectInstance::null();
+	}
+
+	// callers that hold an instruction stream carry the slot as an operand;
+	// native callers only have the member symbol, so the slot comes from the
+	// table the emitter encoded it from
+	if (interfaceSlot == DirectCallSlot)
+	{
+		std::optional<std::uint32_t> slot = m_pragmatic.get_interface_slot(interfaceMethod);
+		if (!slot.has_value())
+		{
+			raise_runtime_exception(gmt::wconcat(L"virtual member '", interfaceMethod->get_name(), L"' has no vtable slot"));
+			return ObjectInstance::null();
+		}
+
+		interfaceSlot = *slot;
+	}
+
+	ObjectInstance receiver;
+	MethodSymbol* implementation = resolve_interface_target(arguments, interfaceMethod, interfaceSlot, receiver);
+	if (implementation == nullptr)
+		return ObjectInstance::null();
+
+	if (receiver.get_shape() == arguments.front().get_shape())
+		return invoke(implementation, arguments, destination, destinationBytes);
+
+	gmt::small_vector<ObjectInstance, 8> swapped;
+	swapped.push_back(receiver);
+	for (std::size_t i = 1; i < arguments.size(); ++i)
+		swapped.push_back(arguments[i]);
+
+	return invoke(implementation, swapped.span(), destination, destinationBytes);
+}
+
+MethodSymbol* VirtualMachine::resolve_interface_target(std::span<const ObjectInstance> arguments, MethodSymbol* interfaceMethod, std::uint32_t interfaceSlot, ObjectInstance& outReceiver)
+{
+	ObjectInstance receiver = arguments.front();
+	if (receiver == nullptr)
+	{
+		raise_runtime_exception(L"NullReferenceException");
+		return nullptr;
+	}
+
+	// the eval entry carries the static interface shape; the concrete type and
+	// its vtable come from the object's own header, which frame-resident objects
+	// carry just like heap objects do
+	const TypeShape* receiverShape = receiver.get_shape();
+	if (receiver.get_memory() != nullptr)
+		receiverShape = header_of(receiver.get_memory())->shape;
+
+	// the invoked implementation sees the receiver's concrete shape, not the
+	// static interface shape the eval entry was tagged with
+	outReceiver = ObjectInstance(receiverShape, receiver.get_memory(), receiver.get_collector());
+
+	MethodSymbol* implementation = receiverShape->get_vtable_entry(interfaceSlot);
+	if (implementation != nullptr)
+		return implementation;
+
+	// a miss is a compiler bug, not a dispatch failure
+	raise_runtime_exception(gmt::wconcat(L"interface method '", interfaceMethod->get_name(), L"' has no vtable entry"));
+	return nullptr;
+}
+
+bool VirtualMachine::handle_exception_in_frame(CallStackFrame* frame, ByteCodeDecoder& decoder)
+{
+	gmt::vector<ExceptionHandlerRecord>& handlers = frame->get_exception_handlers();
+	if (handlers.empty())
+	{
+		drain_defers(frame, decoder, frame->get_defer_stack().size());
+		return false;
+	}
+
+	ExceptionHandlerRecord record = handlers.back();
+	handlers.pop_back();
+
+	std::size_t pendingDefers = frame->get_defer_stack().size() - record.deferStackBase;
+	drain_defers(frame, decoder, pendingDefers);
+
+	frame->reset_eval_depth(record.evalDepthBase);
+
+	ObjectInstance exception = frame->get_current_exception();
+	const TypeShape* shape = exception.get_shape();
+	std::byte* pointer = exception.get_memory();
+	frame->push_entry(shape, true, &pointer, sizeof(std::byte*));
+
+	decoder.set_cursor(static_cast<std::int64_t>(record.handlerOffset));
+	frame->set_interruption(InterruptionReason::None);
+	return true;
+}
+
+void VirtualMachine::drain_defers(CallStackFrame* frame, ByteCodeDecoder& decoder, std::size_t count)
+{
+	// the frame may be mid-unwind; clear the flag so defer bodies can run,
+	// and restore it afterwards unless a body raised a new exception
+	InterruptionReason pending = frame->get_interruption();
+	frame->set_interruption(InterruptionReason::None);
+
+	gmt::vector<std::size_t>& defers = frame->get_defer_stack();
+	for (std::size_t i = 0; i < count && !defers.empty(); ++i)
+	{
+		std::size_t target = defers.back();
+		defers.pop_back();
+
+		run_defer_body(frame, decoder, target);
+
+		if (frame->get_interruption() == InterruptionReason::ExceptionRaised)
+			return;
+	}
+
+	if (pending != InterruptionReason::None)
+		frame->set_interruption(pending);
+}
+
+void VirtualMachine::run_defer_body(CallStackFrame* frame, ByteCodeDecoder& decoder, std::size_t target)
+{
+	std::size_t resume = decoder.get_cursor();
+	decoder.set_cursor(static_cast<std::int64_t>(target));
+
+	while (true)
+	{
+		if (decoder.is_eof())
+			break;
+
+		OpCode opcode = decoder.absorb_opcode();
+		if (opcode == OpCode::DEFER_BREAK)
+			break;
+
+		process_code(frame, decoder, opcode);
+
+		if (frame->get_interruption() == InterruptionReason::ExceptionRaised)
+			break;
+	}
+
+	decoder.set_cursor(static_cast<std::int64_t>(resume));
+}
+
+void VirtualMachine::run()
+{
+	MethodSymbol* entryPoint = m_program.get_entry_point();
+	if (entryPoint == nullptr)
+		throw std::runtime_error("program image has no entry point");
+
+	invoke(entryPoint, {});
+}
+
+VirtualProgramImage& VirtualMachine::get_program() const
+{
+	return m_program;
+}
+
+SemanticModel& VirtualMachine::get_model() const
+{
+	return m_model;
+}
+
+PragmaticModel& VirtualMachine::get_pragmatic() const
+{
+	return m_pragmatic;
+}
+
+GarbageCollector& VirtualMachine::get_collector()
+{
+	return m_collector;
+}
+
+const PrimitiveShapes& VirtualMachine::get_primitive_shapes() const
+{
+	return m_primitiveShapes;
+}
+
+CallStackFrame* VirtualMachine::get_current_frame() const
+{
+	return m_currentFrame;
+}
+
+bool VirtualMachine::get_has_unhandled_exception() const
+{
+	return m_hasUnhandledException;
+}
+
+ObjectInstance VirtualMachine::get_unhandled_exception() const
+{
+	return m_unhandledException;
+}
+
+gmt::wstring VirtualMachine::get_unhandled_message() const
+{
+	if (!m_hasUnhandledException)
+		return gmt::wstring();
+
+	// VM-raised exceptions are RuntimeException instances: surface their message
+	SymbolTable& table = m_model.get_table();
+	const TypeShape* shape = m_unhandledException.get_shape();
+
+	bool isRuntimeException = shape != nullptr;
+	isRuntimeException = isRuntimeException && shape->get_base_type() == table.get_standard_type(StandardTypes::RuntimeException);
+
+	if (isRuntimeException)
+	{
+		FieldSymbol* messageField = static_cast<FieldSymbol*>(table.get_standard_type(StandardTypes::RuntimeException_MessageField));
+
+		// get_field returns a view onto the slot storage; dereference the
+		// reference payload before reading the string
+		ObjectInstance slot = m_unhandledException.get_field(messageField);
+		ObjectInstance message = slot.retype(slot.get_shape());
+		if (message != nullptr)
+			return PrimitiveMath::to_display_string(m_primitiveShapes, message);
+	}
+
+	return PrimitiveMath::to_display_string(m_primitiveShapes, m_unhandledException);
+}
+
+namespace
+{
+	void push_instance(CallStackFrame* frame, ObjectInstance instance)
+	{
+		const TypeShape* shape = instance.get_shape();
+		if (shape == nullptr || instance == nullptr)
+		{
+			std::byte* pointer = nullptr;
+			frame->push_entry(shape, true, &pointer, sizeof(std::byte*));
+			return;
+		}
+
+		if (shape->is_reference())
+		{
+			std::byte* pointer = instance.get_memory();
+			frame->push_entry(shape, true, &pointer, sizeof(std::byte*));
+			return;
+		}
+
+		frame->push_entry(shape, false, instance.get_memory(), shape->get_size());
+	}
+
+	ObjectInstance read_pointer_slot(GarbageCollector& collector, const TypeShape* shape, std::byte* address)
+	{
+		std::byte* pointer = nullptr;
+		std::memcpy(&pointer, address, sizeof(std::byte*));
+		return ObjectInstance(shape, pointer, &collector);
+	}
+
+	// `counted` says whether the container that owns the slot is heap-resident;
+	// frame slots and static storage hold their objects without a count
+	void write_pointer_slot(GarbageCollector& collector, const TypeShape* shape, std::byte* address, ObjectInstance value, bool counted)
+	{
+		if (shape->is_reference() || value == nullptr)
+		{
+			std::byte* pointer = value.get_memory();
+			collector.store_pointer(address, pointer, counted);
+			return;
+		}
+
+		std::byte* pointer = nullptr;
+		std::memcpy(&pointer, address, sizeof(std::byte*));
+		if (pointer == nullptr)
+		{
+			ObjectInstance cell = collector.allocate_instance(shape);
+			pointer = cell.get_memory();
+			collector.store_pointer(address, pointer, counted);
+		}
+
+		std::memcpy(pointer, value.get_memory(), shape->get_size());
+	}
+}
+
+void VirtualMachine::process_code(CallStackFrame* frame, ByteCodeDecoder& decoder, OpCode opcode)
+{
+	switch (opcode)
 	{
 		case OpCode::NOP:
-		{
 			break;
-		}
 
 		case OpCode::HALT:
 		{
-			AbortFlag = true;
+			frame->set_interruption(InterruptionReason::ValueReturned);
 			break;
 		}
 
 		case OpCode::POP:
 		{
-			ObjectInstance value = frame->PopStack();
-			CallStackFrame::DiscardValue(value, garbageCollector);
-			break;
-		}
-
-		case OpCode::CALLMETHODSYMBOL:
-		{
-			MethodSymbol* methodSymbol = decoder.AbsorbMethodSymbol();
-
-			std::size_t argc = methodSymbol->GetEvalStackArgumentsCount();
-			std::vector<ObjectInstance> args(argc);
-
-			for (std::size_t i = 0; i < argc; ++i)
-				args[i] = frame->PopStack();
-
-			// InvokeMethod pushes the result onto this frame's eval stack itself.
-			InvokeMethod(methodSymbol, args.data(), args.size());
-
-			break;
-		}
-
-		case OpCode::CALLDELEGATE:
-		{
-			decoder.AbsordDelegateTypeSymbol();
-			ObjectInstance delegateInstance = frame->PopStack();
-			if (delegateInstance.IsNullInstance())
-				throw std::runtime_error("Cannot invoke a null delegate");
-
-			MethodSymbol* target = delegateInstance.getInfo()->Methods.at(0);
-			if (target == nullptr)
-				throw std::runtime_error("Delegate has no target method");
-
-			/*
-			if (target->Linking == LINK_INSTANCE)
-				frame->PushStack();   
-			*/
-
-			ObjectInstance args[1] = { delegateInstance }; // becomes 'this' for the closure method
-
-			// InvokeMethod pushes the result onto this frame's eval stack itself.
-			InvokeMethod(target, args, 1);
-
-			break;
-		}
-
-		case OpCode::CALLINTERFACE:
-		{
-			MethodSymbol* interfaceMethod = decoder.AbsorbMethodSymbol();
-			ObjectInstance thisInstance = frame->PeekStack();
-
-			if (thisInstance.IsNullInstance())
-				throw std::runtime_error("Cannot invoke interface method on a null reference");
-
-			TypeSymbol* concreteType = const_cast<TypeSymbol*>(thisInstance.getInfo());
-			MethodSymbol* implementation = concreteType->FindInterfaceImplementation(interfaceMethod);
-
-			if (implementation == nullptr)
-				throw std::runtime_error("Interface method implementation not found");
-
-			std::size_t argc = implementation->GetEvalStackArgumentsCount();
-			std::vector<ObjectInstance> args(argc);
-
-			for (std::size_t i = 0; i < argc; ++i)
-				args[i] = frame->PopStack();
-
-			// InvokeMethod pushes the result onto this frame's eval stack itself.
-			InvokeMethod(implementation, args.data(), args.size());
-
-			break;
-		}
-
-		case OpCode::ISINSTANCE:
-		{
-			TypeSymbol* targetType = decoder.AbsorbTypeSymbol();
-			ObjectInstance value = frame->PopStack();
-
-			bool result = false;
-			if (value.getInfo() != nullptr && !value.getInfo()->IsReferenceType())
-			{
-				result = value.getShape() != nullptr && SemanticModel::IsAssignableTo(targetType, value.getShape()->BaseType);
-			}
-			else if (!value.IsNullInstance())
-			{
-				TypeSymbol* instanceType = const_cast<TypeSymbol*>(value.getInfo());
-				result = SemanticModel::IsAssignableTo(targetType, instanceType);
-			}
-
-			CallStackFrame::DiscardValue(value, garbageCollector);
-			bool asBool = result;
-			frame->PushInline(primitiveShape(SymbolTable::Primitives::Boolean), &asBool);
-			break;
-		}
-
-		case OpCode::CAST_AS:
-		{
-			TypeSymbol* targetType = decoder.AbsorbTypeSymbol();
-			targetType = frame->ResolveType(targetType);
-			ObjectInstance value = frame->PopStack();
-
-			bool compatible = false;
-			if (value.getInfo() != nullptr && !value.getInfo()->IsReferenceType())
-			{
-				compatible = value.getShape() != nullptr && SemanticModel::IsAssignableTo(targetType, value.getShape()->BaseType);
-			}
-			else if (!value.IsNullInstance())
-			{
-				TypeSymbol* instanceType = const_cast<TypeSymbol*>(value.getInfo());
-				compatible = SemanticModel::IsAssignableTo(targetType, instanceType);
-			}
-
-			if (compatible)
-			{
-				frame->PushStack(value);
-			}
-			else
-			{
-				frame->PushReference(ObjectInstance());
-				CallStackFrame::DiscardValue(value, garbageCollector);
-			}
-
-			break;
-		}
-
-		case OpCode::CAST:
-		{
-			TypeSymbol* targetType = decoder.AbsorbTypeSymbol();
-			targetType = frame->ResolveType(targetType);
-			ObjectInstance value = frame->PopStack();
-
-			if (targetType == SymbolTable::Primitives::Any)
-			{
-				if (value.getInfo() != nullptr && !value.getInfo()->IsReferenceType())
-				{
-					frame->PushStack(value);
-				}
-				else
-				{
-					frame->PushReference(value.IsNullInstance() ? ObjectInstance() : value);
-				}
-				break;
-			}
-
-			if (value.getInfo() != nullptr && !value.getInfo()->IsReferenceType())
-			{
-				if (value.getShape() == nullptr || !SemanticModel::IsAssignableTo(targetType, value.getShape()->BaseType))
-					throw std::runtime_error("Invalid cast");
-
-				frame->PushStack(value);
-				break;
-			}
-
-			if (value.IsNullInstance())
-			{
-				if (targetType->Inlining == TypeInlining::ByValue)
-					throw std::runtime_error("Cannot cast null to a value type");
-
-				frame->PushReference(ObjectInstance());
-				break;
-			}
-
-			TypeSymbol* instanceType = const_cast<TypeSymbol*>(value.getInfo());
-			if (SemanticModel::IsAssignableTo(targetType, instanceType))
-			{
-				frame->PushReference(value);
-			}
-			else
-			{
-				throw std::runtime_error("Invalid cast");
-			}
-
-			break;
-		}
-
-		case OpCode::CASTPRIMITIVE:
-		{
-			TypeSymbol* targetType = decoder.AbsorbTypeSymbol();
-			targetType = frame->ResolveType(targetType);
-			ObjectInstance value = frame->PopStack();
-
-			if (value.IsNullInstance())
-				throw std::runtime_error("Cannot cast null to a primitive type");
-
-			ObjectInstance result = primitiveMath.ExecuteCast(targetType, value);
-			if (result.IsNullInstance())
-				throw std::runtime_error("Unsupported primitive cast");
-
-			pushPrimitiveResult(result);
-			CallStackFrame::DiscardValue(value, garbageCollector);
+			frame->pop_entry();
 			break;
 		}
 
 		case OpCode::LOADCONST_NULL:
 		{
-			frame->PushReference(ObjectInstance());
+			std::byte* pointer = nullptr;
+			frame->push_entry(nullptr, true, &pointer, sizeof(std::byte*));
 			break;
 		}
 
 		case OpCode::LOADCONST_BOOLEAN:
 		{
-			bool value = decoder.AbsorbBoolean();
-			frame->PushInline(primitiveShape(SymbolTable::Primitives::Boolean), &value);
+			bool value = decoder.absorb_boolean();
+			frame->push_entry(m_primitiveShapes.boolean, false, &value, sizeof(bool));
 			break;
 		}
 
 		case OpCode::LOADCONST_INTEGER8:
 		{
-			std::uint8_t value = decoder.AbsorbUInt8();
-			frame->PushInline(primitiveShape(SymbolTable::Primitives::Byte), &value);
+			std::int64_t value = decoder.absorb_uint8();
+			frame->push_entry(m_primitiveShapes.integer, false, &value, sizeof(std::int64_t));
 			break;
 		}
 
 		case OpCode::LOADCONST_INTEGER64:
 		{
-			std::int64_t value = decoder.AbsorbInt64();
-			frame->PushInline(primitiveShape(SymbolTable::Primitives::Integer), &value);
+			std::int64_t value = decoder.absorb_int64();
+			frame->push_entry(m_primitiveShapes.integer, false, &value, sizeof(std::int64_t));
 			break;
 		}
 
 		case OpCode::LOADCONST_NATIVE_INTEGER:
 		{
-			std::intptr_t value = decoder.AbsorbIntPtr();
-			frame->PushInline(primitiveShape(SymbolTable::Primitives::NativeInteger), &value);
+			std::intptr_t value = decoder.absorb_int_ptr();
+			frame->push_entry(m_primitiveShapes.nint, false, &value, sizeof(std::intptr_t));
 			break;
 		}
 
 		case OpCode::LOADCONST_RATIONAL64:
 		{
-			double value = decoder.AbsorbDouble64();
-			frame->PushInline(primitiveShape(SymbolTable::Primitives::Double), &value);
+			double value = decoder.absorb_float64();
+			frame->push_entry(m_primitiveShapes.floatReal, false, &value, sizeof(double));
 			break;
 		}
 
 		case OpCode::LOADCONST_CHAR:
 		{
-			wchar_t value = decoder.AbsorbChar16();
-			frame->PushInline(primitiveShape(SymbolTable::Primitives::Char), &value);
+			wchar_t value = decoder.absorb_char16();
+			frame->push_entry(m_primitiveShapes.character, false, &value, sizeof(wchar_t));
 			break;
 		}
 
 		case OpCode::LOADCONST_STRING:
 		{
-			std::size_t data = decoder.AbsorbString();
-			const wchar_t* str = reinterpret_cast<wchar_t*>(program.DataSection.data() + data);
+			const std::uint32_t literalIndex = decoder.absorb_uint32();
+			if (literalIndex >= m_program.get_string_literal_count())
+				throw std::runtime_error("ByteCodeDecoder: invalid string literal index");
 
-			ObjectInstance instance = garbageCollector.InternString(str);
-			frame->PushStack(instance);
-			break;
-		}
-
-		case OpCode::LOAD_LOCAL:
-		{
-			std::uint16_t slot = decoder.AbsorbVariableSlot();
-			frame->PushStack(frame->GetLocal(slot));
-			break;
-		}
-
-		case OpCode::STORE_LOCAL:
-		{
-			std::uint16_t slot = decoder.AbsorbVariableSlot();
-			ObjectInstance value = frame->PopStack();
-			frame->SetLocal(slot, value);
-			break;
-		}
-
-		case OpCode::LOAD_ARG:
-		{
-			std::uint16_t slot = decoder.AbsorbVariableSlot();
-			frame->PushStack(frame->GetLocal(slot));
-			break;
-		}
-
-		case OpCode::STORE_ARG:
-		{
-			std::uint16_t slot = decoder.AbsorbVariableSlot();
-			ObjectInstance value = frame->PopStack();
-			frame->SetLocal(slot, value);
-			break;
-		}
-
-		case OpCode::NEWOBJECT:
-		{
-			TypeSymbol* type = decoder.AbsorbTypeSymbol();
-			type = frame->ResolveType(type);
-			ConstructorSymbol* ctor = decoder.AbsorbConstructorSymbol();
-
-			ObjectInstance instance = InstantiateObject(type, ctor, true);
-			if (!instance.IsNullInstance())
-				frame->PushStack(instance);
-			break;
-		}
-
-		case OpCode::NEWDELEGATE:
-		{
-			DelegateTypeSymbol* type = decoder.AbsordDelegateTypeSymbol();
-			MethodSymbol* target = type->AnonymousSymbol;
-
-			ObjectInstance instance;
-			if (target != nullptr && target->Linking == LINK_INSTANCE)
-			{
-				instance = frame->PopStack();
-				if (instance.IsNullInstance())
-					throw std::runtime_error("Cannot create delegate with null receiver");
-			}
-			else
-			{
-				instance = InstantiateDelegate(type);
-			}
-
-			frame->PushStack(instance);
-			break;
-		}
-
-		case OpCode::LOAD_TYPEARGUMENT:
-		{
-			std::uint16_t index = decoder.AbsorbUInt16();
-			TypeSymbol* type = decoder.AbsorbTypeSymbol();
-
-			if (PendingTypeArguments.size() <= index)
-				PendingTypeArguments.resize(index + 1);
-
-			PendingTypeArguments[index] = type;
-			break;
-		}
-
-		case OpCode::LOADFIELD:
-		{
-			std::uint32_t slot = decoder.AbsorbFieldSlot();
-			ObjectInstance target = frame->PopStack();
-
-			VerifyInstanceNotNull(target, "member");
-
-			ObjectInstance fieldValue = target.GetField(slot);
-
-			if (fieldValue.getInfo() != nullptr && !fieldValue.getInfo()->IsReferenceType())
-			{
-				frame->PushInline(fieldValue.getShape(), fieldValue.getMemory());
-			}
-			else
-			{
-				frame->PushReference(fieldValue);
-			}
-
-			CallStackFrame::DiscardValue(target, garbageCollector);
-			break;
-		}
-
-		case OpCode::STOREFIELD:
-		{
-			std::uint32_t slot = decoder.AbsorbFieldSlot();
-			ObjectInstance fieldValue = frame->PopStack();
-			ObjectInstance target = frame->PopStack();
-
-			VerifyInstanceNotNull(target, "member");
-
-			target.SetField(slot, fieldValue);
-
-			CallStackFrame::DiscardValue(fieldValue, garbageCollector);
-			CallStackFrame::DiscardValue(target, garbageCollector);
-			break;
-		}
-
-		case OpCode::LOADSTATICFIELD:
-		{
-			FieldSymbol* field = decoder.AbsorbFieldSymbol();
-			ObjectInstance fieldValue = garbageCollector.GetStaticField(field);
-
-			frame->PushStack(fieldValue);
-			break;
-		}
-
-		case OpCode::LOADENUMFIELD:
-		{
-			FieldSymbol* field = decoder.AbsorbFieldSymbol();
-			TypeSymbol* enumType = static_cast<TypeSymbol*>(field->Parent);
-
-			std::int64_t value = static_cast<std::int64_t>(field->EnumValue);
-			frame->PushInline(primitiveShape(enumType), &value);
-			break;
-		}
-
-		case OpCode::STORESTATICFIELD:
-		{
-			FieldSymbol* field = decoder.AbsorbFieldSymbol();
-			ObjectInstance fieldValue = frame->PopStack();
-
-			garbageCollector.SetStaticField(field, fieldValue);
-			garbageCollector.CollectInstance(fieldValue);
-			break;
-		}
-
-		case OpCode::NEWARRAY:
-		{
-			TypeSymbol* type = decoder.AbsorbTypeSymbol();
-			type = frame->ResolveType(type);
-			if (type == nullptr || type->Kind != SyntaxKind::ArrayType)
-				throw std::runtime_error("NEWARRAY expects an array type");
-
-			ArrayTypeSymbol* arrayType = static_cast<ArrayTypeSymbol*>(type);
-			std::size_t length = arrayType->Length;
-
-			std::vector<ObjectInstance> elements;
-			elements.reserve(length);
-
-			for (std::size_t i = 0; i < length; ++i)
-				elements.push_back(frame->PopStack());
-
-			ObjectInstance instance = garbageCollector.AllocateInstance(type);
-			std::uint64_t payloadLength = static_cast<std::uint64_t>(length);
-			instance.WriteMemory(0, sizeof(std::int64_t), &payloadLength);
-
-			for (std::size_t i = 0; i < length; ++i)
-			{
-				instance.SetElement(i, elements[i]);
-				CallStackFrame::DiscardValue(elements[i], garbageCollector);
-			}
-
-			frame->PushReference(instance);
-			break;
-		}
-
-		case OpCode::NEWARRAY_DYNAMIC:
-		{
-			TypeSymbol* operand = decoder.AbsorbTypeSymbol();
-			TypeSymbol* resolved = frame->ResolveType(operand);
-			if (resolved == nullptr || resolved->Kind != SyntaxKind::ArrayType)
-				throw std::runtime_error("NEWARRAY_DYNAMIC expects an array type");
-
-			ArrayTypeSymbol* arrayType = static_cast<ArrayTypeSymbol*>(resolved);
-			TypeSymbol* elementType = frame->ResolveType(arrayType->UnderlayingType);
-
-			ObjectInstance sizeValue = frame->PopStack();
-			std::int64_t length = sizeValue.AsInteger();
-			CallStackFrame::DiscardValue(sizeValue, garbageCollector);
-
-			ObjectInstance instance = garbageCollector.AllocateArray(arrayType, elementType, static_cast<std::size_t>(length));
-			frame->PushReference(instance);
-			break;
-		}
-
-		case OpCode::CREATERANGE:
-		{
-			TypeSymbol* operand = decoder.AbsorbTypeSymbol();
-			TypeSymbol* resolved = frame->ResolveType(operand);
-			if (resolved == nullptr || resolved->Kind != SyntaxKind::ArrayType)
-				throw std::runtime_error("CREATERANGE expects an array type");
-
-			ArrayTypeSymbol* arrayType = static_cast<ArrayTypeSymbol*>(resolved);
-			TypeSymbol* elementType = frame->ResolveType(arrayType->UnderlayingType);
-
-			ObjectInstance inclusiveValue = frame->PopStack();
-			bool inclusive = inclusiveValue.AsBoolean();
-			CallStackFrame::DiscardValue(inclusiveValue, garbageCollector);
-
-			ObjectInstance upperValue = frame->PopStack();
-			std::int64_t upper = upperValue.AsInteger();
-			CallStackFrame::DiscardValue(upperValue, garbageCollector);
-
-			ObjectInstance lowerValue = frame->PopStack();
-			std::int64_t lower = lowerValue.AsInteger();
-			CallStackFrame::DiscardValue(lowerValue, garbageCollector);
-
-			std::int64_t diff = upper - lower;
-			std::int64_t length = diff + (inclusive ? 1 : 0);
-
-			if (diff < 0)
-				length = -diff + (inclusive ? 1 : 0);
-
-			if (length < 0)
-				length = 0;
-
-			std::int64_t step = (diff < 0) ? -1 : 1;
-
-			ObjectInstance arrayInstance = garbageCollector.AllocateArray(arrayType, elementType, static_cast<std::size_t>(length));
-			for (std::int64_t i = 0; i < length; i++)
-			{
-				ObjectInstance valueInstance = garbageCollector.FromInteger(lower + step * i);
-				arrayInstance.SetElement(static_cast<std::size_t>(i), valueInstance);
-				valueInstance.DecrementReference();
-			}
-
-			frame->PushStack(arrayInstance);
-			break;
-		}
-
-		case OpCode::LOADARRAYELEMENT:
-		{
-			ObjectInstance indexValue = frame->PopStack();
-			ObjectInstance arrayInstance = frame->PopStack();
-			VerifyInstanceNotNull(arrayInstance, "indexer");
-
-			std::int64_t index = indexValue.AsInteger();
-			std::size_t length = arrayInstance.GetArrayLength();
-			if (index < 0 || static_cast<std::size_t>(index) >= length)
-				throw std::runtime_error("Array index out of range");
-
-			ObjectInstance element = arrayInstance.GetElement(static_cast<std::size_t>(index));
-
-			if (element.getInfo() != nullptr && !element.getInfo()->IsReferenceType())
-			{
-				const ArrayTypeSymbol* arrayInfo = static_cast<const ArrayTypeSymbol*>(arrayInstance.getInfo());
-				TypeShape* elementShape = program.TypeShapes->GetOrCreateShape(frame->ResolveType(arrayInfo->UnderlayingType));
-				frame->PushInline(elementShape, element.getMemory());
-			}
-			else
-			{
-				element.IncrementReference();
-				frame->PushReference(element);
-			}
-
-			CallStackFrame::DiscardValue(indexValue, garbageCollector);
-			garbageCollector.CollectInstance(arrayInstance);
-			break;
-		}
-
-		case OpCode::STOREARRAYELEMENT:
-		{
-			ObjectInstance valueValue = frame->PopStack();
-			ObjectInstance indexValue = frame->PopStack();
-
-			ObjectInstance arrayInstance = frame->PopStack();
-			VerifyInstanceNotNull(arrayInstance, "indexer");
-
-			std::int64_t index = indexValue.AsInteger();
-			std::size_t length = arrayInstance.GetArrayLength();
-
-			if (index < 0 || static_cast<std::size_t>(index) >= length)
-				throw std::runtime_error("Array index out of range");
-
-			arrayInstance.SetElement(static_cast<std::size_t>(index), valueValue);
-
-			CallStackFrame::DiscardValue(valueValue, garbageCollector);
-			CallStackFrame::DiscardValue(indexValue, garbageCollector);
-			break;
-		}
-
-		case OpCode::ARRAYLENGTH:
-		{
-			ObjectInstance arrayInstance = frame->PopStack();
-			VerifyInstanceNotNull(arrayInstance, "indexer");
-
-			std::int64_t length = static_cast<std::int64_t>(arrayInstance.GetArrayLength());
-			frame->PushInline(primitiveShape(SymbolTable::Primitives::Integer), &length);
-			garbageCollector.CollectInstance(arrayInstance);
+			const VirtualProgramImage::StringLiteral& literal = m_program.get_string_literal(literalIndex);
+			const wchar_t* text = reinterpret_cast<const wchar_t*>(m_program.get_data_section().data() + literal.offset);
+			push_instance(frame, m_collector.intern_string(std::wstring_view(text, literal.length)));
 			break;
 		}
 
 		case OpCode::DUP:
 		{
-			ObjectInstance value = frame->PeekStack();
-			frame->PushStack(value);
+			push_instance(frame, frame->peek_entry());
 			break;
 		}
 
-		case OpCode::MATH_ADDITION:
+		case OpCode::STORE_LOCAL:
+		case OpCode::STORE_ARG:
 		{
-			executeBinary(TokenType::AddOperator);
+			std::uint16_t slot = decoder.absorb_variable_slot();
+			frame->set_local(slot, frame->pop_entry());
 			break;
 		}
 
-		case OpCode::MATH_SUBTRACT:
+		case OpCode::LOAD_LOCAL:
+		case OpCode::LOAD_ARG:
 		{
-			executeBinary(TokenType::SubOperator);
+			std::uint16_t slot = decoder.absorb_variable_slot();
+			frame->push_local(slot);
 			break;
 		}
 
-		case OpCode::MATH_MULTIPLY:
+		case OpCode::LOAD_SLOT_ADDR:
 		{
-			executeBinary(TokenType::MultOperator);
-			break;
-		}
-
-		case OpCode::MATH_DIVISION:
-		{
-			executeBinary(TokenType::DivOperator);
-			break;
-		}
-
-		case OpCode::MATH_MODULO:
-		{
-			executeBinary(TokenType::ModOperator);
-			break;
-		}
-
-		case OpCode::MATH_POWER:
-		{
-			executeBinary(TokenType::PowOperator);
-			break;
-		}
-
-		case OpCode::MATH_NEGATIVE:
-		{
-			executeUnary(TokenType::SubOperator);
-			break;
-		}
-
-		case OpCode::MATH_SHL:
-		{
-			executeBinary(TokenType::LeftShiftOperator);
-			break;
-		}
-
-		case OpCode::MATH_SHR:
-		{
-			executeBinary(TokenType::RightShiftOperator);
-			break;
-		}
-
-		case OpCode::COMPARE_EQUAL:
-		{
-			executeBinary(TokenType::EqualsOperator);
-			break;
-		}
-
-		case OpCode::COMPARE_NOTEQUAL:
-		{
-			executeBinary(TokenType::NotEqualsOperator);
-			break;
-		}
-
-		case OpCode::COMPARE_LESS:
-		{
-			executeBinary(TokenType::LessOperator);
-			break;
-		}
-
-		case OpCode::COMPARE_LESS_OR_EQUAL:
-		{
-			executeBinary(TokenType::LessOrEqualsOperator);
-			break;
-		}
-
-		case OpCode::COMPARE_GREATER:
-		{
-			executeBinary(TokenType::GreaterOperator);
-			break;
-		}
-
-		case OpCode::COMPARE_GREATER_OR_EQUAL:
-		{
-			executeBinary(TokenType::GreaterOrEqualsOperator);
-			break;
-		}
-
-		case OpCode::LOGICAL_NOT:
-		{
-			executeUnary(TokenType::NotOperator);
-			break;
-		}
-
-		case OpCode::LOGICAL_OR:
-		{
-			executeBinary(TokenType::OrOperator);
-			break;
-		}
-
-		case OpCode::LOGICAL_AND:
-		{
-			executeBinary(TokenType::AndOperator);
+			std::uint16_t slot = decoder.absorb_variable_slot();
+			ObjectInstance address = frame->get_local_address(slot);
+			push_instance(frame, address);
 			break;
 		}
 
 		case OpCode::JUMP:
 		{
-			std::size_t jump = decoder.AbsorbJump();
-			decoder.SetCursor(jump);
-			break;
-		}
-
-		case OpCode::JUMP_FALSE:
-		{
-			std::size_t jump = decoder.AbsorbJump();
-			ObjectInstance value = frame->PopStack();
-
-			bool asBool = value.AsBoolean();
-			CallStackFrame::DiscardValue(value, garbageCollector);
-
-			if (!asBool)
-				decoder.SetCursor(jump);
-
+			decoder.set_cursor(static_cast<std::int64_t>(decoder.absorb_jump()));
 			break;
 		}
 
 		case OpCode::JUMP_TRUE:
+		case OpCode::JUMP_FALSE:
 		{
-			std::size_t jump = decoder.AbsorbJump();
-			ObjectInstance value = frame->PopStack();
+			std::size_t target = decoder.absorb_jump();
+			bool condition = frame->pop_entry().as_boolean();
 
-			bool asBool = value.AsBoolean();
-			CallStackFrame::DiscardValue(value, garbageCollector);
-
-			if (asBool)
-				decoder.SetCursor(jump);
+			bool take = opcode == OpCode::JUMP_TRUE ? condition : !condition;
+			if (take)
+				decoder.set_cursor(static_cast<std::int64_t>(target));
 
 			break;
 		}
 
-		case OpCode::BR_NULL:
+		case OpCode::JUMP_NULL:
 		{
-			std::size_t jump = decoder.AbsorbJump();
-			ObjectInstance value = frame->PopStack();
-
-			if (value.getInfo() != nullptr && !value.getInfo()->IsReferenceType())
-			{
-				CallStackFrame::DiscardValue(value, garbageCollector);
-				break;
-			}
-
-			bool isNull = value.IsNullInstance();
-			if (!isNull)
-				garbageCollector.CollectInstance(value);
-
-			if (isNull)
-				decoder.SetCursor(jump);
+			std::size_t target = decoder.absorb_jump();
+			if ((frame->pop_entry() == nullptr))
+				decoder.set_cursor(static_cast<std::int64_t>(target));
 
 			break;
 		}
 
 		case OpCode::JUMP_TABLE:
 		{
-			std::uint32_t count = decoder.AbsorbUInt32();
-			std::size_t base = decoder.GetCursor();
-			ObjectInstance value = frame->PopStack();
+			std::uint32_t count = decoder.absorb_uint32();
+			gmt::small_vector<std::size_t, 16> targets;
+			for (std::uint32_t i = 0; i < count; ++i)
+				targets.push_back(decoder.absorb_jump());
 
-			std::int64_t index = value.AsInteger();
-			CallStackFrame::DiscardValue(value, garbageCollector);
-
-			if (index < 0 || static_cast<std::uint64_t>(index) >= count)
-			{
-				decoder.SetCursor(base + count * sizeof(std::size_t));
-			}
-			else
-			{
-				std::size_t target = decoder.PeekJumpAt(base + static_cast<std::size_t>(index) * sizeof(std::size_t));
-				decoder.SetCursor(target);
-			}
+			std::int64_t index = frame->pop_entry().as_integer();
+			if (index >= 0 && index < static_cast<std::int64_t>(count))
+				decoder.set_cursor(static_cast<std::int64_t>(targets[static_cast<std::size_t>(index)]));
 
 			break;
 		}
 
 		case OpCode::RETURN:
 		{
-			if (frame->Method->ReturnType != SymbolTable::Primitives::Void)
+			if (frame->get_async_state() != nullptr)
 			{
-				ObjectInstance retReg = frame->ReturnView();
-				if (retReg.getShape() != frame->ReturnShape())
-					throw undefined_behaviour(L"Returning TypeShape mismatch");
+				if (frame->get_pending_children() > 0)
+				{
+					// async frames keep the plain result in their return slot
+					// and finalize once every child settles
+					if (!is_void_method(frame->get_method()))
+					{
+						ObjectInstance value = frame->pop_entry();
+						frame->complete_return(value);
+					}
 
-				frame->PlaceReturned(retReg);
+					frame->set_instruction_pointer(decoder.get_cursor());
+					frame->set_suspended_at_return(true);
+					frame->set_interruption(InterruptionReason::Awaiting);
+					break;
+				}
+			}
+			else
+			{
+				// non-async callers block on pending children, then surface any
+				// fault the caller never observed
+				if (frame->get_pending_children() > 0)
+					wait_for_children(frame);
+
+				ObjectInstance fault = take_unobserved_fault(frame);
+				if (fault != nullptr)
+				{
+					frame->set_current_exception(fault);
+					frame->set_interruption(InterruptionReason::ExceptionRaised);
+					break;
+				}
 			}
 
-			decoder.Return();
+			if (!is_void_method(frame->get_method()))
+			{
+				ObjectInstance value = frame->pop_entry();
+				frame->complete_return(value);
+			}
+
+			frame->set_interruption(InterruptionReason::ValueReturned);
+			break;
+		}
+
+		case OpCode::FINALIZE:
+		{
+			finalize_instance(frame->pop_entry());
+			break;
+		}
+
+		case OpCode::RETURN_PLACED:
+		{
+			if (frame->get_async_state() != nullptr)
+			{
+				if (frame->get_pending_children() > 0)
+				{
+					frame->set_instruction_pointer(decoder.get_cursor());
+					frame->set_suspended_at_return(true);
+					frame->set_interruption(InterruptionReason::Awaiting);
+					break;
+				}
+			}
+			else
+			{
+				if (frame->get_pending_children() > 0)
+					wait_for_children(frame);
+
+				ObjectInstance fault = take_unobserved_fault(frame);
+				if (fault != nullptr)
+				{
+					frame->set_current_exception(fault);
+					frame->set_interruption(InterruptionReason::ExceptionRaised);
+					break;
+				}
+			}
+
+			frame->set_interruption(InterruptionReason::ValueReturned);
+			break;
+		}
+
+		case OpCode::AWAIT:
+		{
+			execute_await(frame, decoder);
 			break;
 		}
 
 		case OpCode::THROW:
 		{
-			ObjectInstance thrown = frame->PopStack();
-
-			ObjectInstance exception;
-			if (thrown.getInfo() != nullptr && !thrown.getInfo()->IsReferenceType())
-			{
-				exception = garbageCollector.AllocateInstance(thrown.getShape());
-				exception.WriteMemory(0, thrown.getShape()->Size, thrown.getMemory());
-				for (std::uint32_t slot = 0; slot < static_cast<std::uint32_t>(thrown.getShape()->Slots.size()); ++slot)
-				{
-					TypeShape* fieldShape = thrown.getShape()->GetFieldShape(slot);
-					if (fieldShape == nullptr || !fieldShape->IsReferenceType())
-						continue;
-
-					ObjectInstance fieldValue = exception.GetField(slot);
-					if (!fieldValue.IsNullInstance())
-						fieldValue.IncrementReference();
-				}
-			}
-			else
-			{
-				exception = thrown;
-			}
-
-			if (exception.IsNullInstance())
-				throw std::runtime_error("Cannot throw null exception");
-
-			TypeSymbol* exceptionType = const_cast<TypeSymbol*>(exception.getInfo());
-			FieldSymbol* stackTraceField = FindThrowableBackingField(exceptionType, TRAIT_THROWABLE_getStackTrace);
-
-			if (stackTraceField != nullptr)
-			{
-				ObjectInstance currentTrace = exception.GetField(stackTraceField->SlotIndex);
-				bool needsTrace = currentTrace.IsNullInstance();
-
-				if (!needsTrace && currentTrace.AsStringLength() == 0)
-					needsTrace = true;
-
-				if (needsTrace)
-				{
-					ObjectInstance traceInstance = garbageCollector.FromString(GetStackTrace());
-					exception.SetField(stackTraceField->SlotIndex, traceInstance);
-				}
-			}
-
-			exception.IncrementReference();
-			frame->InterruptionReason = FrameInterruptionReason::ExceptionRaised;
-			frame->CurrentException = exception;
+			throw_value(frame, frame->pop_entry());
 			break;
 		}
 
 		case OpCode::RETHROW:
 		{
-			ObjectInstance exception = frame->CurrentException;
-			if (exception.IsNullInstance())
-				throw std::runtime_error("Cannot rethrow outside of catch block");
+			frame->set_interruption(InterruptionReason::ExceptionRaised);
+			break;
+		}
 
-			exception.IncrementReference();
-			frame->InterruptionReason = FrameInterruptionReason::ExceptionRaised;
-			frame->CurrentException = exception;
+		case OpCode::MATH_ADDITION:
+		case OpCode::MATH_SUBTRACT:
+		case OpCode::MATH_MULTIPLY:
+		case OpCode::MATH_DIVISION:
+		case OpCode::MATH_MODULO:
+		case OpCode::MATH_POWER:
+		case OpCode::MATH_SHL:
+		case OpCode::MATH_SHR:
+		case OpCode::MATH_OR:
+		case OpCode::MATH_AND:
+		{
+			ObjectInstance right = frame->pop_entry();
+			ObjectInstance left = frame->pop_entry();
+
+			ScalarResult result;
+			PrimitiveStatus status = PrimitiveMath::binary_math(opcode, m_primitiveShapes, left, right, result);
+			if (status == PrimitiveStatus::DivideByZero)
+			{
+				raise_runtime_exception(L"DivideByZeroException");
+				break;
+			}
+
+			if (status == PrimitiveStatus::Overflow)
+			{
+				raise_runtime_exception(L"OverflowException");
+				break;
+			}
+
+			if (status == PrimitiveStatus::NotPrimitive)
+			{
+				bool leftString = left.get_shape() == m_primitiveShapes.string;
+				bool rightString = right.get_shape() == m_primitiveShapes.string;
+
+				if (opcode == OpCode::MATH_ADDITION && (leftString || rightString))
+				{
+					gmt::wstring text = gmt::wconcat(PrimitiveMath::to_display_string(m_primitiveShapes, left), PrimitiveMath::to_display_string(m_primitiveShapes, right));
+					ObjectInstance combined = create_string(text);
+					push_instance(frame, combined);
+					break;
+				}
+
+				raise_runtime_exception(L"unsupported operands for arithmetic operation");
+				break;
+			}
+
+			push_scalar(frame, result);
+			break;
+		}
+
+		case OpCode::MATH_NEGATIVE:
+		{
+			ObjectInstance value = frame->pop_entry();
+
+			ScalarResult result;
+			PrimitiveStatus status = PrimitiveMath::negate(m_primitiveShapes, value, result);
+			if (status == PrimitiveStatus::Overflow)
+			{
+				raise_runtime_exception(L"OverflowException");
+				break;
+			}
+
+			if (status != PrimitiveStatus::Success)
+			{
+				raise_runtime_exception(L"unsupported operand for negation");
+				break;
+			}
+
+			push_scalar(frame, result);
+			break;
+		}
+
+		case OpCode::COMPARE_EQUAL:
+		case OpCode::COMPARE_NOTEQUAL:
+		case OpCode::COMPARE_GREATER:
+		case OpCode::COMPARE_GREATER_OR_EQUAL:
+		case OpCode::COMPARE_LESS:
+		case OpCode::COMPARE_LESS_OR_EQUAL:
+		{
+			ObjectInstance right = frame->pop_entry();
+			ObjectInstance left = frame->pop_entry();
+
+			if (opcode == OpCode::COMPARE_EQUAL || opcode == OpCode::COMPARE_NOTEQUAL)
+			{
+				bool stringValues = left.get_shape() == m_primitiveShapes.string && right.get_shape() == m_primitiveShapes.string;
+				bool referenceValues = !stringValues && ((left.get_shape() != nullptr && left.get_shape()->is_reference())
+					|| (right.get_shape() != nullptr && right.get_shape()->is_reference()));
+				if (left == nullptr || right == nullptr || referenceValues)
+				{
+					bool equal = left == nullptr || right == nullptr
+						? (left == nullptr) == (right == nullptr)
+						: left.get_memory() == right.get_memory();
+					if (opcode == OpCode::COMPARE_NOTEQUAL)
+						equal = !equal;
+					frame->push_entry(m_primitiveShapes.boolean, false, &equal, sizeof(bool));
+					break;
+				}
+			}
+
+			ScalarResult result;
+			PrimitiveStatus status = PrimitiveMath::compare(opcode, m_primitiveShapes, left, right, result);
+			if (status != PrimitiveStatus::Success)
+			{
+				raise_runtime_exception(L"unsupported operands for comparison");
+				break;
+			}
+
+			push_scalar(frame, result);
+			break;
+		}
+
+		case OpCode::LOGICAL_NOT:
+		{
+			bool value = frame->pop_entry().as_boolean();
+			bool outcome = !value;
+			frame->push_entry(m_primitiveShapes.boolean, false, &outcome, sizeof(bool));
+			break;
+		}
+
+		case OpCode::LOGICAL_OR:
+		{
+			bool right = frame->pop_entry().as_boolean();
+			bool left = frame->pop_entry().as_boolean();
+			bool outcome = left || right;
+			frame->push_entry(m_primitiveShapes.boolean, false, &outcome, sizeof(bool));
+			break;
+		}
+
+		case OpCode::LOGICAL_AND:
+		{
+			bool right = frame->pop_entry().as_boolean();
+			bool left = frame->pop_entry().as_boolean();
+			bool outcome = left && right;
+			frame->push_entry(m_primitiveShapes.boolean, false, &outcome, sizeof(bool));
+			break;
+		}
+
+		case OpCode::ALLOC_HEAP:
+		{
+			StructSymbol* type = decoder.absorb_type_symbol();
+			const TypeShape* shape = resolve_shape(type);
+			ObjectInstance instance = m_collector.allocate_instance(shape);
+			push_instance(frame, instance);
+			break;
+		}
+
+		case OpCode::IS_NOT_NULL:
+		{
+			ObjectInstance value = frame->pop_entry();
+			bool hasValue = value != nullptr;
+			frame->push_entry(m_primitiveShapes.boolean, false, &hasValue, sizeof(bool));
+			break;
+		}
+
+		case OpCode::ASSERT_NONNULL:
+		{
+			ObjectInstance value = frame->pop_entry();
+			if (value == nullptr)
+			{
+				raise_runtime_exception(L"InvalidOperationException: nullable value is null");
+				break;
+			}
+
+			push_instance(frame, value);
+			break;
+		}
+
+		case OpCode::LOADFIELD:
+		{
+			std::uint32_t slot = decoder.absorb_field_slot();
+			ObjectInstance instance = frame->pop_entry();
+
+			if (instance == nullptr)
+			{
+				raise_runtime_exception(L"NullReferenceException");
+				break;
+			}
+
+			push_instance(frame, instance.get_field(slot));
+			break;
+		}
+
+		case OpCode::STOREFIELD:
+		case OpCode::SET_FIELD_SCALAR:
+		case OpCode::INIT_FIELD_PTR:
+		case OpCode::SET_FIELD_NULL:
+		case OpCode::SET_FIELD_PTR:
+		{
+			std::uint32_t slot = decoder.absorb_field_slot();
+			ObjectInstance value = frame->pop_entry();
+			ObjectInstance instance = frame->pop_entry();
+
+			if (instance == nullptr)
+			{
+				raise_runtime_exception(L"NullReferenceException");
+				break;
+			}
+
+			switch (opcode)
+			{
+				case OpCode::SET_FIELD_SCALAR:
+					instance.set_scalar_field(slot, value);
+					break;
+
+				case OpCode::INIT_FIELD_PTR:
+					instance.init_reference_field(slot, value);
+					break;
+
+				case OpCode::SET_FIELD_NULL:
+					instance.set_field(slot, ObjectInstance::null());
+					break;
+
+				default:
+					instance.set_field(slot, value);
+					break;
+			}
+
+			break;
+		}
+
+		case OpCode::NEWARRAY:
+		{
+			ArrayTypeSymbol* arrayType = decoder.absorb_array_symbol();
+			const TypeShape* arrayShape = resolve_shape(arrayType);
+			const TypeShape* elementShape = resolve_shape(arrayType->get_underlaying_type());
+
+			std::int64_t count = static_cast<std::int64_t>(arrayType->get_length());
+			ObjectInstance instance = m_collector.allocate_array(arrayShape, elementShape, count);
+
+			std::byte* elements = instance.get_memory() + sizeof(std::int64_t);
+			const bool countedElements = GarbageCollector::counts_field_references(instance.get_memory());
+
+			for (std::int64_t i = count - 1; i >= 0; --i)
+			{
+				ObjectInstance element = frame->pop_entry();
+				std::byte* target = elements + static_cast<std::size_t>(i) * sizeof(void*);
+				write_pointer_slot(m_collector, elementShape, target, element, countedElements);
+			}
+
+			push_instance(frame, instance);
+			break;
+		}
+
+		case OpCode::NEWARRAY_DYNAMIC:
+		{
+			ArrayTypeSymbol* arrayType = decoder.absorb_array_symbol();
+			const TypeShape* arrayShape = resolve_shape(arrayType);
+			const TypeShape* elementShape = resolve_shape(arrayType->get_underlaying_type());
+
+			std::int64_t count = frame->pop_entry().as_integer();
+			ObjectInstance instance = m_collector.allocate_array(arrayShape, elementShape, count);
+			push_instance(frame, instance);
+			break;
+		}
+
+		case OpCode::LOADARRAYELEMENT:
+		{
+			std::int64_t index = frame->pop_entry().as_integer();
+			ObjectInstance instance = frame->pop_entry();
+
+			if (instance == nullptr)
+			{
+				raise_runtime_exception(L"NullReferenceException");
+				break;
+			}
+
+			std::int64_t length = instance.as_length();
+			if (index < 0 || index >= length)
+			{
+				raise_runtime_exception(L"IndexOutOfRangeException");
+				break;
+			}
+
+			// the array's own shape already carries its element shape, so an
+			// element access costs no shape-cache probe
+			if (instance.get_shape()->get_element_shape() == nullptr)
+			{
+				raise_runtime_exception(L"InvalidOperationException: array value carries no element shape");
+				break;
+			}
+
+			push_instance(frame, instance.array_element(index));
+			break;
+		}
+
+		case OpCode::STOREARRAYELEMENT:
+		{
+			ObjectInstance value = frame->pop_entry();
+			std::int64_t index = frame->pop_entry().as_integer();
+			ObjectInstance instance = frame->pop_entry();
+
+			if (instance == nullptr)
+			{
+				raise_runtime_exception(L"NullReferenceException");
+				break;
+			}
+
+			std::int64_t length = instance.as_length();
+			if (index < 0 || index >= length)
+			{
+				raise_runtime_exception(L"IndexOutOfRangeException");
+				break;
+			}
+
+			if (instance.get_shape()->get_element_shape() == nullptr)
+			{
+				raise_runtime_exception(L"InvalidOperationException: array value carries no element shape");
+				break;
+			}
+
+			instance.set_array_element(index, value);
+			break;
+		}
+
+		case OpCode::ARRAYLENGTH:
+		{
+			ObjectInstance instance = frame->pop_entry();
+			if (instance == nullptr)
+			{
+				raise_runtime_exception(L"NullReferenceException");
+				break;
+			}
+
+			std::int64_t length = instance.as_length();
+			frame->push_entry(m_primitiveShapes.integer, false, &length, sizeof(std::int64_t));
+			break;
+		}
+
+		case OpCode::CREATERANGE:
+		{
+			StructSymbol* rangeType = decoder.absorb_type_symbol();
+			const TypeShape* rangeShape = resolve_shape(rangeType);
+
+			bool inclusive = frame->pop_entry().as_boolean();
+			std::int64_t upper = frame->pop_entry().as_integer();
+			std::int64_t lower = frame->pop_entry().as_integer();
+
+			SymbolTable& table = m_model.get_table();
+			FieldSymbol* fromField = static_cast<FieldSymbol*>(table.get_standard_type(StandardTypes::RangeEnumerable_FromField));
+			FieldSymbol* toField = static_cast<FieldSymbol*>(table.get_standard_type(StandardTypes::RangeEnumerable_ToField));
+			FieldSymbol* currentField = static_cast<FieldSymbol*>(table.get_standard_type(StandardTypes::RangeEnumerable_CurrentField));
+
+			ObjectInstance instance = m_collector.allocate_instance(rangeShape);
+			instance.get_field(fromField).write_integer(lower);
+			instance.get_field(toField).write_integer(upper + (inclusive ? 1 : 0));
+			instance.get_field(currentField).write_integer(lower - 1);
+
+			push_instance(frame, instance);
+			break;
+		}
+
+		case OpCode::LOADSTATICFIELD:
+		{
+			FieldSymbol* field = decoder.absorb_field_symbol();
+			const TypeShape* shape = resolve_static_shape(frame, field);
+
+			// a field whose type never shaped has no storage to read: the body ran against an
+			// open type, which only an uninstantiated generic definition does
+			ObjectInstance storage = m_collector.get_static_storage(field, shape);
+
+			if (storage.get_memory() == nullptr)
+			{
+				raise_runtime_exception(L"InvalidOperationException: static access on an unresolved type");
+				break;
+			}
+
+			push_instance(frame, read_pointer_slot(m_collector, storage.get_shape(), storage.get_memory()));
+			break;
+		}
+
+		case OpCode::STORESTATICFIELD:
+		{
+			FieldSymbol* field = decoder.absorb_field_symbol();
+			ObjectInstance value = frame->pop_entry();
+			ObjectInstance storage = m_collector.get_static_storage(field, resolve_static_shape(frame, field));
+
+			if (storage.get_memory() == nullptr)
+			{
+				raise_runtime_exception(L"InvalidOperationException: static access on an unresolved type");
+				break;
+			}
+
+			write_pointer_slot(m_collector, storage.get_shape(), storage.get_memory(), value, false);
+			break;
+		}
+
+		case OpCode::LOADENUMFIELD:
+		{
+			FieldSymbol* field = decoder.absorb_field_symbol();
+			const TypeShape* shape = resolve_shape(field->get_return_type());
+
+			std::int64_t value = field->get_enum_value();
+			frame->push_entry(shape, false, &value, sizeof(std::int64_t));
+			break;
+		}
+
+		case OpCode::CALLMETHODSYMBOL:
+		{
+			MethodSymbol* method = decoder.absorb_method_symbol();
+			std::uint32_t interfaceSlot = decoder.absorb_uint32();
+			std::uint16_t returnSlot = decoder.absorb_uint16();
+
+			std::size_t argumentCount;
+			FrameLayout* layout = m_pragmatic.find_frame_layout(method);
+			if (layout != nullptr)
+				argumentCount = layout->get_argument_count();
+			else
+				argumentCount = native_argument_count(method);
+
+			gmt::small_vector<ObjectInstance, 8> arguments;
+			for (std::size_t i = 0; i < argumentCount; ++i)
+				arguments.push_back(frame->pop_entry());
+
+			std::span<const ObjectInstance> span = arguments.span();
+
+			MethodSymbol* target = method;
+			if (interfaceSlot != DirectCallSlot)
+			{
+				ObjectInstance receiver;
+				target = resolve_interface_target(span, method, interfaceSlot, receiver);
+				if (target == nullptr)
+					break;
+
+				arguments[0] = receiver;
+				layout = m_pragmatic.find_frame_layout(target);
+			}
+
+			bool hasResult = method->get_is_async() || !is_void_method(method);
+			ObjectInstance destination = hasResult ? frame->ensure_local_storage(returnSlot) : ObjectInstance::null();
+			if (destination != nullptr)
+				m_collector.pin(destination);
+
+			const TypeShape* destinationShape = destination != nullptr ? destination.get_shape() : nullptr;
+			const std::size_t destinationBytes = destinationShape != nullptr ? destinationShape->get_size() : 0;
+
+			ObjectInstance result = invoke(target, span, destination.get_memory(), destinationBytes, layout, interfaceSlot);
+
+			if (destination != nullptr)
+				m_collector.unpin(1);
+
+			if (frame->get_interruption() == InterruptionReason::ExceptionRaised)
+				break;
+
+			if (hasResult)
+			{
+				frame->set_local(returnSlot, result);
+				frame->push_local(returnSlot);
+			}
+
+			break;
+		}
+
+		case OpCode::CALL_METHOD_INTO:
+		{
+			MethodSymbol* method = decoder.absorb_method_symbol();
+			std::uint16_t slot = decoder.absorb_uint16();
+
+			std::size_t argumentCount;
+			FrameLayout* layout = m_pragmatic.find_frame_layout(method);
+			if (layout != nullptr)
+				argumentCount = layout->get_argument_count();
+			else
+				argumentCount = native_argument_count(method);
+
+			gmt::small_vector<ObjectInstance, 8> arguments;
+			for (std::size_t i = 0; i < argumentCount; ++i)
+				arguments.push_back(frame->pop_entry());
+
+			std::span<const ObjectInstance> span = arguments.span();
+			ObjectInstance destination = slot == ReturnSlotSentinel
+				? frame->get_return_destination()
+				: frame->ensure_local_storage(slot);
+
+			if (destination != nullptr)
+				m_collector.pin(destination);
+			const TypeShape* destinationShape = destination != nullptr ? destination.get_shape() : nullptr;
+			const std::size_t destinationBytes = destinationShape != nullptr ? destinationShape->get_size() : 0;
+			ObjectInstance result = invoke(method, span, destination.get_memory(), destinationBytes, layout);
+			if (destination != nullptr)
+				m_collector.unpin(1);
+
+			if (slot == ReturnSlotSentinel)
+				frame->set_return_result(result);
+			else
+				frame->set_local(slot, result);
+			break;
+		}
+
+
+		case OpCode::NEWDELEGATE:
+		{
+			DelegateTypeSymbol* delegateType = decoder.absorb_delegate_type_symbol();
+			MethodSymbol* method = decoder.absorb_method_symbol();
+
+			const TypeShape* shape = resolve_shape(delegateType);
+			ObjectInstance instance = m_collector.allocate_instance(shape, sizeof(void*) * 2);
+
+			MethodSymbol* target = method;
+			std::memcpy(instance.get_memory(), &target, sizeof(void*));
+
+			std::byte* display = nullptr;
+			std::memcpy(instance.get_memory() + sizeof(void*), &display, sizeof(void*));
+
+			push_instance(frame, instance);
+			break;
+		}
+
+		case OpCode::CALLDELEGATE:
+		{
+			DelegateTypeSymbol* delegateType = decoder.absorb_delegate_type_symbol();
+			ObjectInstance delegate = frame->pop_entry();
+
+			if (delegate == nullptr)
+			{
+				raise_runtime_exception(L"NullReferenceException");
+				break;
+			}
+
+			// a delegate value is a capture box instance: its single method is
+			// the lambda body, invoked with the box itself as the receiver.
+			// the eval entry may carry the slot's delegate type, so the true
+			// box type comes from the object's own header, which a frame-resident
+			// box keeps exactly like a heap one
+			const TypeShape* boxShape = delegate.get_concrete_shape();
+			if (boxShape == nullptr)
+			{
+				raise_runtime_exception(L"delegate target is not callable");
+				break;
+			}
+
+			StructSymbol* boxType = boxShape->get_base_type();
+			if ((boxType == nullptr) || boxType->methods.empty())
+			{
+				raise_runtime_exception(L"delegate target is not callable");
+				break;
+			}
+
+			MethodSymbol* target = boxType->methods.front();
+			std::size_t parameterCount = delegateType->get_parameters().size();
+
+			gmt::small_vector<ObjectInstance, 8> arguments;
+			arguments.push_back(delegate);
+			for (std::size_t i = 0; i < parameterCount; ++i)
+				arguments.push_back(frame->pop_entry());
+
+			std::span<const ObjectInstance> span = arguments.span();
+
+			ObjectInstance result = invoke(target, span);
+			if (frame->get_interruption() == InterruptionReason::ExceptionRaised)
+				break;
+
+			StructSymbol* returnType = delegateType->get_return_type();
+			if (returnType != nullptr && returnType != m_model.get_table().get_void_primitive())
+				push_instance(frame, result);
+
+			break;
+		}
+
+		case OpCode::ISINSTANCE:
+		{
+			StructSymbol* type = decoder.absorb_type_symbol();
+			ObjectInstance instance = frame->pop_entry();
+
+			bool outcome = instance != nullptr && is_instance_of(instance.get_shape(), type);
+			frame->push_entry(m_primitiveShapes.boolean, false, &outcome, sizeof(bool));
+			break;
+		}
+
+		case OpCode::CAST_AS:
+		{
+			StructSymbol* type = decoder.absorb_type_symbol();
+			ObjectInstance instance = frame->pop_entry();
+
+			if (instance != nullptr && is_instance_of(instance.get_shape(), type))
+			{
+				push_instance(frame, instance);
+				break;
+			}
+
+			std::byte* pointer = nullptr;
+			frame->push_entry(nullptr, true, &pointer, sizeof(std::byte*));
+			break;
+		}
+
+		case OpCode::CAST:
+		{
+			StructSymbol* type = decoder.absorb_type_symbol();
+			ObjectInstance instance = frame->pop_entry();
+
+			if ((instance == nullptr) || is_instance_of(instance.get_shape(), type))
+			{
+				push_instance(frame, instance);
+				break;
+			}
+
+			raise_runtime_exception(L"InvalidCastException");
+			break;
+		}
+
+		case OpCode::CASTPRIMITIVE:
+		{
+			StructSymbol* type = decoder.absorb_type_symbol();
+			ObjectInstance value = frame->pop_entry();
+
+			const TypeShape* targetShape = resolve_shape(type);
+			if (value.get_shape() == targetShape)
+			{
+				push_instance(frame, value);
+				break;
+			}
+
+			ScalarResult result;
+			PrimitiveStatus status = PrimitiveMath::convert(m_primitiveShapes, value, type, targetShape, result);
+			if (status != PrimitiveStatus::Success)
+			{
+				raise_runtime_exception(L"InvalidCastException");
+				break;
+			}
+
+			push_scalar(frame, result);
 			break;
 		}
 
 		case OpCode::ENTER_TRY:
 		{
-			std::size_t handlerOffset = decoder.AbsorbJump();
-			frame->ExceptionHandlers.push_back({handlerOffset, frame->DeferStack.size()});
+			std::size_t handlerOffset = decoder.absorb_jump();
+
+			ExceptionHandlerRecord record;
+			record.handlerOffset = handlerOffset;
+			record.deferStackBase = frame->get_defer_stack().size();
+			record.evalDepthBase = frame->get_eval_depth();
+			frame->get_exception_handlers().push_back(record);
 			break;
 		}
 
 		case OpCode::LEAVE_TRY:
 		{
-			if (!frame->ExceptionHandlers.empty())
-				frame->ExceptionHandlers.pop_back();
+			frame->get_exception_handlers().pop_back();
 			break;
 		}
 
 		case OpCode::END_CATCH:
 		{
-			if (!frame->CurrentException.IsNullInstance())
-			{
-				garbageCollector.CollectInstance(frame->CurrentException);
-				frame->CurrentException = ObjectInstance();
-			}
+			frame->set_current_exception(ObjectInstance::null());
 			break;
 		}
 
 		case OpCode::LOAD_CURRENT_EXCEPTION:
 		{
-			frame->PushStack(frame->CurrentException);
+			push_instance(frame, frame->get_current_exception());
 			break;
 		}
 
 		case OpCode::STORE_CURRENT_EXCEPTION:
 		{
-			ObjectInstance exception = frame->PopStack();
-
-			if (!frame->CurrentException.IsNullInstance() && !exception.IsNullInstance() &&
-				frame->CurrentException.getMemory() != exception.getMemory())
-			{
-				frame->CurrentException.DecrementReference();
-				garbageCollector.CollectInstance(frame->CurrentException);
-			}
-
-			frame->CurrentException = exception;
-			if (!exception.IsNullInstance())
-				exception.IncrementReference();
-
+			frame->set_current_exception(frame->pop_entry());
 			break;
 		}
 
 		case OpCode::DEFER:
 		{
-			std::size_t target = decoder.AbsorbJump();
-			frame->DeferStack.push_back(target);
-			break;
-		}
-
-		case OpCode::DEFER_BREAK:
-		{
-			if (frame->DeferDrainDepth == 0)
-				throw std::runtime_error("DEFER_BREAK reached outside of a deferred expression drain");
-
+			std::size_t target = decoder.absorb_jump();
+			frame->get_defer_stack().push_back(target);
 			break;
 		}
 
 		case OpCode::DEFER_DRAIN:
 		{
-			std::size_t count = decoder.AbsorbJump();
-			std::size_t savedIP = decoder.Index();
-
-			frame->DeferDrainDepth++;
-			try
-			{
-				for (std::size_t i = 0; i < count; ++i)
-				{
-					if (frame->DeferStack.empty())
-						throw std::runtime_error("DEFER_DRAIN: not enough registered defers");
-
-					std::size_t target = frame->DeferStack.back();
-					frame->DeferStack.pop_back();
-					ExecuteDeferExpression(frame, decoder, target);
-
-					if (frame->interrupted())
-					{
-						return;
-					}
-				}
-			}
-			catch (...)
-			{
-				frame->DeferDrainDepth--;
-				throw;
-			}
-
-			frame->DeferDrainDepth--;
-			decoder.SetCursor(savedIP);
+			std::size_t count = decoder.absorb_jump();
+			drain_defers(frame, decoder, count);
 			break;
+		}
+
+		case OpCode::DEFER_BREAK:
+		{
+			throw std::runtime_error("DEFER_BREAK reached outside of a defer drain");
 		}
 
 		default:
-			throw std::runtime_error("CRITICAL SHIT! UNKNOWN OPCODE");
-	}
-}
-
-std::wstring VirtualMachine::GetStackTrace() const
-{
-	std::wstring result;
-	for (const auto& framePtr : CallStack)
-	{
-		CallStackFrame* frame = framePtr.get();
-		if (frame == nullptr || frame->Method == nullptr)
-			continue;
-
-		if (!result.empty())
-			result += L"\n";
-
-		result += frame->Method->FullName;
-	}
-
-	return result;
-}
-
-ObjectInstance VirtualMachine::CreateRuntimeException(TypeSymbol* type, const std::wstring& message, const std::wstring& stackTrace)
-{
-	if (type == nullptr)
-		throw std::runtime_error("CreateRuntimeException: type is null");
-
-	ClassSymbol* classDef = GetExceptionClassDefinition(type);
-	if (classDef == nullptr)
-		throw std::runtime_error("CreateRuntimeException: type is not a class");
-
-	ConstructorSymbol* ctor = nullptr;
-	for (ConstructorSymbol* candidate : classDef->Constructors)
-	{
-		if (candidate->Parameters.empty())
 		{
-			ctor = candidate;
-			break;
+			throw std::runtime_error(gmt::wide_to_utf8(gmt::wconcat(L"unsupported opcode ", std::to_wstring(static_cast<std::uint16_t>(opcode)))).c_str());
 		}
 	}
-
-	if (ctor == nullptr)
-		throw std::runtime_error("CreateRuntimeException: exception type has no parameterless constructor");
-
-	ObjectInstance instance = InstantiateObject(type, ctor);
-
-	FieldSymbol* messageField = FindThrowableBackingField(type, TRAIT_THROWABLE_getMessage);
-	if (messageField != nullptr)
-	{
-		ObjectInstance msgInstance = garbageCollector.FromString(message);
-		instance.SetField(messageField->SlotIndex, msgInstance);
-	}
-
-	FieldSymbol* stackTraceField = FindThrowableBackingField(type, TRAIT_THROWABLE_getStackTrace);
-	if (stackTraceField != nullptr)
-	{
-		ObjectInstance traceInstance = garbageCollector.FromString(stackTrace);
-		instance.SetField(stackTraceField->SlotIndex, traceInstance);
-	}
-
-	return instance;
-}
-
-ObjectInstance VirtualMachine::CreateRuntimeException(const std::exception& err)
-{
-	const undefined_behaviour* contractViolation = dynamic_cast<const undefined_behaviour*>(&err);
-	if (contractViolation != nullptr)
-	{
-		std::wstring stackTrace = contractViolation->stack_trace();
-		if (stackTrace.empty())
-			stackTrace = GetStackTrace();
-
-		return CreateRuntimeException(SymbolTable::StandardTypes::UndefinedBehaviour, contractViolation->message(), stackTrace);
-	}
-
-	const runtime_exception* typed = dynamic_cast<const runtime_exception*>(&err);
-	if (typed != nullptr)
-	{
-		TypeSymbol* type = typed->exception_type();
-		if (type == nullptr)
-			type = SymbolTable::StandardTypes::RuntimeException;
-
-		std::wstring stackTrace = typed->stack_trace();
-		if (stackTrace.empty())
-			stackTrace = GetStackTrace();
-
-		return CreateRuntimeException(type, typed->message(), stackTrace);
-	}
-
-	std::wstring message;
-	const char* what = err.what();
-	if (what != nullptr)
-		message = std::wstring(what, what + std::strlen(what));
-
-	return CreateRuntimeException(SymbolTable::StandardTypes::RuntimeException, message, GetStackTrace());
-}
-
-void VirtualMachine::InvokeMethodInternal(const MethodSymbol* method, CallStackFrame* currentFrame)
-{
-	if (AbortFlag)
-		throw std::runtime_error("Execution aborted by host.");
-
-	CallStackFrame* callingFrame = const_cast<CallStackFrame*>(currentFrame->PreviousFrame);
-
-	if (method->Linking == LINK_INSTANCE && currentFrame->LocalCount() > 0)
-	{
-		ObjectInstance thisInstance = currentFrame->GetLocal(0);
-		const TypeShape* thisShape = thisInstance.getShape();
-		if (currentFrame->TypeArguments.empty() && thisShape != nullptr && thisShape->HasGenericArguments())
-			currentFrame->TypeArguments = thisShape->GenericArguments;
-	}
-
-	switch (method->HandleType)
-	{
-		case MethodHandleType::None:
-		{
-			throw std::runtime_error("Method handle type was not resolved");
-		}
-
-		case MethodHandleType::Lambda:
-		case MethodHandleType::Body:
-		{
-			ByteCodeDecoder decoder = ByteCodeDecoder(method->ExecutableByteCode);
-			while (true)
-			{
-				if (AbortFlag)
-					throw std::runtime_error("Execution aborted by host.");
-
-				if (currentFrame->InterruptionReason == FrameInterruptionReason::ExceptionRaised)
-				{
-					if (!HandleExceptionInFrame(currentFrame, decoder))
-						break;
-
-					continue;
-				}
-
-				if (decoder.IsEOF())
-				{
-					if (currentFrame->InterruptionReason != FrameInterruptionReason::ValueReturned)
-						currentFrame->InterruptionReason = FrameInterruptionReason::EndOfInstructions;
-
-					break;
-				}
-
-				OpCode opCode = decoder.AbsorbOpCode();
-				ProcessCode(currentFrame, decoder, opCode);
-			}
-
-			currentFrame->InterruptionReason = FrameInterruptionReason::EndOfInstructions;
-			break;
-		}
-
-		case MethodHandleType::External:
-		{
-			try
-			{
-				if (method->FunctionPointer == nullptr)
-					throw runtime_exception(L"extern method body not resolved: " + method->FullName);
-
-				std::size_t argsCount = method->GetEvalStackArgumentsCount();
-				std::vector<ObjectInstance> argumentValues(argsCount);
-
-				for (std::size_t i = 0; i < argsCount; ++i)
-					argumentValues[i] = currentFrame->GetLocal(i);
-
-				const TypeShape* returnShape = currentFrame->ReturnShape();
-				bool returnsValue = false;
-				bool returnsReference = false;
-
-				if (method->ReturnType != nullptr && method->ReturnType != SymbolTable::Primitives::Void)
-				{
-					returnsReference = returnShape->IsReferenceType();
-					returnsValue = !returnsReference;
-				}
-
-				CallState context
-				{
-					.Domain = *domain,
-					.Program = program,
-					.Runtimer = *this,
-					.Collector = garbageCollector,
-
-					.Frame = currentFrame,
-					.Method = const_cast<MethodSymbol*>(method),
-					.Args = std::span<ObjectInstance>(argumentValues.data(), argsCount)
-				};
-
-				method->FunctionPointer(context);
-				if (currentFrame->InterruptionReason != FrameInterruptionReason::ValueReturned)
-					currentFrame->InterruptionReason = FrameInterruptionReason::EndOfInstructions;
-			}
-			catch (const std::exception& err)
-			{
-				ObjectInstance exception = CreateRuntimeException(err);
-
-				currentFrame->InterruptionReason = FrameInterruptionReason::ExceptionRaised;
-				currentFrame->CurrentException = exception;
-				exception.IncrementReference();
-			}
-
-			break;
-		}
-	}
-
-	switch (currentFrame->InterruptionReason)
-	{
-		case FrameInterruptionReason::None:
-			throw undefined_behaviour(L"Frame halted without reason");
-
-		case FrameInterruptionReason::EndOfInstructions:
-			break;
-
-		case FrameInterruptionReason::ExceptionRaised:
-		{
-			ObjectInstance exception = currentFrame->CurrentException;
-			if (callingFrame != nullptr && !exception.IsNullInstance())
-			{
-				callingFrame->InterruptionReason = FrameInterruptionReason::ExceptionRaised;
-				callingFrame->CurrentException = exception;
-				exception.IncrementReference();
-			}
-
-			break;
-		}
-
-		case FrameInterruptionReason::ValueReturned:
-		{
-			if (method->ReturnType == SymbolTable::Primitives::Void)
-				throw undefined_behaviour(L"Void method returned value");
-
-			if (currentFrame->ReturnShape()->IsReferenceType())
-			{
-				ObjectInstance retReg = currentFrame->ReturnView();
-				BindTaskToFrame(retReg, callingFrame, garbageCollector);
-			}
-
-			break;
-		}
-	}
-
-	currentFrame->DrainReferences(garbageCollector);
-}
-
-ObjectInstance VirtualMachine::InstantiateObject(TypeSymbol* type, ConstructorSymbol* ctor, bool inPlace)
-{
-	CallStackFrame* callingFrame = CurrentFrame();
-	auto resolver = MakeFrameResolver(callingFrame);
-
-	TypeSymbol* baseType = type;
-	std::vector<TypeSymbol*> genericArgs;
-
-	bool isGeneric = SemanticModel::TryResolveGenericArguments(type, resolver, baseType, genericArgs);
-	const bool constructInPlace = inPlace && baseType != nullptr && !baseType->IsReferenceType();
-
-	ObjectInstance newInstance;
-	std::byte* inlinePayload = nullptr;
-	const TypeShape* inlineShape = nullptr;
-
-	if (constructInPlace)
-	{
-		inlineShape = isGeneric
-			? program.TypeShapes->GetOrCreateShape(baseType, genericArgs)
-			: program.TypeShapes->GetOrCreateShape(SemanticModel::ResolveRuntimeTypeArgument(type, resolver));
-
-		ObjectInstance payload = callingFrame->PushInlineUninitialized(inlineShape);
-		inlinePayload = payload.getMemory();
-	}
-	else
-	{
-		newInstance = isGeneric
-			? garbageCollector.AllocateGeneric(baseType, genericArgs)
-			: garbageCollector.AllocateInstance(SemanticModel::ResolveRuntimeTypeArgument(type, resolver));
-
-		inlineShape = newInstance.getShape();
-		inlinePayload = newInstance.getMemory();
-		callingFrame->PushStack(newInstance);
-	}
-
-	if (inlineShape != nullptr)
-	{
-		for (std::uint32_t slot = 0; slot < static_cast<std::uint32_t>(inlineShape->Slots.size()); ++slot)
-		{
-			TypeShape* fieldShape = inlineShape->GetFieldShape(slot);
-			std::size_t fieldOffset = inlineShape->GetOffset(slot);
-			std::size_t fieldSize = fieldShape != nullptr
-				? (fieldShape->IsReferenceType() ? sizeof(void*) : fieldShape->Size)
-				: sizeof(void*);
-
-			std::memset(inlinePayload + fieldOffset, 0, fieldSize);
-		}
-	}
-
-	for (TypeSymbol*& pendingArg : PendingTypeArguments)
-		pendingArg = SemanticModel::ResolveRuntimeTypeArgument(pendingArg, resolver);
-
-	CallStackFrame* currentFrame = PushFrame(ctor);
-	if (isGeneric && currentFrame->TypeArguments.empty())
-		currentFrame->TypeArguments = genericArgs;
-
-	if (!constructInPlace)
-		newInstance.IncrementReference();
-
-	currentFrame->CopyArgumentPayloads();
-
-	if (!constructInPlace)
-		newInstance.IncrementReference();
-
-	InvokeMethodInternal(ctor, currentFrame);
-	PopFrame();
-
-	if (constructInPlace)
-	{
-		ObjectInstance resultPayload = callingFrame->PushInlineUninitialized(inlineShape);
-		std::memmove(resultPayload.getMemory(), inlinePayload, inlineShape->Size);
-		return ObjectInstance();
-	}
-
-	newInstance.DecrementReference();
-	return newInstance;
-}
-
-ObjectInstance VirtualMachine::InstantiateDelegate(DelegateTypeSymbol* type)
-{
-	ObjectInstance newInstance = garbageCollector.AllocateInstance(type);
-	return newInstance;
-}
-
-VirtualMachine::VirtualMachine(ApplicationDomain* appDomain) :
-	domain(appDomain),
-	program(domain->GetProgram()),
-	garbageCollector(domain->GetGarbageCollector()),
-	primitiveMath(garbageCollector)
-{
-	AbortFlag = false;
-}
-
-ObjectInstance VirtualMachine::InvokeOperatorMethod(ObjectInstance leftInstance, TokenType opToken, ObjectInstance rightInstance)
-{
-	std::wstring opName = GetOperatorMethodName(opToken);
-	if (opName.empty())
-		throw std::runtime_error("operator is not overloadable");
-
-	TypeSymbol* ownerType = const_cast<TypeSymbol*>(leftInstance.getInfo());
-	std::vector<TypeSymbol*> paramTypes =
-	{
-		ownerType,
-		const_cast<TypeSymbol*>(rightInstance.getInfo())
-	};
-
-	OperatorSymbol* method = ownerType->FindOperator(opToken, paramTypes);
-	if (method == nullptr)
-		throw std::runtime_error("operator overload not found");
-
-	InvokeMethod(method, { rightInstance, leftInstance });
-	return CurrentFrame()->PopStack();
-}
-
-ObjectInstance VirtualMachine::InvokeOperatorMethod(ObjectInstance sourceInstance, TokenType opToken)
-{
-	std::wstring opName = GetOperatorMethodName(opToken);
-	if (opName.empty())
-		throw std::runtime_error("operator is not overloadable");
-
-	TypeSymbol* ownerType = const_cast<TypeSymbol*>(sourceInstance.getInfo());
-	OperatorSymbol* method = ownerType->FindOperator(opToken, { ownerType });
-	if (method == nullptr)
-		throw std::runtime_error("operator overload not found");
-
-	InvokeMethod(method, { sourceInstance });
-	return CurrentFrame()->PopStack();
-}
-
-CallStackFrame* VirtualMachine::CurrentFrame() const
-{
-	if (CallStack.empty())
-		return nullptr;
-
-	return CallStack.back().get();
-}
-
-CallStackFrame* VirtualMachine::PushFrame(const MethodSymbol* methodSymbol)
-{
-	auto frame = CallStackFrame::Create(this, CurrentFrame(), methodSymbol, PendingTypeArguments);
-	frame->TypeArguments = std::move(PendingTypeArguments);
-	PendingTypeArguments.clear();
-
-	CallStackFrame* rawFrame = frame.get();
-	CallStack.push_back(std::move(frame));
-	return rawFrame;
-}
-
-void VirtualMachine::PopFrame()
-{
-	if (CallStack.empty())
-		return;
-
-	auto frame = std::move(CallStack.back());
-	CallStack.pop_back();
-
-	if (frame->PendingTaskCount > 0)
-		frame->PreviousFrame = nullptr;
-}
-
-ObjectInstance VirtualMachine::InvokeMethod(const MethodSymbol* method) const
-{
-	VirtualMachine* vm = const_cast<VirtualMachine*>(this);
-	return vm->InvokeMethod(method, nullptr, 0);
-}
-
-ObjectInstance VirtualMachine::InvokeMethod(const MethodSymbol* method, const std::span<ObjectInstance> args) const
-{
-	VirtualMachine* vm = const_cast<VirtualMachine*>(this);
-	return vm->InvokeMethod(method, args.data(), args.size());
-}
-
-ObjectInstance VirtualMachine::InvokeMethod(const MethodSymbol* method, const std::initializer_list<ObjectInstance> args) const
-{
-	VirtualMachine* vm = const_cast<VirtualMachine*>(this);
-	return vm->InvokeMethod(method, args.data(), args.size());
-}
-
-ObjectInstance VirtualMachine::InvokeMethod(const MethodSymbol* method, const ObjectInstance* args, std::size_t count) const
-{
-	VirtualMachine* vm = const_cast<VirtualMachine*>(this);
-	CallStackFrame* callingFrame = vm->CurrentFrame();
-
-	if (method->GetEvalStackArgumentsCount() != count)
-		throw undefined_behaviour(L"Arguments count mismatch");
-
-	CallStackFrame* currentFrame = vm->PushFrame(method);
-	for (std::size_t i = 0; i < count; i++)
-		currentFrame->SetLocal(i, args[i]);
-
-	vm->InvokeMethodInternal(method, currentFrame);
-
-	ObjectInstance result = null_instance;
-	if (method->ReturnType != SymbolTable::Primitives::Void)
-	{
-		ObjectInstance returned = currentFrame->ReturnView();
-		if (callingFrame != nullptr)
-			result = callingFrame->PushStack(returned);
-		else
-			result = returned;
-	}
-
-	vm->PopFrame();
-	return result;
-}
-
-void VirtualMachine::SetPendingTypeArguments(std::span<TypeSymbol*> args) const
-{
-	VirtualMachine* vm = const_cast<VirtualMachine*>(this);
-	vm->PendingTypeArguments.clear();
-	vm->PendingTypeArguments.reserve(args.size());
-
-	for (TypeSymbol* arg : args)
-		vm->PendingTypeArguments.push_back(arg);
-}
-
-void VirtualMachine::SetPendingTypeArguments(std::initializer_list<TypeSymbol*> args) const
-{
-	VirtualMachine* vm = const_cast<VirtualMachine*>(this);
-	vm->PendingTypeArguments.clear();
-	vm->PendingTypeArguments.reserve(args.size());
-
-	for (TypeSymbol* arg : args)
-		vm->PendingTypeArguments.push_back(arg);
-}
-
-void VirtualMachine::SetPendingTypeArguments(const std::vector<TypeSymbol*>& args) const
-{
-	VirtualMachine* vm = const_cast<VirtualMachine*>(this);
-	vm->PendingTypeArguments = args;
-}
-
-void VirtualMachine::RaiseException(ObjectInstance exceptionReg) const
-{
-	VirtualMachine* vm = const_cast<VirtualMachine*>(this);
-	CallStackFrame* frame = vm->CurrentFrame();
-	if (frame == nullptr || exceptionReg.IsNullInstance())
-		return;
-
-	exceptionReg.IncrementReference();
-	frame->InterruptionReason = FrameInterruptionReason::ExceptionRaised;
-	frame->CurrentException = exceptionReg;
-}
-
-std::wstring VirtualMachine::GetThrowablePropertyValue(ObjectInstance exception, AccessorSymbol* interfacePropertyAccessor) const
-{
-	if (exception.IsNullInstance() || interfacePropertyAccessor == nullptr)
-		return L"";
-
-	TypeSymbol* exceptionType = const_cast<TypeSymbol*>(exception.getInfo());
-	if (exceptionType == nullptr)
-		return L"";
-
-	MethodSymbol* implementation = exceptionType->FindInterfaceImplementation(interfacePropertyAccessor);
-	if (implementation == nullptr)
-		return L"";
-
-	VirtualMachine* vm = const_cast<VirtualMachine*>(this);
-	vm->InvokeMethod(implementation, { exception });
-
-	CallStackFrame* frame = vm->CurrentFrame();
-	if (frame == nullptr || frame->EvalCount() == 0)
-		return L"";
-
-	ObjectInstance result = frame->PopStack();
-	if (result.IsNullInstance())
-		return L"";
-
-	if (result.getInfo() == nullptr || result.getInfo() != SymbolTable::Primitives::String)
-		return L"";
-
-	const wchar_t* data = result.AsString();
-	std::wstring value = data != nullptr ? std::wstring(data) : L"";
-
-	result.DecrementReference();
-
-	return value;
-}
-
-void VirtualMachine::HaltFireAndForgetTasks()
-{
-	EventLoop& loop = domain->GetEventLoop();
-	const std::vector<ObjectInstance>& rooted = loop.GetRootedTasks();
-	std::vector<ObjectInstance> toHalt(rooted.begin(), rooted.end());
-
-	for (ObjectInstance task : toHalt)
-	{
-		if (task.IsNullInstance() || !garbageCollector.IsFireAndForget(task))
-			continue;
-
-		void* nativeState = garbageCollector.GetAsyncNativeState(task);
-		if (nativeState != nullptr)
-		{
-			static_cast<detail::AsyncScopeState*>(nativeState)->Halt();
-		}
-		else
-		{
-			HaltTaskObject(task, garbageCollector);
-			loop.UnrootTask(task);
-		}
-	}
-}
-
-void VirtualMachine::ExecuteDeferExpression(CallStackFrame* frame, ByteCodeDecoder& decoder, std::size_t target)
-{
-	std::size_t savedIP = decoder.Index();
-	decoder.SetCursor(target);
-
-	while (true)
-	{
-		if (decoder.IsEOF())
-			throw std::runtime_error("Deferred expression ran past end of bytecode");
-
-		OpCode op = decoder.AbsorbOpCode();
-		ProcessCode(frame, decoder, op);
-
-		if (frame->interrupted())
-		{
-			return;
-		}
-
-		if (op == OpCode::DEFER_BREAK)
-			break;
-	}
-
-	decoder.SetCursor(savedIP);
-}
-
-bool VirtualMachine::DrainDefersTo(CallStackFrame* frame, ByteCodeDecoder& decoder, std::size_t targetSize)
-{
-	while (frame->DeferStack.size() > targetSize)
-	{
-		std::size_t target = frame->DeferStack.back();
-		frame->DeferStack.pop_back();
-
-		frame->DeferDrainDepth++;
-		try
-		{
-			ExecuteDeferExpression(frame, decoder, target);
-		}
-		catch (...)
-		{
-			frame->DeferDrainDepth--;
-			throw;
-		}
-
-		frame->DeferDrainDepth--;
-		if (frame->interrupted())
-			return false;
-	}
-
-	return true;
-}
-
-bool VirtualMachine::HandleExceptionInFrame(CallStackFrame* frame, ByteCodeDecoder& decoder)
-{
-	ObjectInstance exception = frame->CurrentException;
-	if (exception.IsNullInstance())
-		throw std::runtime_error("Exception was raised without an exception object");
-
-	frame->DrainEvalReferences(garbageCollector);
-
-	frame->InterruptionReason = FrameInterruptionReason::None;
-	frame->CurrentException = ObjectInstance();
-
-	while (!frame->ExceptionHandlers.empty())
-	{
-		CallStackFrame::ExceptionHandlerFrame handler = frame->ExceptionHandlers.back();
-		frame->ExceptionHandlers.pop_back();
-
-		if (!DrainDefersTo(frame, decoder, handler.DeferStackBase))
-			return true;
-
-		decoder.SetCursor(handler.HandlerOffset);
-		frame->PushReference(exception);
-		exception.IncrementReference();
-
-		frame->InterruptionReason = FrameInterruptionReason::None;
-		frame->CurrentException = exception;
-		return true;
-	}
-
-	if (!DrainDefersTo(frame, decoder, 0))
-		return true;
-
-	frame->InterruptionReason = FrameInterruptionReason::ExceptionRaised;
-	frame->CurrentException = exception;
-	exception.IncrementReference();
-	return false;
-}
-
-void VirtualMachine::Run()
-{
-	if (program.EntryPoint == nullptr)
-		throw std::runtime_error("entry point was null");
-
-	if (!UnhandledException.IsNullInstance())
-	{
-		garbageCollector.CollectInstance(UnhandledException);
-		UnhandledException = ObjectInstance();
-	}
-
-	UnhandledExceptionMessage.clear();
-	UnhandledExceptionStackTrace.clear();
-
-	// TODO: fix
-	AbortFlag = false;
-	CallStackFrame* entryFrame = PushFrame(program.EntryPoint);
-	entryFrame->CopyArgumentPayloads();
-	InvokeMethodInternal(program.EntryPoint, entryFrame);
-
-	HaltFireAndForgetTasks();
-
-	if (entryFrame->InterruptionReason == FrameInterruptionReason::ExceptionRaised)
-	{
-		ObjectInstance exception = entryFrame->CurrentException;
-		if (!exception.IsNullInstance())
-		{
-			exception.IncrementReference();
-			UnhandledException = exception;
-
-			if (SemanticModel::IsAssignableTo(TRAIT_THROWABLE, exception.getInfo()))
-			{
-				UnhandledExceptionMessage = GetThrowablePropertyValue(exception, TRAIT_THROWABLE_getMessage);
-				UnhandledExceptionStackTrace = GetThrowablePropertyValue(exception, TRAIT_THROWABLE_getStackTrace);
-			}
-
-			if (UnhandledExceptionStackTrace.empty())
-				UnhandledExceptionStackTrace = GetStackTrace();
-		}
-
-		PopFrame();
-		return;
-	}
-
-	PopFrame();
-}
-
-void VirtualMachine::Abort() const
-{
-	VirtualMachine* vm = const_cast<VirtualMachine*>(this);
-	vm->AbortFlag = true;
-}
-
-ObjectInstance VirtualMachine::RunInteractive(std::size_t& pointer)
-{
-	CallStackFrame* currentFrame = CurrentFrame();
-	const MethodSymbol* method = currentFrame->Method;
-
-	ByteCodeDecoder decoder = ByteCodeDecoder(method->ExecutableByteCode);
-	decoder.SetCursor(pointer);
-
-	while (!decoder.IsEOF())
-	{
-		if (AbortFlag)
-			throw std::runtime_error("Execution aborted by host.");
-
-		OpCode opCode = decoder.AbsorbOpCode();
-		if (opCode == OpCode::POP && decoder.IsEOF())
-			continue;
-
-		ProcessCode(currentFrame, decoder, opCode);
-	}
-
-	pointer = decoder.Index();
-	if (currentFrame->EvalCount() > 0)
-	{
-		ObjectInstance retReg = currentFrame->PopStack();
-		return retReg;
-	}
-
-	return ObjectInstance();
-}
-
-void VirtualMachine::TerminateCallStack()
-{
-	while (!CallStack.empty())
-		PopFrame();
 }

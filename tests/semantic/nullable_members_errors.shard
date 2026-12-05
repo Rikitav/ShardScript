@@ -1,0 +1,12 @@
+func Bad(x: int?) -> void
+{
+    if (x != null)
+    {
+        other: int = x.SomeMember;
+        value: int = x.Value;
+        flag: bool = x.HasValue;
+    }
+
+    d: int? = null ?? 5;
+    e: int = x + 1;
+}

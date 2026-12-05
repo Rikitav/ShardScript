@@ -1,535 +1,490 @@
 #include <shard/runtime/CallStackFrame.hpp>
-#include <shard/runtime/VirtualMachine.hpp>
-#include <shard/runtime/ObjectInstance.hpp>
+
+#include <shard/pragmatic/FrameLayout.hpp>
+#include <shard/pragmatic/PragmaticModel.hpp>
+#include <shard/pragmatic/TypeShape.hpp>
 #include <shard/runtime/GarbageCollector.hpp>
-#include <shard/runtime/TypeShapeCache.hpp>
 
-#include <shard/compilation/ProgramVirtualImage.hpp>
+#include <shard/parsing/SyntaxKind.hpp>
+#include <shard/semantic/SemanticModel.hpp>
+#include <shard/semantic/symbols/MethodSymbol.hpp>
+#include <shard/semantic/symbols/StructSymbol.hpp>
 
-#include <shard/semantic/symbols/TypeParameterSymbol.hpp>
-#include <shard/semantic/symbols/GenericTypeSymbol.hpp>
-#include <shard/semantic/symbols/ParameterSymbol.hpp>
-
-#include <mimalloc.h>
+#include <gmt/Alignment.hpp>
+#include <gmt/Allocator.hpp>
+#include <gmt/Containers.hpp>
 
 #include <algorithm>
-#include <cstring>
-#include <new>
+#include <bit>
 #include <stdexcept>
 
 using namespace shard;
 
 namespace
 {
-	static constexpr std::size_t Align(std::size_t value)
+	// Frame-resident storage carries the same header a heap object does, marked
+	// pinned: nothing in the frame is ever reference counted or reclaimed.
+	void write_frame_object_header(std::byte* block, const TypeShape* shape)
 	{
-		return (value + sizeof(void*) - 1) & ~(sizeof(void*) - 1);
+		auto* header = reinterpret_cast<ObjectHeader*>(block);
+		header->shape = shape;
+		header->control = ObjectHeader::STACK_PINNED;
+		header->payloadBytes = shape != nullptr ? static_cast<std::uint32_t>(shape->get_size()) : 0;
+	}
+}
+
+std::size_t FrameBlockPool::class_of(std::size_t bytes)
+{
+	if (bytes <= 16)
+		return 4;
+
+	const std::size_t exponent = std::bit_width(bytes - 1);
+	return exponent < MaxClasses ? exponent : MaxClasses - 1;
+}
+
+std::byte* FrameBlockPool::acquire(std::size_t bytes)
+{
+	const std::size_t cls = class_of(bytes);
+	std::byte* block = m_heads[cls];
+	if (block != nullptr)
+	{
+		m_heads[cls] = *reinterpret_cast<std::byte**>(block);
+		return block;
 	}
 
-	static inline TypeShape* EntryShape(const std::byte* entry)
-	{
-		return *reinterpret_cast<TypeShape* const*>(entry);
-	}
+	return static_cast<std::byte*>(gmt::mem_alloc_aligned(std::size_t{ 1 } << cls, 64));
+}
 
-	static inline std::size_t EntryPayloadBytes(TypeShape* shape)
-	{
-		return shape != nullptr && !shape->IsReferenceType()
-			? Align(shape->Size)
-			: CallStackFrame::ReferencePayloadBytes;
-	}
+void FrameBlockPool::release(std::byte* block, std::size_t bytes)
+{
+	if (block == nullptr)
+		return;
 
-	static inline std::size_t EntryStride(const std::byte* entry)
-	{
-		return CallStackFrame::SlotHeaderBytes + EntryPayloadBytes(EntryShape(entry));
-	}
+	const std::size_t cls = class_of(bytes);
+	*reinterpret_cast<std::byte**>(block) = m_heads[cls];
+	m_heads[cls] = block;
+}
 
-	static void AdoptInlinePayload(const TypeShape* shape, std::byte* payload)
+void FrameBlockPool::release_all()
+{
+	for (std::size_t cls = 0; cls < MaxClasses; ++cls)
 	{
-		if (shape == nullptr)
-			return;
-
-		for (std::uint32_t slot = 0; slot < static_cast<std::uint32_t>(shape->Slots.size()); ++slot)
+		std::byte* block = m_heads[cls];
+		while (block != nullptr)
 		{
-			TypeShape* fieldShape = shape->GetFieldShape(slot);
-			if (fieldShape == nullptr || !fieldShape->IsReferenceType())
-				continue;
-
-			std::byte* fieldValue = nullptr;
-			std::memcpy(&fieldValue, payload + shape->GetOffset(slot), sizeof(fieldValue));
-			if (fieldValue != nullptr)
-			{
-				ObjectInstance gcInstance(fieldShape, fieldValue);
-				gcInstance.IncrementReference();
-			}
-		}
-	}
-
-	static void ReleaseInlinePayload(const TypeShape* shape, std::byte* payload, GarbageCollector& gc)
-	{
-		if (shape == nullptr)
-			return;
-
-		for (std::uint32_t slot = 0; slot < static_cast<std::uint32_t>(shape->Slots.size()); ++slot)
-		{
-			TypeShape* fieldShape = shape->GetFieldShape(slot);
-			if (fieldShape == nullptr || !fieldShape->IsReferenceType())
-				continue;
-
-			std::byte* fieldValue = nullptr;
-			std::memcpy(&fieldValue, payload + shape->GetOffset(slot), sizeof(fieldValue));
-			if (fieldValue != nullptr)
-				gc.DestroyInstance(ObjectInstance(fieldShape, fieldValue));
-		}
-	}
-
-	static TypeSymbol* ResolveSlotType(const MethodSymbol& method, std::uint16_t slot, const std::vector<TypeSymbol*>& typeArguments)
-	{
-		const std::uint16_t argsCount = method.GetEvalStackArgumentsCount();
-		if (slot < argsCount)
-		{
-			std::size_t paramIndex = slot;
-			if (method.Linking == LINK_INSTANCE)
-			{
-				if (slot == 0)
-					return nullptr;
-
-				--paramIndex;
-			}
-
-			if (paramIndex < method.Parameters.size() && method.Parameters[paramIndex] != nullptr)
-				return const_cast<TypeSymbol*>(method.Parameters[paramIndex]->Type);
-
-			return nullptr;
+			std::byte* next = *reinterpret_cast<std::byte**>(block);
+			gmt::mem_free(block);
+			block = next;
 		}
 
-		const std::size_t variableIndex = static_cast<std::size_t>(slot) - argsCount;
-		if (variableIndex >= method.Layout.VariableSlots.size())
-			return nullptr;
+		m_heads[cls] = nullptr;
+	}
+}
 
-		const FrameSlotRecipe& recipe = method.Layout.VariableSlots[variableIndex];
-		if (recipe.TypeParameterIndex >= 0)
+FrameBlockPool::~FrameBlockPool()
+{
+	release_all();
+}
+
+std::byte* CallStackFrame::allocate_local_cell(std::uint16_t slot)
+{
+	if (m_collector == nullptr)
+		throw std::runtime_error("cannot allocate a local value cell without a garbage collector");
+
+	ObjectInstance cell = m_collector->allocate_instance(m_localSlots[slot].shape);
+	return cell.get_memory();
+}
+
+CallStackFrame* CallStackFrame::create(MethodSymbol* method, const FrameLayout* layout, SemanticModel& model, PragmaticModel& pragmatic, CallStackFrame* previous, GarbageCollector* collector, std::byte* externalReturnDestination, std::size_t externalReturnPayload, FrameBlockPool* pool)
+{
+	(void)externalReturnPayload;
+	const TypeShape* returnShape = nullptr;
+	if (layout != nullptr && layout->has_return_shape())
+	{
+		returnShape = layout->get_return_shape();
+	}
+	else
+	{
+		if (method != nullptr && method->get_return_type() != nullptr)
 		{
-			if (static_cast<std::size_t>(recipe.TypeParameterIndex) < typeArguments.size())
-				return typeArguments[recipe.TypeParameterIndex];
-
-			return nullptr;
+			// an open return type has no shape; the returned value carries its own
+			if (!model.contains_type_parameter(method->get_return_type()))
+				returnShape = pragmatic.find_or_create_type_shape(model, method->get_return_type());
 		}
 
-		return recipe.ConcreteType;
+		if (layout != nullptr)
+			layout->set_return_shape(returnShape);
 	}
 
-	static TypeShape* ResolveObjectShape(TypeSymbol* type, TypeShapeCache& shapes)
+	const std::uint16_t argumentCount = layout != nullptr ? layout->get_argument_count() : 0;
+	const std::uint16_t variableCount = layout != nullptr ? layout->get_variable_count() : 0;
+	const std::uint16_t localCount = static_cast<std::uint16_t>(argumentCount + variableCount);
+
+	// a sealed layout carries its resolved slots; the runtime then only copies
+	// the plan instead of re-resolving every slot through the shape cache
+	const std::span<const FrameSlotPlan> plans = layout != nullptr
+		? layout->ensure_slot_plans()
+		: std::span<const FrameSlotPlan>();
+
+	const bool planned = layout != nullptr
+		&& layout->slot_plans_complete()
+		&& plans.size() == static_cast<std::size_t>(localCount);
+
+	auto local_shape = [&](std::size_t index) -> const TypeShape*
 	{
+		if (planned)
+		{
+			if (index < argumentCount)
+				return layout->get_argument_shape(index);
+
+			return layout->get_variable_shape(index - argumentCount);
+		}
+
+		StructSymbol* type = nullptr;
+		if (layout != nullptr)
+		{
+			type = index < argumentCount
+				? layout->get_argument_types()[index]
+				: layout->get_variable_slots()[index - argumentCount].concreteType;
+		}
+
 		if (type == nullptr)
 			return nullptr;
 
-		std::vector<TypeSymbol*> genericArgs;
-		TypeSymbol* baseType = type;
-
-		if (type->Kind == SyntaxKind::GenericType)
-		{
-			GenericTypeSymbol* generic = static_cast<GenericTypeSymbol*>(type);
-			baseType = generic->UnderlayingType;
-
-			for (TypeParameterSymbol* parameter : baseType->TypeParameters)
-				genericArgs.push_back(generic->SubstituteTypeParameters(parameter));
-		}
-
-		if (baseType == nullptr)
+		// an open type has no layout of its own: the value stored in the slot
+		// carries its own concrete shape, so the slot needs no shape here
+		if (model.contains_type_parameter(type))
 			return nullptr;
 
-		return shapes.GetOrCreateShape(baseType, genericArgs);
-	}
-}
+		return pragmatic.find_or_create_type_shape(model, type);
+	};
 
-CallStackFrame::~CallStackFrame() = default;
-
-TypeSymbol* CallStackFrame::ResolveType(TypeSymbol* type)
-{
-	if (type == nullptr || type->Kind != SyntaxKind::TypeParameter)
-		return type;
-
-	TypeParameterSymbol* typeParam = static_cast<TypeParameterSymbol*>(type);
-	std::uint16_t index = typeParam->TypeArgumentIndex;
-
-	if (index < TypeArguments.size())
-		return TypeArguments[index];
-
-	return type;
-}
-
-std::shared_ptr<CallStackFrame> CallStackFrame::Create(const VirtualMachine* host, const CallStackFrame* previousFrame, const MethodSymbol* method, const std::vector<TypeSymbol*>& typeArguments)
-{
-	TypeShapeCache& shapes = *host->GetProgram().TypeShapes;
-
-	const std::size_t localsCount = method->GetEvalStackLocalsCount();
-	std::vector<LocalSlotDesc> slotDescs;
-	slotDescs.reserve(localsCount);
-
-	TypeShape* returnShape = ResolveObjectShape(method->ReturnType, shapes);
-	const std::size_t returnStride = SlotHeaderBytes + (returnShape->IsReferenceType() ? ReferencePayloadBytes : Align(returnShape->Size));
-
-	std::uint32_t offset = static_cast<std::uint32_t>(returnStride);
-	for (std::size_t slot = 0; slot < localsCount; slot++)
+	auto local_type = [&](std::size_t index) -> StructSymbol*
 	{
-		TypeSymbol* type = ResolveSlotType(*method, static_cast<std::uint16_t>(slot), typeArguments);
-		TypeShape* shape = ResolveObjectShape(type, shapes);
+		if (layout == nullptr)
+			return nullptr;
 
-		const bool isInline = (shape != nullptr && type != nullptr && !type->IsReferenceType());
-		const std::size_t stride = SlotHeaderBytes + (isInline ? Align(shape->Size) : ReferencePayloadBytes);
+		return index < argumentCount
+			? layout->get_argument_types()[index]
+			: layout->get_variable_slots()[index - argumentCount].concreteType;
+	};
 
-		slotDescs.push_back(LocalSlotDesc{ shape, offset });
-		offset += static_cast<std::uint32_t>(stride);
-	}
-
-	const std::size_t localsBytes = offset - returnStride;
-
-	const std::size_t evalMaxPayload = std::max<std::size_t>(ReferencePayloadBytes, method->Layout.EvalSlotPayload);
-	const std::size_t evalEntryStride = SlotHeaderBytes + Align(evalMaxPayload);
-	const std::size_t evalEntries = method->Layout.IsComplete ? std::max<std::size_t>(method->Layout.MaxEvalDepth, 8) : 64;
-	const std::size_t evalCapacityBytes = evalEntries * evalEntryStride;
-	const std::size_t arenaBytes = returnStride + localsBytes + evalCapacityBytes;
-
-	void* block = mi_zalloc(sizeof(CallStackFrame) + arenaBytes);
-	if (block == nullptr)
-		throw std::runtime_error("Failed to allocate call stack frame");
-
-	CallStackFrame* frame = new (block) CallStackFrame(host, previousFrame, method);
-
-	std::shared_ptr<CallStackFrame> result(frame, [](CallStackFrame* ptr)
+	auto owns_local_data = [&](std::size_t index, const TypeShape* shape) -> bool
 	{
-		ptr->~CallStackFrame();
-		mi_free(ptr);
-	});
+		if (shape == nullptr)
+			return false;
 
-	frame->Arena = reinterpret_cast<std::byte*>(block) + sizeof(CallStackFrame);
-	frame->ArenaBytes = arenaBytes;
+		if (index < argumentCount)
+			return !shape->is_reference();
 
-	frame->ReturnSlot = frame->Arena;
-	frame->ReturnSlotShape = returnShape;
-	frame->LocalSlots = std::move(slotDescs);
-	frame->LocalRegionEnd = frame->Arena + returnStride + localsBytes;
-	frame->EvalEntries = frame->LocalRegionEnd;
-	frame->EvalCapacityBytes = evalCapacityBytes;
-	frame->EvalOffsets.reserve(evalEntries);
+		const FrameSlotRecipe& recipe = layout->get_variable_slots()[index - argumentCount];
+		if (recipe.verdict != PlacementVerdict::Stack)
+			return false;
 
-	return result;
-}
+		return !shape->is_reference() || shape->get_size() > 0;
+	};
 
-ObjectInstance CallStackFrame::PushInlineUninitialized(const TypeShape* shape)
-{
-	if (shape == nullptr)
-		throw std::runtime_error("Cannot push an inline value without a type shape");
-
-	std::byte* entry = EvalEntries + EvalCursorBytes;
-	std::byte* payload = entry + SlotHeaderBytes;
-
-	EvalOffsets.push_back(static_cast<std::uint32_t>(EvalCursorBytes));
-	EvalCursorBytes += SlotHeaderBytes + Align(shape->Size);
-
-	std::memcpy(entry, &shape, sizeof(shape));
-	return ObjectInstance(shape, payload);
-}
-
-ObjectInstance CallStackFrame::PushInline(const TypeShape* shape, const void* payloadBytes)
-{
-	ObjectInstance payload = PushInlineUninitialized(shape);
-	if (payloadBytes != nullptr)
-		std::memcpy(payload.getMemory(), payloadBytes, shape->Size);
-
-	AdoptInlinePayload(shape, payload.getMemory());
-	return payload;
-}
-
-ObjectInstance CallStackFrame::PushReference(ObjectInstance value)
-{
-	std::byte* entry = EvalEntries + EvalCursorBytes;
-	std::byte* payload = entry + SlotHeaderBytes;
-
-	EvalOffsets.push_back(EvalCursorBytes);
-	EvalCursorBytes += BoxedEntryStride;
-
-	const TypeShape* header = value.getShape();
-	std::byte* stored = value.getMemory();
-
-	std::memcpy(entry, &header, sizeof(header));
-	std::memcpy(entry + SlotHeaderBytes, &stored, sizeof(stored));
-	return value;
-}
-
-ObjectInstance CallStackFrame::PushStack(ObjectInstance value)
-{
-	const TypeShape* info = value.getShape();
-	if (info != nullptr && !info->IsReferenceType())
-		return PushInline(value.getShape(), value.getMemory());
-
-	return PushReference(value);
-}
-
-ObjectInstance CallStackFrame::PopStack()
-{
-	const std::uint32_t offset = EvalOffsets.back();
-	ObjectInstance result = PeekStack();
-	EvalOffsets.pop_back();
-	EvalCursorBytes = offset; // rewind the cursor so the region can be reused
-	return result;
-}
-
-ObjectInstance CallStackFrame::PeekStack()
-{
-	const std::uint32_t offset = EvalOffsets.back();
-	std::byte* entry = EvalEntries + offset;
-	std::byte* payload = entry + SlotHeaderBytes;
-
-	TypeShape* shape = EntryShape(entry);
-	if (shape == nullptr)
-		return ObjectInstance();
-
-	if (shape->IsReferenceType())
-		return ObjectInstance(shape, *reinterpret_cast<std::byte**>(payload));
-
-	return ObjectInstance(shape, payload);
-}
-
-ObjectInstance CallStackFrame::GetLocal(std::uint16_t slot) const
-{
-	const LocalSlotDesc& desc = LocalSlots.at(slot);
-
-	std::byte* entry = Arena + desc.Offset;
-	std::byte* payload = entry + SlotHeaderBytes;
-
-	TypeShape* shape = EntryShape(entry);
-	if (shape == nullptr)
-		throw undefined_behaviour("EvalStack: TypeShape was null");
-
-	if (shape->IsReferenceType())
-		return ObjectInstance(shape, *reinterpret_cast<std::byte**>(payload));
-
-	return ObjectInstance(shape, payload);
-}
-
-void CallStackFrame::SetLocal(std::uint16_t slot, const ObjectInstance& value)
-{
-	LocalSlotDesc& desc = LocalSlots.at(slot);
-
-	std::byte* entry = Arena + desc.Offset;
-	std::byte* payload = entry + SlotHeaderBytes;
-
-	const TypeShape* oldShape = desc.Shape;
-	const TypeShape* newShape = value.getShape() != nullptr ? value.getShape() : oldShape;
-	desc.Shape = newShape;
-
-	std::memcpy(entry, &desc.Shape, sizeof(TypeShape*));
-
-	if (value.IsNullInstance())
+	auto data_bytes = [&](const TypeShape* shape) -> std::size_t
 	{
-		// Null by-reference value: release the previous content and store a null pointer.
-		if (oldShape != nullptr && oldShape->IsReferenceType())
+		if (shape == nullptr)
+			return 0;
+
+		std::size_t bytes = OBJECT_HEADER_BYTES + gmt::align_up(shape->get_size(), sizeof(void*));
+		if (!shape->is_reference() || shape->is_native_layout())
+			return bytes;
+
+		for (std::size_t i = 0; i < shape->get_slot_count(); ++i)
 		{
-			std::byte* old = *reinterpret_cast<std::byte**>(payload);
-			if (old != nullptr)
-				Host->GetGarbageCollector().DestroyInstance(ObjectInstance(oldShape, old));
-		}
-		else if (oldShape != nullptr)
-		{
-			ReleaseInlinePayload(oldShape, payload, Host->GetGarbageCollector());
+			const TypeShape::SlotInfo& field = shape->get_slot(static_cast<std::uint32_t>(i));
+			if (field.fieldShape != nullptr && !field.fieldShape->is_reference() && !field.isNullable)
+				bytes += OBJECT_HEADER_BYTES + gmt::align_up(field.fieldShape->get_size(), sizeof(void*));
 		}
 
-		std::byte* stored = nullptr;
-		std::memcpy(payload, &stored, sizeof(std::byte*));
+		return bytes;
+	};
+
+	std::size_t localsBytes = 0;
+	if (planned)
+	{
+		localsBytes = layout->planned_locals_bytes();
+	}
+	else
+	{
+		for (std::size_t i = 0; i < localCount; ++i)
+		{
+			const TypeShape* shape = local_shape(i);
+			if (owns_local_data(i, shape))
+				localsBytes += data_bytes(shape);
+		}
+	}
+
+	std::size_t evalSlotPayload = layout != nullptr ? layout->get_eval_slot_payload() : 0;
+	if (layout == nullptr || !layout->is_complete())
+		evalSlotPayload = (std::max)(evalSlotPayload, sizeof(void*));
+
+	std::size_t evalStride = EntryHeaderSize + gmt::align_up((std::max)(evalSlotPayload, sizeof(void*)), sizeof(void*));
+	std::size_t evalCapacity = 64;
+	if (layout != nullptr && layout->is_complete())
+		evalCapacity = (std::max)(static_cast<std::size_t>(layout->get_max_eval_depth()), static_cast<std::size_t>(8));
+
+	const std::size_t objectBytes = gmt::align_up(sizeof(CallStackFrame), sizeof(void*));
+	const std::size_t metadataBytes = static_cast<std::size_t>(localCount) * sizeof(CallStackFrame::LocalSlot);
+	const std::size_t slotBytes = static_cast<std::size_t>(localCount) * sizeof(void*);
+	const std::size_t totalBytes = objectBytes + metadataBytes + slotBytes + localsBytes + evalStride * evalCapacity;
+
+	std::byte* block = pool != nullptr
+		? pool->acquire(totalBytes)
+		: static_cast<std::byte*>(gmt::mem_alloc(totalBytes));
+
+	CallStackFrame* frame = new (block) CallStackFrame();
+	frame->m_blockBytes = totalBytes;
+	frame->m_layout = layout;
+	frame->m_method = method;
+	frame->m_previous = previous;
+	frame->m_collector = collector;
+	frame->m_argumentCount = argumentCount;
+	frame->m_variableCount = variableCount;
+	frame->m_localCount = localCount;
+	frame->m_returnShape = returnShape;
+	frame->m_returnSlot = ObjectInstance(returnShape, nullptr, collector);
+
+	frame->m_localSlots = reinterpret_cast<LocalSlot*>(block + objectBytes);
+	frame->m_variableSlots = reinterpret_cast<std::byte**>(reinterpret_cast<std::byte*>(frame->m_localSlots) + metadataBytes);
+	frame->m_localsRegion = reinterpret_cast<std::byte*>(frame->m_variableSlots) + slotBytes;
+	frame->m_evalRegion = frame->m_localsRegion + localsBytes;
+	frame->m_evalStride = evalStride;
+	frame->m_evalCapacity = static_cast<std::uint32_t>(evalCapacity);
+
+	std::memset(frame->m_variableSlots, 0, slotBytes);
+	if (localsBytes > 0)
+		std::memset(frame->m_localsRegion, 0, localsBytes);
+
+	std::size_t initializationPins = 0;
+	if (externalReturnDestination != nullptr)
+	{
+		frame->m_returnEntry = externalReturnDestination;
+	}
+	else if (returnShape != nullptr && !returnShape->is_reference() && returnShape->get_size() > 0)
+	{
+		// only a value return needs owned storage; a reference result is the
+		// object the body already built
+		if (collector == nullptr)
+			throw std::runtime_error("a return destination requires a garbage collector");
+
+		ObjectInstance destination = collector->allocate_instance(returnShape);
+		collector->pin(destination);
+		++initializationPins;
+		frame->m_returnEntry = destination.get_memory();
+	}
+
+	std::size_t cursor = 0;
+	for (std::size_t i = 0; i < localCount; ++i)
+	{
+		LocalSlot& local = frame->m_localSlots[i];
+		local.shape = local_shape(i);
+		local.dataAddress = nullptr;
+		StructSymbol* type = local_type(i);
+		local.isNullable = type != nullptr && type->get_kind() == SyntaxKind::NullableType;
+
+		// a returned value is built where the caller reads it: the frame's return slot,
+		// which already carries the declared shape's header
+		if (i >= argumentCount && local.shape != nullptr && !local.isNullable
+			&& frame->m_layout != nullptr
+			&& frame->m_layout->get_variable_slots()[i - argumentCount].verdict == PlacementVerdict::ReturnSlot)
+		{
+			if (frame->m_returnEntry != nullptr)
+			{
+				local.dataAddress = frame->m_returnEntry;
+				frame->m_variableSlots[i] = local.dataAddress;
+				continue;
+			}
+
+			// no return storage to borrow (a zero-size or void return): the value
+			// travels as a heap object instead of landing in a recycled frame
+			if (collector != nullptr)
+			{
+				ObjectInstance cell = collector->allocate_instance(local.shape);
+				collector->pin(cell);
+				++initializationPins;
+				frame->m_variableSlots[i] = cell.get_memory();
+			}
+
+			continue;
+		}
+
+		if (owns_local_data(i, local.shape))
+		{
+			// in-place storage: the object keeps its own header, so a reference to
+			// it identifies itself as frame storage wherever it travels
+			std::byte* block = frame->m_localsRegion + cursor;
+			const std::size_t blockBytes = data_bytes(local.shape);
+			write_frame_object_header(block, local.shape);
+
+			local.dataAddress = block + OBJECT_HEADER_BYTES;
+			cursor += blockBytes;
+
+			if (!local.isNullable)
+				frame->m_variableSlots[i] = local.dataAddress;
+
+			if (local.shape->is_reference() && !local.shape->is_native_layout())
+			{
+				std::size_t fieldCursor = OBJECT_HEADER_BYTES + gmt::align_up(local.shape->get_size(), sizeof(void*));
+				for (std::size_t j = 0; j < local.shape->get_slot_count(); ++j)
+				{
+					const TypeShape::SlotInfo& field = local.shape->get_slot(static_cast<std::uint32_t>(j));
+					if (field.fieldShape == nullptr || field.fieldShape->is_reference() || field.isNullable)
+						continue;
+
+					std::byte* cell = frame->m_localsRegion + cursor - blockBytes + fieldCursor;
+					write_frame_object_header(cell, field.fieldShape);
+					fieldCursor += OBJECT_HEADER_BYTES + gmt::align_up(field.fieldShape->get_size(), sizeof(void*));
+
+					std::byte* cellPayload = cell + OBJECT_HEADER_BYTES;
+					std::memcpy(local.dataAddress + field.offset, &cellPayload, sizeof(std::byte*));
+				}
+			}
+
+			continue;
+		}
+
+		if (i >= argumentCount && local.shape != nullptr && !local.shape->is_reference() && !local.isNullable)
+		{
+			if (collector == nullptr)
+				throw std::runtime_error("a heap local requires a garbage collector");
+
+			ObjectInstance cell = collector->allocate_instance(local.shape);
+			collector->pin(cell);
+			++initializationPins;
+			frame->m_variableSlots[i] = cell.get_memory();
+		}
+	}
+
+	if (initializationPins > 0)
+		collector->unpin(initializationPins);
+
+	return frame;
+}
+
+void CallStackFrame::destroy(CallStackFrame* frame, FrameBlockPool* pool)
+{
+	if (frame == nullptr)
+		return;
+
+	const std::size_t bytes = frame->m_blockBytes;
+	frame->~CallStackFrame();
+
+	if (pool != nullptr)
+		pool->release(reinterpret_cast<std::byte*>(frame), bytes);
+	else
+		gmt::mem_free(frame);
+}
+
+
+ObjectInstance CallStackFrame::get_local_address(std::uint16_t slot)
+{
+	// the caller is about to construct a value here: reused storage starts a new
+	// object's life, and a slot that owns none yet gets a cell of its own
+	return ensure_local_storage(slot);
+}
+
+ObjectInstance CallStackFrame::ensure_local_storage(std::uint16_t slot)
+{
+	LocalSlot& local = m_localSlots[slot];
+
+	// reused storage is handed out for a construction, which starts a new object
+	if (local.dataAddress != nullptr)
+	{
+		header_of(local.dataAddress)->clear_finalized();
+		return ObjectInstance(local.shape, local.dataAddress, m_collector);
+	}
+
+	if (m_variableSlots[slot] != nullptr)
+	{
+		header_of(m_variableSlots[slot])->clear_finalized();
+		return get_local(slot);
+	}
+
+	if (m_collector == nullptr || local.shape == nullptr)
+		return ObjectInstance::null();
+
+	ObjectInstance instance = m_collector->allocate_instance(local.shape);
+	m_variableSlots[slot] = instance.get_memory();
+	return instance;
+}
+
+FrameEntryView CallStackFrame::get_local_view(std::uint16_t slot) const
+{
+	FrameEntryView view{};
+	view.shape = m_localSlots[slot].shape;
+	view.isReferenceStorage = true;
+	view.payloadAddress = reinterpret_cast<std::byte*>(m_variableSlots + slot);
+	return view;
+}
+
+std::byte* CallStackFrame::get_local_entry(std::uint16_t slot) const
+{
+	return reinterpret_cast<std::byte*>(m_variableSlots + slot);
+}
+
+FrameEntryView CallStackFrame::get_return_view() const
+{
+	FrameEntryView view{};
+	view.shape = m_returnSlot.get_shape();
+	view.isReferenceStorage = false;
+	view.payloadAddress = m_returnSlot.get_memory();
+	return view;
+}
+
+void CallStackFrame::complete_return(ObjectInstance value)
+{
+	if (value == nullptr || value.get_memory() == nullptr)
+	{
+		m_returnSlot = ObjectInstance(m_returnShape, nullptr, m_collector);
 		return;
 	}
 
-	if (newShape->IsReferenceType())
+	if (m_returnShape != nullptr && !m_returnShape->is_reference())
 	{
-		std::byte* old = *reinterpret_cast<std::byte**>(payload);
-		if (old != nullptr)
-			Host->GetGarbageCollector().DestroyInstance(ObjectInstance(oldShape != nullptr ? oldShape : newShape, old));
+		if (m_returnEntry != nullptr && value.get_memory() != m_returnEntry)
+			std::memcpy(m_returnEntry, value.get_memory(), m_returnShape->get_size());
 
-		std::byte* stored = value.getMemory();
-		if (stored != nullptr)
-			value.IncrementReference();
-
-		std::memcpy(payload, &stored, sizeof(std::byte*));
+		m_returnSlot = ObjectInstance(m_returnShape, m_returnEntry, m_collector);
+		return;
 	}
-	else
-	{
-		if (oldShape != nullptr)
-			ReleaseInlinePayload(oldShape, payload, Host->GetGarbageCollector());
 
-		std::memcpy(payload, value.getMemory(), Align(newShape->Size));
-		AdoptInlinePayload(desc.Shape, payload);
-	}
+	// an open return type has no declared shape: the value carries its own
+	const TypeShape* shape = m_returnShape != nullptr ? m_returnShape : value.get_shape();
+	m_returnSlot = ObjectInstance(shape, value.get_memory(), m_collector);
 }
 
-void CallStackFrame::CopyArgumentPayloads()
+void CallStackFrame::set_return_result(ObjectInstance value)
 {
-	CallStackFrame* callingFrame = const_cast<CallStackFrame*>(PreviousFrame);
-	std::size_t argsCount = Method->GetEvalStackArgumentsCount();
+	m_returnSlot = ObjectInstance(m_returnShape != nullptr ? m_returnShape : value.get_shape(), value.get_memory(), m_collector);
+}
 
-	for (std::size_t i = 0; i < argsCount; i++)
+void CallStackFrame::write_return(const TypeShape* shape, const void* payload, std::size_t bytes)
+{
+	if (payload != nullptr && bytes > 0)
 	{
-		ObjectInstance argument = callingFrame->PopStack();
-		LocalSlotDesc& desc = LocalSlots.at(i);
-
-		std::byte* entry = Arena + desc.Offset;
-		std::byte* payload = entry + SlotHeaderBytes;
-
-		const TypeShape* shape = argument.getShape();
-		if (shape == nullptr)
-			shape = desc.Shape; // null argument: keep the slot's resolved shape
-
-		desc.Shape = shape;
-		std::memcpy(entry, &shape, SlotHeaderBytes);
-
-		if (shape == nullptr)
-			continue;
-
-		if (shape->IsReferenceType())
+		if (m_returnEntry != nullptr)
 		{
-			std::byte* data = argument.getMemory();
-			std::memcpy(payload, &data, ReferencePayloadBytes);
+			const std::size_t limit = get_return_payload_bytes();
+			std::memcpy(m_returnEntry, payload, bytes < limit ? bytes : limit);
+			m_returnSlot = ObjectInstance(m_returnShape, m_returnEntry, m_collector);
+			return;
 		}
-		else
+
+		// an open return type carries no storage: the value gets a cell of its own
+		if (m_collector != nullptr && shape != nullptr && bytes <= shape->get_size())
 		{
-			std::memcpy(payload, argument.getMemory(), Align(shape->Size));
-			AdoptInlinePayload(desc.Shape, payload);
+			ObjectInstance cell = m_collector->allocate_instance(shape);
+			std::memcpy(cell.get_memory(), payload, bytes);
+			m_returnSlot = cell;
+			return;
 		}
 	}
+
+	m_returnSlot = ObjectInstance(m_returnShape, nullptr, m_collector);
 }
 
-CallStackFrame::LocalSlotInfo CallStackFrame::GetLocalSlotInfo(std::size_t index) const
-{
-	const LocalSlotDesc& desc = LocalSlots.at(index);
-	const bool isArgument = index < static_cast<std::size_t>(Method->GetEvalStackArgumentsCount());
-	return LocalSlotInfo{ desc.Shape, desc.Offset, isArgument };
-}
 
-std::size_t CallStackFrame::GetReturnSlotStride() const
-{
-	if (!LocalSlots.empty())
-		return LocalSlots.front().Offset;
-
-	if (EvalEntries != nullptr)
-		return static_cast<std::size_t>(EvalEntries - Arena);
-
-	return ArenaBytes;
-}
-
-std::byte* CallStackFrame::GetLocalsRegionStart() const
-{
-	if (!LocalSlots.empty())
-		return Arena + LocalSlots.front().Offset;
-
-	return LocalRegionEnd;
-}
-
-ObjectInstance CallStackFrame::ReturnView() const
-{
-	if (Method->ReturnType == SymbolTable::Primitives::Void)
-		throw undefined_behaviour("PlaceReturned: method returns void");
-
-	std::byte* entry = ReturnSlotMemory();
-	std::byte* payload = entry + SlotHeaderBytes;
-
-	const TypeShape* shape = ReturnShape();
-	if (shape->IsReferenceType())
-	{
-		return ObjectInstance(shape, *reinterpret_cast<std::byte**>(payload));
-	}
-	else
-	{
-		return ObjectInstance(shape, payload);
-	}
-}
-
-void CallStackFrame::PlaceReturned(ObjectInstance value)
-{
-	if (Method->ReturnType == SymbolTable::Primitives::Void)
-		throw undefined_behaviour("PlaceReturned: method returns void");
-
-	if (InterruptionReason == FrameInterruptionReason::ValueReturned)
-		throw undefined_behaviour("PlaceReturned: return value already placed");
-
-	const TypeShape* returnShape = ReturnShape();
-	const TypeShape* valueShape = value.getShape();
-
-	if (returnShape != valueShape)
-		throw undefined_behaviour("PlaceReturned: shapes mismatched");
-
-	std::byte* stored = value.getMemory();
-	std::byte* entry = ReturnSlotMemory();
-	std::byte* payload = entry + CallStackFrame::SlotHeaderBytes;
-
-	if (returnShape->IsReferenceType())
-	{
-		value.IncrementReference();
-		std::memcpy(entry, &returnShape, sizeof(TypeShape*));
-		std::memcpy(payload, &stored, sizeof(std::byte*));
-	}
-	else
-	{
-		std::memcpy(entry, &returnShape, sizeof(TypeShape*));
-		std::memcpy(payload, stored, returnShape->Size);
-	}
-
-	InterruptionReason = FrameInterruptionReason::ValueReturned;
-}
-
-void CallStackFrame::DrainEvalReferences(GarbageCollector& gc)
-{
-	while (EvalOffsets.size() > 0)
-	{
-		ObjectInstance value = PopStack();
-		ReleaseValue(value, gc);
-	}
-}
-
-void CallStackFrame::DrainLocalReferences(GarbageCollector& gc)
-{
-	for (const LocalSlotDesc& desc : LocalSlots)
-	{
-		std::byte* entry = Arena + desc.Offset;
-		if (desc.Shape == nullptr)
-			continue;
-
-		if (!desc.Shape->IsReferenceType())
-		{
-			ReleaseInlinePayload(desc.Shape, entry + SlotHeaderBytes, gc);
-		}
-		else
-		{
-			std::byte* stored = nullptr;
-			std::memcpy(&stored, entry + SlotHeaderBytes, sizeof(stored));
-			if (stored != nullptr)
-			{
-				ObjectInstance gcInstance(desc.Shape, stored);
-				gc.DestroyInstance(gcInstance);
-			}
-		}
-	}
-}
-
-void CallStackFrame::DrainReferences(GarbageCollector& gc)
-{
-	DrainEvalReferences(gc);
-	DrainLocalReferences(gc);
-}
-
-void CallStackFrame::ReleaseValue(const ObjectInstance& value, GarbageCollector& gc)
-{
-	const TypeSymbol* info = value.getInfo();
-	if (info != nullptr && !info->IsReferenceType())
-		ReleaseInlinePayload(value.getShape(), value.getMemory(), gc);
-	else
-		gc.DestroyInstance(value);
-}
-
-void CallStackFrame::DiscardValue(const ObjectInstance& value, GarbageCollector& gc)
-{
-	const TypeSymbol* info = value.getInfo();
-	if (info != nullptr && !info->IsReferenceType())
-		ReleaseInlinePayload(value.getShape(), value.getMemory(), gc);
-	else
-		gc.CollectInstance(value);
-}

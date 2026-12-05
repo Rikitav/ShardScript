@@ -1,59 +1,63 @@
 #include <shard/lexical/StringStreamReader.hpp>
 #include <shard/lexical/SourceProvider.hpp>
-#include <shard/analysis/TextLocation.hpp>
+#include <shard/parsing/TextLocation.hpp>
+
+#include <gmt/Containers.hpp>
 
 #include <sstream>
-#include <istream>
 #include <string>
-#include <codecvt>
-#include <locale>
 
 using namespace shard;
 
-StringStreamReader::StringStreamReader(const std::wstring& name, std::wstringstream& source) : SourceTextProvider(), name(name)
-{
-	stringStream = std::wstringstream(source.str());
-	stringStream.imbue(source.getloc());
-}
+StringStreamReader::~StringStreamReader() = default;
 
-StringStreamReader::StringStreamReader(const std::wstring& name, const std::wstring& source) : SourceTextProvider(), name(name)
-{
-	stringStream = std::wstringstream(source);
-	stringStream.imbue(std::locale::classic());
-}
+StringStreamReader::StringStreamReader(
+	const gmt::wstring& name,
+	std::wstringstream& source
+) :
+	SourceTextProvider(),
+	m_name(name),
+	m_text(source.str())
+{ }
 
-StringStreamReader::StringStreamReader(const std::wstring& name, const wchar_t* source, std::size_t count) : SourceTextProvider(), name(name)
-{
-	std::wstring srcStr = std::wstring(source, count);
-	stringStream = std::wstringstream(srcStr);
-	stringStream.imbue(std::locale::classic());
-}
+StringStreamReader::StringStreamReader(
+	const gmt::wstring& name,
+	const gmt::wstring& source
+) :
+	SourceTextProvider(),
+	m_name(name),
+	m_text(source)
+{ }
 
-StringStreamReader::~StringStreamReader()
-{
+StringStreamReader::StringStreamReader(
+	const gmt::wstring& name,
+	string_t source,
+	std::size_t count
+) :
+	SourceTextProvider(),
+	m_name(name),
+	m_text(source, count)
+{ }
 
-}
-
-bool StringStreamReader::ReadNext(wchar_t& ch)
+bool StringStreamReader::read_next(wchar_t& ch)
 {
-	wchar_t PeekSymbol = stringStream.peek();
-	if (PeekSymbol == WEOF)
+	if (m_index >= m_text.size())
 		return false;
 
-	stringStream.get(ch);
-	if (ch == WEOF)
-		return false;
-
+	ch = m_text[m_index++];
 	return true;
 }
 
-bool StringStreamReader::PeekNext(wchar_t& ch)
+bool StringStreamReader::peek_next(wchar_t& ch)
 {
-	ch = stringStream.peek();
-	return ch != WEOF;
+	if (m_index >= m_text.size())
+		return false;
+
+	ch = m_text[m_index];
+	return true;
 }
 
-std::wstring& StringStreamReader::GetName()
+gmt::wstring StringStreamReader::get_name()
 {
-	return name;
+	return m_name;
 }

@@ -1,57 +1,63 @@
 #pragma once
-#include <shard/ShardScriptAPI.hpp>
+#include <shard/Definitions.hpp>
 
 #include <shard/lexical/SourceTextProvider.hpp>
 #include <shard/lexical/SourceProvider.hpp>
-#include <shard/analysis/TextLocation.hpp>
+#include <shard/parsing/TextLocation.hpp>
 #include <shard/parsing/SyntaxToken.hpp>
+
+#include <gmt/Containers.hpp>
 
 #include <string>
 #include <vector>
+#include <cstdint>
 
 namespace shard
 {
 	class SHARD_API LexicalBuffer : public SourceProvider
 	{
 	private:
-		std::vector<shard::SyntaxToken> Sequence;
-		std::size_t CurrentIndex;
+		gmt::vector<SyntaxToken> m_sequence;
+		// tokens handed back by the parser; the last one is 'current', so pushing
+		// never shifts the sequence (inserting it used to cost O(remaining tokens))
+		gmt::vector<SyntaxToken> m_pending;
+		std::size_t m_currentIndex = 0;
 
 	public:
-		LexicalBuffer();
-		virtual ~LexicalBuffer();
+		LexicalBuffer() = default;
+		virtual ~LexicalBuffer() = default;
 
-		static LexicalBuffer From(SourceProvider& provider);
-		static LexicalBuffer From(SourceTextProvider& reader);
-		static LexicalBuffer From(std::vector<shard::SyntaxToken> fromvector);
+		static LexicalBuffer from(SourceProvider& provider);
+		static LexicalBuffer from(SourceTextProvider& reader);
+		static LexicalBuffer from(gmt::vector<SyntaxToken> fromvector);
 
-		void PopulateFrom(SourceProvider& reader);
-		void PopulateFrom(SourceTextProvider& reader);
-		void PopulateFrom(std::vector<shard::SyntaxToken> fromvector);
+		void populate_from(SourceProvider& reader);
+		void populate_from(SourceTextProvider& reader);
+		void populate_from(gmt::vector<SyntaxToken> fromvector);
 		
-		void SetSequence(std::vector<shard::SyntaxToken> setvector);
-		void SetIndex(std::size_t newIndex);
+		void set_sequence(gmt::vector<SyntaxToken> setvector);
+		void set_index(std::size_t newIndex);
 
-		std::size_t Size();
-		shard::SyntaxToken At(std::size_t index);
-		void Push(shard::SyntaxToken token);
-		void Clear();
+		std::size_t size();
+		SyntaxToken at(std::size_t index);
+		void push_back(SyntaxToken token);
+		bool is_empty();
+		void clear();
 
-		shard::SyntaxToken Front();
-		shard::SyntaxToken Back();
+		SyntaxToken first();
+		SyntaxToken last();
 
-		std::vector<shard::SyntaxToken>::iterator begin();
-		std::vector<shard::SyntaxToken>::iterator end();
+		gmt::vector<SyntaxToken>::iterator begin();
+		gmt::vector<SyntaxToken>::iterator end();
 
-		std::vector<shard::SyntaxToken>::const_iterator begin() const;
-		std::vector<shard::SyntaxToken>::const_iterator end() const;
+		gmt::vector<SyntaxToken>::const_iterator begin() const;
+		gmt::vector<SyntaxToken>::const_iterator end() const;
 
-		shard::SyntaxToken Current() override;
-		shard::SyntaxToken Consume() override;
-		shard::SyntaxToken Peek(int index) override;
-		void PutBackToken(shard::SyntaxToken token) override;
-		bool CanConsume() override;
-		bool CanPeek() override;
+		SyntaxToken current() override;
+		SyntaxToken consume() override;
+		SyntaxToken peek(int index) override;
+		void put_back(SyntaxToken token) override;
+		bool can_consume() override;
+		bool can_peek() override;
 	};
 }
-

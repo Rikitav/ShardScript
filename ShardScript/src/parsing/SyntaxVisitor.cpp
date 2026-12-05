@@ -1,1343 +1,766 @@
-#include <stdexcept>
-#include <string>
-
 #include <shard/parsing/SyntaxVisitor.hpp>
 #include <shard/parsing/SyntaxTree.hpp>
 
-#include <shard/parsing/SyntaxKind.hpp>
-
-#include <shard/parsing/nodes/CompilationUnitSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/ArgumentsListSyntax.hpp>
-#include <shard/parsing/nodes/ParametersListSyntax.hpp>
-#include <shard/parsing/nodes/ExpressionSyntax.hpp>
-#include <shard/parsing/nodes/StatementsBlockSyntax.hpp>
-#include <shard/parsing/nodes/StatementSyntax.hpp>
-#include <shard/parsing/nodes/TypeSyntax.hpp>
-
-#include <shard/parsing/nodes/Directives/UsingDirectiveSyntax.hpp>
-
-#include <shard/parsing/nodes/MemberDeclarations/ClassDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/FieldDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/MethodDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/OperatorDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/PropertyDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/NamespaceDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/StructDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/AccessorDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/ConstructorDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/DelegateDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/EnumDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/EnumFieldDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/InterfaceDeclarationSyntax.hpp>
-
-#include <shard/parsing/nodes/Expressions/BinaryExpressionSyntax.hpp>
-#include <shard/parsing/nodes/Expressions/LinkedExpressionSyntax.hpp>
-#include <shard/parsing/nodes/Expressions/LiteralExpressionSyntax.hpp>
-#include <shard/parsing/nodes/Expressions/ObjectExpressionSyntax.hpp>
-#include <shard/parsing/nodes/Expressions/UnaryExpressionSyntax.hpp>
-#include <shard/parsing/nodes/Expressions/AwaitExpressionSyntax.hpp>
-#include <shard/parsing/nodes/Expressions/CollectionExpressionSyntax.hpp>
-#include <shard/parsing/nodes/Expressions/LambdaExpressionSyntax.hpp>
-#include <shard/parsing/nodes/Expressions/IfExpressionSyntax.hpp>
-#include <shard/parsing/nodes/Expressions/SwitchExpressionSyntax.hpp>
-#include <shard/parsing/nodes/Expressions/IsPatternSyntax.hpp>
-
-#include <shard/parsing/nodes/Loops/ForStatementSyntax.hpp>
-#include <shard/parsing/nodes/Loops/UntilStatementSyntax.hpp>
-#include <shard/parsing/nodes/Loops/WhileStatementSyntax.hpp>
-
-#include <shard/parsing/nodes/Statements/ConditionalClauseSyntax.hpp>
-#include <shard/parsing/nodes/Statements/ExpressionStatementSyntax.hpp>
-#include <shard/parsing/nodes/Statements/ReturnStatementSyntax.hpp>
-#include <shard/parsing/nodes/Statements/VariableStatementSyntax.hpp>
-#include <shard/parsing/nodes/Statements/BreakStatementSyntax.hpp>
-#include <shard/parsing/nodes/Statements/ContinueStatementSyntax.hpp>
-#include <shard/parsing/nodes/Statements/ThrowStatementSyntax.hpp>
-
-#include <shard/parsing/nodes/Types/ArrayTypeSyntax.hpp>
-#include <shard/parsing/nodes/Types/GenericTypeSyntax.hpp>
-#include <shard/parsing/nodes/Types/IdentifierNameTypeSyntax.hpp>
-#include <shard/parsing/nodes/Types/NullableTypeSyntax.hpp>
-#include <shard/parsing/nodes/Types/PredefinedTypeSyntax.hpp>
-
-#include <shard/parsing/nodes/Expressions/TernaryExpressionSyntax.hpp>
-#include <shard/parsing/nodes/Types/DelegateTypeSyntax.hpp>
-
 using namespace shard;
 
-void SyntaxVisitor::VisitSyntaxTree(SyntaxTree& tree)
+void SyntaxVisitor::visit_syntax_tree(const SyntaxTree& tree)
 {
-	for (const auto& unit : tree.CompilationUnits)
-		VisitCompilationUnit(unit.get());
+	for (const auto& unitReference : tree.get_units())
+		visit_translation_unit(unitReference);
 }
 
-void SyntaxVisitor::VisitCompilationUnit(CompilationUnitSyntax* node)
+void SyntaxVisitor::visit_translation_unit(const TranslationUnitSyntax* node)
 {
 	if (node == nullptr)
 		return;
 
-	for (const auto& directive : node->Usings)
-		VisitUsingDirective(directive.get());
+	for (UsingDirectiveSyntax* const& directive : node->get_usings())
+		visit_using_directive(directive);
 
-	if (node->Namespace != nullptr)
-		VisitNamespaceDeclaration(node->Namespace.get());
+	if (node->has_namespace())
+		visit_namespace_directive(node->get_namespace());
 
-	for (const auto& member : node->Members)
-		VisitMemberDeclaration(member.get());
+	for (MemberDeclarationSyntax* const& member : node->get_members())
+		member->accept(*this);
 }
 
-void SyntaxVisitor::VisitUsingDirective(UsingDirectiveSyntax* node)
+void SyntaxVisitor::visit_using_directive(const UsingDirectiveSyntax* node)
+{
+	if (node == nullptr)
+		return;
+}
+
+void SyntaxVisitor::visit_namespace_directive(const NamespaceDirectiveSyntax* node)
+{
+	if (node == nullptr)
+		return;
+}
+
+void SyntaxVisitor::visit_attribute(const AttributeSyntax* node)
+{
+	if (node == nullptr)
+		return;
+}
+
+void SyntaxVisitor::visit_attributes_list(const AttributesListSyntax* node)
 {
 	if (node == nullptr)
 		return;
 
-	// ...
-	return;
+	for (AttributeSyntax* const& attribute : node->get_attributes())
+		visit_attribute(attribute);
 }
 
-void SyntaxVisitor::VisitTypeDeclaration(MemberDeclarationSyntax* node)
+void SyntaxVisitor::visit_struct_declaration(const StructDeclarationSyntax* node)
 {
 	if (node == nullptr)
 		return;
 
-	switch (node->Kind)
+	if (!(node->get_attributes() == nullptr))
+		visit_attributes_list(node->get_attributes());
+
+	if (!(node->get_type_parameters() == nullptr))
+		visit_type_parameters_list(node->get_type_parameters());
+
+	if (!(node->get_where_clauses() == nullptr))
+		visit_where_clauses_list(node->get_where_clauses());
+
+	if (!(node->get_base_types() == nullptr))
+		visit_base_types_list(node->get_base_types());
+
+	for (MemberDeclarationSyntax* const& member : node->get_members())
+		member->accept(*this);
+}
+
+void SyntaxVisitor::visit_interface_declaration(const InterfaceDeclarationSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	if (!(node->get_attributes() == nullptr))
+		visit_attributes_list(node->get_attributes());
+
+	if (!(node->get_type_parameters() == nullptr))
+		visit_type_parameters_list(node->get_type_parameters());
+
+	if (!(node->get_where_clauses() == nullptr))
+		visit_where_clauses_list(node->get_where_clauses());
+
+	if (!(node->get_base_types() == nullptr))
+		visit_base_types_list(node->get_base_types());
+
+	for (MemberDeclarationSyntax* const& member : node->get_members())
+		member->accept(*this);
+}
+
+void SyntaxVisitor::visit_enum_declaration(const EnumDeclarationSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	if (!(node->get_attributes() == nullptr))
+		visit_attributes_list(node->get_attributes());
+
+	for (EnumFieldDeclarationSyntax* const& field : node->get_fields())
+		field->accept(*this);
+}
+
+void SyntaxVisitor::visit_enum_field_declaration(const EnumFieldDeclarationSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	if (!(node->get_expression() == nullptr))
+		node->get_expression()->accept(*this);
+}
+
+void SyntaxVisitor::visit_field_declaration(const FieldDeclarationSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	if (!(node->get_attributes() == nullptr))
+		visit_attributes_list(node->get_attributes());
+
+	if (!(node->get_type() == nullptr))
+		node->get_type()->accept(*this);
+
+	if (!(node->get_expression() == nullptr))
+		node->get_expression()->accept(*this);
+}
+
+void SyntaxVisitor::visit_property_declaration(const PropertyDeclarationSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	if (!(node->get_attributes() == nullptr))
+		visit_attributes_list(node->get_attributes());
+
+	if (!(node->get_type() == nullptr))
+		node->get_type()->accept(*this);
+
+	if (!(node->get_getter() == nullptr))
+		node->get_getter()->accept(*this);
+
+	if (!(node->get_setter() == nullptr))
+		node->get_setter()->accept(*this);
+
+	if (!(node->get_expression() == nullptr))
+		node->get_expression()->accept(*this);
+}
+
+void SyntaxVisitor::visit_indexator_declaration(const IndexatorDeclarationSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	if (!(node->get_attributes() == nullptr))
+		visit_attributes_list(node->get_attributes());
+
+	if (!(node->get_parameters_list() == nullptr))
+		visit_parameters_list(node->get_parameters_list());
+
+	if (!(node->get_type() == nullptr))
+		node->get_type()->accept(*this);
+
+	if (!(node->get_getter() == nullptr))
+		node->get_getter()->accept(*this);
+
+	if (!(node->get_setter() == nullptr))
+		node->get_setter()->accept(*this);
+}
+
+void SyntaxVisitor::visit_accessor_declaration(const AccessorDeclarationSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	if (!(node->get_attributes() == nullptr))
+		visit_attributes_list(node->get_attributes());
+
+	if (!(node->get_body() == nullptr))
+		node->get_body()->accept(*this);
+}
+
+void SyntaxVisitor::visit_constructor_declaration(const ConstructorDeclarationSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	if (!(node->get_attributes() == nullptr))
+		visit_attributes_list(node->get_attributes());
+
+	if (!(node->get_parameters_list() == nullptr))
+		visit_parameters_list(node->get_parameters_list());
+
+	if (!(node->get_body() == nullptr))
+		node->get_body()->accept(*this);
+}
+
+void SyntaxVisitor::visit_operator_declaration(const OperatorDeclarationSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	if (!(node->get_attributes() == nullptr))
+		visit_attributes_list(node->get_attributes());
+
+	if (!(node->get_parameters_list() == nullptr))
+		visit_parameters_list(node->get_parameters_list());
+
+	if (!(node->get_return_type() == nullptr))
+		node->get_return_type()->accept(*this);
+
+	if (!(node->get_body() == nullptr))
+		node->get_body()->accept(*this);
+}
+
+void SyntaxVisitor::visit_delegate_declaration(const DelegateDeclarationSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	if (!(node->get_attributes() == nullptr))
+		visit_attributes_list(node->get_attributes());
+
+	if (!(node->get_type_parameters() == nullptr))
+		visit_type_parameters_list(node->get_type_parameters());
+
+	if (!(node->get_where_clauses() == nullptr))
+		visit_where_clauses_list(node->get_where_clauses());
+
+	if (!(node->get_parameters_list() == nullptr))
+		visit_parameters_list(node->get_parameters_list());
+
+	if (!(node->get_return_type() == nullptr))
+		node->get_return_type()->accept(*this);
+}
+
+void SyntaxVisitor::visit_function_declaration(const FunctionDeclarationSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	if (!(node->get_attributes() == nullptr))
+		visit_attributes_list(node->get_attributes());
+
+	if (!(node->get_type_parameters() == nullptr))
+		visit_type_parameters_list(node->get_type_parameters());
+
+	if (!(node->get_where_clauses() == nullptr))
+		visit_where_clauses_list(node->get_where_clauses());
+
+	if (!(node->get_parameters_list() == nullptr))
+		visit_parameters_list(node->get_parameters_list());
+
+	if (!(node->get_return_type() == nullptr))
+		node->get_return_type()->accept(*this);
+
+	if (!(node->get_body() == nullptr))
+		node->get_body()->accept(*this);
+}
+
+void SyntaxVisitor::visit_statements_block(const StatementsBlockSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	for (StatementSyntax* const& statement : node->get_statements())
+		statement->accept(*this);
+}
+
+void SyntaxVisitor::visit_arrow_clause(const ArrowClauseSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	if (!(node->get_expression() == nullptr))
+		node->get_expression()->accept(*this);
+}
+
+void SyntaxVisitor::visit_expression_statement(const ExpressionStatementSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	if (!(node->get_expression() == nullptr))
+		node->get_expression()->accept(*this);
+}
+
+void SyntaxVisitor::visit_defer_statement(const DeferStatementSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	if (!(node->get_expression() == nullptr))
+		node->get_expression()->accept(*this);
+}
+
+void SyntaxVisitor::visit_defer_block(const DeferBlockSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	if (!(node->get_block() == nullptr))
+		node->get_block()->accept(*this);
+}
+
+void SyntaxVisitor::visit_defer_variable(const DeferVariableSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	if (!(node->get_variable() == nullptr))
+		visit_variable_statement(node->get_variable());
+}
+
+void SyntaxVisitor::visit_return_statement(const ReturnStatementSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	if (!(node->get_expression() == nullptr))
+		node->get_expression()->accept(*this);
+}
+
+void SyntaxVisitor::visit_break_statement(const BreakStatementSyntax* node)
+{
+	if (node == nullptr)
+		return;
+}
+
+void SyntaxVisitor::visit_continue_statement(const ContinueStatementSyntax* node)
+{
+	if (node == nullptr)
+		return;
+}
+
+void SyntaxVisitor::visit_while_statement(const WhileStatementSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	if (!(node->get_condition() == nullptr))
+		node->get_condition()->accept(*this);
+
+	if (!(node->get_block() == nullptr))
+		node->get_block()->accept(*this);
+}
+
+void SyntaxVisitor::visit_until_statement(const UntilStatementSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	if (!(node->get_condition() == nullptr))
+		node->get_condition()->accept(*this);
+
+	if (!(node->get_block() == nullptr))
+		node->get_block()->accept(*this);
+}
+
+void SyntaxVisitor::visit_for_in_statement(const ForInStatementSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	if (!(node->get_range_expression() == nullptr))
+		node->get_range_expression()->accept(*this);
+
+	if (!(node->get_block() == nullptr))
+		node->get_block()->accept(*this);
+}
+
+void SyntaxVisitor::visit_if_statement(const IfStatementSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	if (!(node->get_condition() == nullptr))
+		node->get_condition()->accept(*this);
+
+	if (!(node->get_block() == nullptr))
+		node->get_block()->accept(*this);
+
+	if (!(node->get_next() == nullptr))
+		node->get_next()->accept(*this);
+}
+
+void SyntaxVisitor::visit_unless_statement(const UnlessStatementSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	if (!(node->get_condition() == nullptr))
+		node->get_condition()->accept(*this);
+
+	if (!(node->get_block() == nullptr))
+		node->get_block()->accept(*this);
+
+	if (!(node->get_next() == nullptr))
+		node->get_next()->accept(*this);
+}
+
+void SyntaxVisitor::visit_else_statement(const ElseStatementSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	if (!(node->get_block() == nullptr))
+		node->get_block()->accept(*this);
+
+	if (!(node->get_next() == nullptr))
+		node->get_next()->accept(*this);
+}
+
+void SyntaxVisitor::visit_throw_statement(const ThrowStatementSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	if (!(node->get_expression() == nullptr))
+		node->get_expression()->accept(*this);
+}
+
+void SyntaxVisitor::visit_try_statement(const TryStatementSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	if (!(node->get_try_block() == nullptr))
+		node->get_try_block()->accept(*this);
+
+	for (CatchClauseSyntax* const& clause : node->get_catch_clauses())
 	{
-		default:
-			throw std::runtime_error("unknown type kind");
-
-		case SyntaxKind::NamespaceDeclaration:
-		{
-			NamespaceDeclarationSyntax* declNode = static_cast<NamespaceDeclarationSyntax*>(node);
-			VisitNamespaceDeclaration(declNode);
-			return;
-		}
-
-		case SyntaxKind::ClassDeclaration:
-		{
-			ClassDeclarationSyntax* declNode = static_cast<ClassDeclarationSyntax*>(node);
-			VisitClassDeclaration(declNode);
-			return;
-		}
-
-		case SyntaxKind::StructDeclaration:
-		{
-			StructDeclarationSyntax* declNode = static_cast<StructDeclarationSyntax*>(node);
-			VisitStructDeclaration(declNode);
-			return;
-		}
-
-		case SyntaxKind::DelegateDeclaration:
-		{
-			DelegateDeclarationSyntax* declNode = static_cast<DelegateDeclarationSyntax*>(node);
-			VisitDelegateDeclaration(declNode);
-			return;
-		}
-
-		case SyntaxKind::InterfaceDeclaration:
-		{
-			InterfaceDeclarationSyntax* declNode = static_cast<InterfaceDeclarationSyntax*>(node);
-			VisitInterfaceDeclaration(declNode);
-			return;
-		}
+		if (clause != nullptr)
+			clause->accept(*this);
 	}
 }
 
-void SyntaxVisitor::VisitNamespaceDeclaration(NamespaceDeclarationSyntax* node)
+void SyntaxVisitor::visit_catch_clause(const CatchClauseSyntax* node)
 {
 	if (node == nullptr)
 		return;
-}
-
-void SyntaxVisitor::VisitClassDeclaration(ClassDeclarationSyntax* node)
-{
-	if (node == nullptr)
-		return;
-
-	if (node->TypeParameters != nullptr)
-		VisitTypeParametersList(node->TypeParameters.get());
-
-	for (const auto& member : node->Members)
-		VisitMemberDeclaration(member.get());
-}
-
-void SyntaxVisitor::VisitStructDeclaration(StructDeclarationSyntax* node)
-{
-	if (node == nullptr)
-		return;
-
-	if (node->TypeParameters != nullptr)
-		VisitTypeParametersList(node->TypeParameters.get());
-
-	for (const auto& member : node->Members)
-		VisitMemberDeclaration(member.get());
-}
-
-void SyntaxVisitor::VisitInterfaceDeclaration(InterfaceDeclarationSyntax* node)
-{
-	if (node == nullptr)
-		return;
-
-	if (node->TypeParameters != nullptr)
-		VisitTypeParametersList(node->TypeParameters.get());
-
-	for (const auto& member : node->Members)
-		VisitMemberDeclaration(member.get());
-}
-
-void SyntaxVisitor::VisitDelegateDeclaration(DelegateDeclarationSyntax* node)
-{
-	if (node == nullptr)
-		return;
-
-	if (node->ReturnType != nullptr)
-		VisitType(node->ReturnType.get());
-
-	if (node->TypeParameters != nullptr)
-		VisitTypeParametersList(node->TypeParameters.get());
-
-	if (node->ParametersList != nullptr)
-		VisitParametersList(node->ParametersList.get());
-}
-
-void SyntaxVisitor::VisitEnumDeclaration(EnumDeclarationSyntax* node)
-{
-	if (node == nullptr)
-		return;
-
-	for (const auto& field : node->Fields)
-		VisitEnumFieldDeclaration(field.get());
-}
-
-void SyntaxVisitor::VisitEnumFieldDeclaration(EnumFieldDeclarationSyntax* node)
-{
-	if (node == nullptr)
-		return;
-
-	if (node->InitializerExpression != nullptr)
-		VisitExpression(node->InitializerExpression.get());
-}
-
-void SyntaxVisitor::VisitMemberDeclaration(MemberDeclarationSyntax* node)
-{
-	if (node == nullptr)
-		return;
-
-	switch (node->Kind)
-	{
-		default:
-			throw std::runtime_error("unknown member kind");
-
-		case SyntaxKind::NamespaceDeclaration:
-		{
-			NamespaceDeclarationSyntax* declNode = static_cast<NamespaceDeclarationSyntax*>(node);
-			VisitNamespaceDeclaration(declNode);
-			return;
-		}
-
-		case SyntaxKind::ClassDeclaration:
-		{
-			ClassDeclarationSyntax* declNode = static_cast<ClassDeclarationSyntax*>(node);
-			VisitClassDeclaration(declNode);
-			return;
-		}
-
-		case SyntaxKind::StructDeclaration:
-		{
-			StructDeclarationSyntax* declNode = static_cast<StructDeclarationSyntax*>(node);
-			VisitStructDeclaration(declNode);
-			return;
-		}
-
-		case SyntaxKind::DelegateDeclaration:
-		{
-			DelegateDeclarationSyntax* declNode = static_cast<DelegateDeclarationSyntax*>(node);
-			VisitDelegateDeclaration(declNode);
-			return;
-		}
-
-		case SyntaxKind::FieldDeclaration:
-		{
-			FieldDeclarationSyntax* declNode = static_cast<FieldDeclarationSyntax*>(node);
-			VisitFieldDeclaration(declNode);
-			return;
-		}
-
-		case SyntaxKind::MethodDeclaration:
-		{
-			MethodDeclarationSyntax* declNode = static_cast<MethodDeclarationSyntax*>(node);
-			VisitMethodDeclaration(declNode);
-			return;
-		}
-
-		case SyntaxKind::OperatorDeclaration:
-		{
-			OperatorDeclarationSyntax* declNode = static_cast<OperatorDeclarationSyntax*>(node);
-			VisitOperatorDeclaration(declNode);
-			return;
-		}
-
-		case SyntaxKind::PropertyDeclaration:
-		{
-			PropertyDeclarationSyntax* declNode = static_cast<PropertyDeclarationSyntax*>(node);
-			VisitPropertyDeclaration(declNode);
-			return;
-		}
-
-		case SyntaxKind::IndexatorDeclaration:
-		{
-			IndexatorDeclarationSyntax* declNode = static_cast<IndexatorDeclarationSyntax*>(node);
-			VisitIndexatorDeclaration(declNode);
-			return;
-		}
-
-		case SyntaxKind::AccessorDeclaration:
-		{
-			AccessorDeclarationSyntax* declNode = static_cast<AccessorDeclarationSyntax*>(node);
-			VisitAccessorDeclaration(declNode);
-			return;
-		}
-
-		case SyntaxKind::ConstructorDeclaration:
-		{
-			ConstructorDeclarationSyntax* declNode = static_cast<ConstructorDeclarationSyntax*>(node);
-			VisitConstructorDeclaration(declNode);
-			return;
-		}
-
-		case SyntaxKind::InterfaceDeclaration:
-		{
-			InterfaceDeclarationSyntax* declNode = static_cast<InterfaceDeclarationSyntax*>(node);
-			VisitInterfaceDeclaration(declNode);
-			return;
-		}
-
-		case SyntaxKind::EnumDeclaration:
-		{
-			EnumDeclarationSyntax* declNode = static_cast<EnumDeclarationSyntax*>(node);
-			VisitEnumDeclaration(declNode);
-			return;
-		}
-	}
-}
-
-void SyntaxVisitor::VisitFieldDeclaration(FieldDeclarationSyntax* node)
-{
-	if (node == nullptr)
-		return;
-
-	if (node->ReturnType != nullptr)
-		VisitType(node->ReturnType.get());
-
-	if (node->InitializerExpression != nullptr)
-		VisitExpression(node->InitializerExpression.get());
-}
-
-void SyntaxVisitor::VisitMethodDeclaration(MethodDeclarationSyntax* node)
-{
-	if (node == nullptr)
-		return;
-
-	if (node->ReturnType != nullptr)
-		VisitType(node->ReturnType.get());
-
-	if (node->ParametersList != nullptr)
-		VisitParametersList(node->ParametersList.get());
-
-	if (node->Body != nullptr)
-		VisitStatementsBlock(node->Body.get());
-}
-
-void SyntaxVisitor::VisitOperatorDeclaration(OperatorDeclarationSyntax* node)
-{
-	if (node == nullptr)
-		return;
-
-	if (node->ReturnType != nullptr)
-		VisitType(node->ReturnType.get());
-
-	if (node->ParametersList != nullptr)
-		VisitParametersList(node->ParametersList.get());
-
-	if (node->Body != nullptr)
-		VisitStatementsBlock(node->Body.get());
-}
-
-void SyntaxVisitor::VisitConstructorDeclaration(ConstructorDeclarationSyntax* node)
-{
-	if (node == nullptr)
-		return;
-
-	if (node->ParametersList != nullptr)
-		VisitParametersList(node->ParametersList.get());
-
-	if (node->Body != nullptr)
-		VisitStatementsBlock(node->Body.get());
-}
-
-void SyntaxVisitor::VisitPropertyDeclaration(PropertyDeclarationSyntax* node)
-{
-	if (node == nullptr)
-		return;
-
-	if (node->ReturnType != nullptr)
-		VisitType(node->ReturnType.get());
-
-	if (node->Getter != nullptr)
-		VisitAccessorDeclaration(node->Getter.get());
-	
-	if (node->Setter != nullptr)
-		VisitAccessorDeclaration(node->Setter.get());
-	
-	if (node->InitializerExpression != nullptr)
-		VisitExpression(node->InitializerExpression.get());
-}
-
-void SyntaxVisitor::VisitIndexatorDeclaration(IndexatorDeclarationSyntax* node)
-{
-	if (node == nullptr)
-		return;
-
-	if (node->ReturnType != nullptr)
-		VisitType(node->ReturnType.get());
-
-	if (node->ParametersList != nullptr)
-		VisitParametersList(node->ParametersList.get());
-
-	if (node->Getter != nullptr)
-		VisitAccessorDeclaration(node->Getter.get());
-
-	if (node->Setter != nullptr)
-		VisitAccessorDeclaration(node->Setter.get());
-}
-
-void SyntaxVisitor::VisitAccessorDeclaration(AccessorDeclarationSyntax* node)
-{
-	if (node == nullptr)
-		return;
-
-	if (node->Body != nullptr)
-		VisitStatementsBlock(node->Body.get());
-}
-
-void SyntaxVisitor::VisitStatementsBlock(StatementsBlockSyntax* node)
-{
-	if (node == nullptr)
-		return;
-
-	for (const auto& statement : node->Statements)
-		VisitStatement(statement.get());
-}
-
-void SyntaxVisitor::VisitStatement(StatementSyntax* node)
-{
-	if (node == nullptr)
-		return;
-
-	switch (node->Kind)
-	{
-		default:
-			{
-				std::string msg = "unknown statement kind: " + std::to_string(static_cast<int>(node->Kind));
-				throw std::runtime_error(msg);
-			}
-
-		case SyntaxKind::ExpressionStatement:
-		{
-			ExpressionStatementSyntax* statement = static_cast<ExpressionStatementSyntax*>(node);
-			VisitExpressionStatement(statement);
-			return;
-		}
-
-		case SyntaxKind::ReturnStatement:
-		{
-			ReturnStatementSyntax* statement = static_cast<ReturnStatementSyntax*>(node);
-			VisitReturnStatement(statement);
-			return;
-		}
-
-		case SyntaxKind::ThrowStatement:
-		{
-			ThrowStatementSyntax* statement = static_cast<ThrowStatementSyntax*>(node);
-			VisitThrowStatement(statement);
-			return;
-		}
-
-		case SyntaxKind::BreakStatement:
-		{
-			BreakStatementSyntax* statement = static_cast<BreakStatementSyntax*>(node);
-			VisitBreakStatement(statement);
-			return;
-		}
-
-		case SyntaxKind::ContinueStatement:
-		{
-			ContinueStatementSyntax* statement = static_cast<ContinueStatementSyntax*>(node);
-			VisitContinueStatement(statement);
-			return;
-		}
-
-		case SyntaxKind::VariableStatement:
-		{
-			VariableStatementSyntax* statement = dynamic_cast<VariableStatementSyntax*>(node);
-			VisitVariableStatement(statement);
-			return;
-		}
-
-		case SyntaxKind::WhileStatement:
-		{
-			WhileStatementSyntax* statement = dynamic_cast<WhileStatementSyntax*>(node);
-			VisitWhileStatement(statement);
-			return;
-		}
-
-		case SyntaxKind::UntilStatement:
-		{
-			UntilStatementSyntax* statement = dynamic_cast<UntilStatementSyntax*>(node);
-			VisitUntilStatement(statement);
-			return;
-		}
-
-		case SyntaxKind::ForStatement:
-		{
-			ForStatementSyntax* statement = dynamic_cast<ForStatementSyntax*>(node);
-			VisitForStatement(statement);
-			return;
-		}
-
-		case SyntaxKind::ForEachStatement:
-		{
-			ForEachStatementSyntax* statement = dynamic_cast<ForEachStatementSyntax*>(node);
-			VisitForEachStatement(statement);
-			return;
-		}
-
-		case SyntaxKind::ForInStatement:
-		{
-			ForInStatementSyntax* statement = static_cast<ForInStatementSyntax*>(node);
-			VisitForInStatement(statement);
-			return;
-		}
-
-		case SyntaxKind::IfStatement:
-		{
-			IfStatementSyntax* statement = dynamic_cast<IfStatementSyntax*>(node);
-			VisitIfStatement(statement);
-			return;
-		}
-
-		case SyntaxKind::UnlessStatement:
-		{
-			UnlessStatementSyntax* statement = dynamic_cast<UnlessStatementSyntax*>(node);
-			VisitUnlessStatement(statement);
-			return;
-		}
-
-		case SyntaxKind::TryStatement:
-		{
-			TryStatementSyntax* statement = dynamic_cast<TryStatementSyntax*>(node);
-			VisitTryStatement(statement);
-			return;
-		}
-
-		case SyntaxKind::SwitchStatement:
-		{
-			SwitchStatementSyntax* statement = dynamic_cast<SwitchStatementSyntax*>(node);
-			VisitSwitchStatement(statement);
-			return;
-		}
-
-		case SyntaxKind::DeferStatement:
-		{
-			DeferStatementSyntax* statement = dynamic_cast<DeferStatementSyntax*>(node);
-			VisitDeferStatement(statement);
-			return;
-		}
-	}
-}
-
-void SyntaxVisitor::VisitExpressionStatement(ExpressionStatementSyntax* node)
-{
-	if (node == nullptr)
-		return;
-
-	if (node->Expression != nullptr)
-		VisitExpression(node->Expression.get());
-}
-
-void SyntaxVisitor::VisitVariableStatement(VariableStatementSyntax* node)
-{
-	if (node == nullptr)
-		return;
-
-	if (node->Type != nullptr)
-		VisitType(node->Type.get());
-
-	if (node->Expression != nullptr)
-		VisitExpression(node->Expression.get());
-}
-
-void SyntaxVisitor::VisitWhileStatement(WhileStatementSyntax* node)
-{
-	if (node == nullptr)
-		return;
-
-	if (node->ConditionExpression != nullptr)
-		VisitExpression(node->ConditionExpression.get());
-
-	if (node->StatementsBlock != nullptr)
-		VisitStatementsBlock(node->StatementsBlock.get());
-}
-
-void SyntaxVisitor::VisitUntilStatement(UntilStatementSyntax* node)
-{
-	if (node == nullptr)
-		return;
-
-	if (node->ConditionExpression != nullptr)
-		VisitExpression(node->ConditionExpression.get());
-
-	if (node->StatementsBlock != nullptr)
-		VisitStatementsBlock(node->StatementsBlock.get());
-}
-
-void SyntaxVisitor::VisitForStatement(ForStatementSyntax* node)
-{
-	if (node == nullptr)
-		return;
-
-	if (node->InitializerStatement != nullptr)
-		VisitStatement(node->InitializerStatement.get());
-
-	if (node->ConditionExpression != nullptr)
-		VisitExpression(node->ConditionExpression.get());
-
-	if (node->AfterRepeatStatement != nullptr)
-		VisitStatement(node->AfterRepeatStatement.get());
-
-	if (node->StatementsBlock != nullptr)
-		VisitStatementsBlock(node->StatementsBlock.get());
-}
-
-void SyntaxVisitor::VisitForEachStatement(ForEachStatementSyntax* node)
-{
-	if (node == nullptr)
-		return;
-
-	if (node->RangeExpression != nullptr)
-		VisitExpression(node->RangeExpression.get());
-
-	if (node->StatementsBlock != nullptr)
-		VisitStatementsBlock(node->StatementsBlock.get());
-}
-
-void SyntaxVisitor::VisitForInStatement(ForInStatementSyntax* node)
-{
-	if (node == nullptr)
-		return;
-
-	if (node->RangeExpression != nullptr)
-		VisitExpression(node->RangeExpression.get());
-
-	if (node->StatementsBlock != nullptr)
-		VisitStatementsBlock(node->StatementsBlock.get());
-}
-
-void SyntaxVisitor::VisitReturnStatement(ReturnStatementSyntax* node)
-{
-	if (node == nullptr)
-		return;
-
-	if (node->Expression != nullptr)
-		VisitExpression(node->Expression.get());
-}
-
-void SyntaxVisitor::VisitThrowStatement(ThrowStatementSyntax* node)
-{
-	if (node == nullptr)
-		return;
-
-	if (node->Expression != nullptr)
-		VisitExpression(node->Expression.get());
-}
-
-void SyntaxVisitor::VisitBreakStatement(BreakStatementSyntax* node)
-{
-	if (node == nullptr)
-		return;
-
-	// ...
-	return;
-}
-
-void SyntaxVisitor::VisitContinueStatement(ContinueStatementSyntax* node)
-{
-	if (node == nullptr)
-		return;
-
-	// ...
-	return;
-}
-
-void SyntaxVisitor::VisitConditionalClause(ConditionalClauseBaseSyntax* node)
-{
-	if (node == nullptr)
-		return;
-
-	switch (node->Kind)
-	{
-		default:
-			throw std::runtime_error("unknown conditional clause kind");
-
-		case SyntaxKind::IfStatement:
-		{
-			IfStatementSyntax* statement = dynamic_cast<IfStatementSyntax*>(node);
-			VisitIfStatement(statement);
-			return;
-		}
-
-		case SyntaxKind::UnlessStatement:
-		{
-			UnlessStatementSyntax* statement = dynamic_cast<UnlessStatementSyntax*>(node);
-			VisitUnlessStatement(statement);
-			return;
-		}
 
-		case SyntaxKind::ElseStatement:
-		{
-			ElseStatementSyntax* statement = dynamic_cast<ElseStatementSyntax*>(node);
-			VisitElseStatement(statement);
-			return;
-		}
-	}
-}
-
-void SyntaxVisitor::VisitIfStatement(IfStatementSyntax* node)
-{
-	if (node == nullptr)
-		return;
+	if (!(node->get_exception_type() == nullptr))
+		node->get_exception_type()->accept(*this);
 
-	if (node->ConditionExpression != nullptr)
-		VisitStatement(node->ConditionExpression.get());
-
-	if (node->StatementsBlock != nullptr)
-		VisitStatementsBlock(node->StatementsBlock.get());
-
-	if (node->NextStatement != nullptr)
-		VisitConditionalClause(node->NextStatement.get());
+	if (!(node->get_body() == nullptr))
+		node->get_body()->accept(*this);
 }
 
-void SyntaxVisitor::VisitUnlessStatement(UnlessStatementSyntax* node)
+void SyntaxVisitor::visit_variable_statement(const VariableStatementSyntax* node)
 {
 	if (node == nullptr)
 		return;
 
-	if (node->ConditionExpression != nullptr)
-		VisitStatement(node->ConditionExpression.get());
+	if (!(node->get_type() == nullptr))
+		node->get_type()->accept(*this);
 
-	if (node->StatementsBlock != nullptr)
-		VisitStatementsBlock(node->StatementsBlock.get());
-
-	if (node->NextStatement != nullptr)
-		VisitConditionalClause(node->NextStatement.get());
+	if (!(node->get_expression() == nullptr))
+		node->get_expression()->accept(*this);
 }
 
-void SyntaxVisitor::VisitElseStatement(ElseStatementSyntax* node)
+void SyntaxVisitor::visit_literal_expression(const LiteralExpressionSyntax* node)
 {
 	if (node == nullptr)
 		return;
-
-	if (node->StatementsBlock != nullptr)
-		VisitStatementsBlock(node->StatementsBlock.get());
-
-	if (node->NextStatement != nullptr)
-		VisitConditionalClause(node->NextStatement.get());
 }
 
-void SyntaxVisitor::VisitDeferStatement(DeferStatementSyntax* node)
+void SyntaxVisitor::visit_default_expression(const DefaultExpressionSyntax* node)
 {
 	if (node == nullptr)
 		return;
 
-	if (node->Statement != nullptr)
-		VisitStatement(node->Statement.get());
+	if (node->get_type() != nullptr)
+		node->get_type()->accept(*this);
 }
 
-void SyntaxVisitor::VisitTryStatement(TryStatementSyntax* node)
+void SyntaxVisitor::visit_binary_expression(const BinaryExpressionSyntax* node)
 {
 	if (node == nullptr)
 		return;
 
-	if (node->TryBlock != nullptr)
-		VisitStatementsBlock(node->TryBlock.get());
+	if (!(node->get_left() == nullptr))
+		node->get_left()->accept(*this);
 
-	for (const auto& clause : node->CatchClauses)
-	{
-		if (clause->ExceptionType != nullptr)
-			VisitType(clause->ExceptionType.get());
-
-		if (clause->Body != nullptr)
-			VisitStatementsBlock(clause->Body.get());
-	}
+	if (!(node->get_right() == nullptr))
+		node->get_right()->accept(*this);
 }
 
-void SyntaxVisitor::VisitSwitchStatement(SwitchStatementSyntax* node)
+void SyntaxVisitor::visit_unary_expression(const UnaryExpressionSyntax* node)
 {
 	if (node == nullptr)
 		return;
-
-	if (node->Expression != nullptr)
-		VisitExpression(node->Expression.get());
 
-	for (const auto& clause : node->Clauses)
-		VisitSwitchCaseClause(clause.get());
+	if (!(node->get_operand() == nullptr))
+		node->get_operand()->accept(*this);
 }
 
-void SyntaxVisitor::VisitSwitchCaseClause(SwitchCaseClauseSyntax* node)
+void SyntaxVisitor::visit_member_access_expression(const MemberAccessExpressionSyntax* node)
 {
 	if (node == nullptr)
 		return;
 
-	if (node->Pattern != nullptr)
-		VisitExpression(node->Pattern.get());
-
-	if (node->Body != nullptr)
-		VisitStatementsBlock(node->Body.get());
+	if (!(node->get_previous() == nullptr))
+		node->get_previous()->accept(*this);
 }
 
-void SyntaxVisitor::VisitIfExpression(IfExpressionSyntax* node)
+void SyntaxVisitor::visit_invokation_expression(const InvokationExpressionSyntax* node)
 {
 	if (node == nullptr)
 		return;
-
-	if (node->Condition != nullptr)
-		VisitExpression(node->Condition.get());
 
-	if (node->ThenExpression != nullptr)
-		VisitExpression(node->ThenExpression.get());
+	if (!(node->get_previous() == nullptr))
+		node->get_previous()->accept(*this);
 
-	if (node->ElseExpression != nullptr)
-		VisitExpression(node->ElseExpression.get());
+	if (!(node->get_arguments() == nullptr))
+		visit_arguments_list(node->get_arguments());
 }
 
-void SyntaxVisitor::VisitSwitchExpression(SwitchExpressionSyntax* node)
+void SyntaxVisitor::visit_indexator_expression(const IndexatorExpressionSyntax* node)
 {
 	if (node == nullptr)
 		return;
 
-	if (node->Expression != nullptr)
-		VisitExpression(node->Expression.get());
+	if (!(node->get_previous() == nullptr))
+		node->get_previous()->accept(*this);
 
-	for (const auto& arm : node->Arms)
-	{
-		if (arm->Pattern != nullptr)
-			VisitExpression(arm->Pattern.get());
-
-		if (arm->Expression != nullptr)
-			VisitExpression(arm->Expression.get());
-	}
+	if (!(node->get_arguments() == nullptr))
+		visit_arguments_list(node->get_arguments());
 }
 
-void SyntaxVisitor::VisitExpression(ExpressionSyntax* node)
+void SyntaxVisitor::visit_is_expression(const IsExpressionSyntax* node)
 {
 	if (node == nullptr)
 		return;
-
-	switch (node->Kind)
-	{
-		default:
-			throw std::runtime_error("unknown expression kind");
-
-		case SyntaxKind::LiteralExpression:
-		{
-			LiteralExpressionSyntax* expression = static_cast<LiteralExpressionSyntax*>(node);
-			VisitLiteralExpression(expression);
-			return;
-		}
-
-		case SyntaxKind::BinaryExpression:
-		{
-			BinaryExpressionSyntax* expression = static_cast<BinaryExpressionSyntax*>(node);
-			VisitBinaryExpression(expression);
-			return;
-		}
-
-		case SyntaxKind::UnaryExpression:
-		{
-			UnaryExpressionSyntax* expression = static_cast<UnaryExpressionSyntax*>(node);
-			VisitUnaryExpression(expression);
-			return;
-		}
-
-		case SyntaxKind::AwaitExpression:
-		{
-			AwaitExpressionSyntax* expression = static_cast<AwaitExpressionSyntax*>(node);
-			VisitAwaitExpression(expression);
-			return;
-		}
-
-		case SyntaxKind::MemberAccessExpression:
-		{
-			MemberAccessExpressionSyntax* expression = static_cast<MemberAccessExpressionSyntax*>(node);
-			VisitMemberAccessExpression(expression);
-			return;
-		}
-
-		case SyntaxKind::InvokationExpression:
-		{
-			InvokationExpressionSyntax* expression = static_cast<InvokationExpressionSyntax*>(node);
-			VisitInvocationExpression(expression);
-			return;
-		}
-
-		case SyntaxKind::IndexatorExpression:
-		{
-			IndexatorExpressionSyntax* expression = static_cast<IndexatorExpressionSyntax*>(node);
-			VisitIndexatorExpression(expression);
-			return;
-		}
-
-		case SyntaxKind::ObjectExpression:
-		{
-			ObjectExpressionSyntax* expression = static_cast<ObjectExpressionSyntax*>(node);
-			VisitObjectCreationExpression(expression);
-			return;
-		}
-
-		case SyntaxKind::CollectionExpression:
-		{
-			CollectionExpressionSyntax* expression = static_cast<CollectionExpressionSyntax*>(node);
-			VisitCollectionExpression(expression);
-			return;
-		}
-
-		case SyntaxKind::RangeExpression:
-		{
-			RangeExpressionSyntax* expression = static_cast<RangeExpressionSyntax*>(node);
-			VisitRangeExpression(expression);
-			return;
-		}
-
-		case SyntaxKind::LambdaExpression:
-		{
-			LambdaExpressionSyntax* expression = static_cast<LambdaExpressionSyntax*>(node);
-			VisitLambdaExpression(expression);
-			return;
-		}
-
-		case SyntaxKind::TypeExpression:
-		{
-			TypeExpressionSyntax* expression = static_cast<TypeExpressionSyntax*>(node);
-			VisitTypeExpression(expression);
-			return;
-		}
-
-		case SyntaxKind::TernaryExpression:
-		{
-			TernaryExpressionSyntax* expression = static_cast<TernaryExpressionSyntax*>(node);
-			VisitTernaryExpression(expression);
-			return;
-		}
 
-		case SyntaxKind::IfExpression:
-		{
-			IfExpressionSyntax* expression = static_cast<IfExpressionSyntax*>(node);
-			VisitIfExpression(expression);
-			return;
-		}
+	if (!(node->get_expression() == nullptr))
+		node->get_expression()->accept(*this);
 
-		case SyntaxKind::SwitchExpression:
-		{
-			SwitchExpressionSyntax* expression = static_cast<SwitchExpressionSyntax*>(node);
-			VisitSwitchExpression(expression);
-			return;
-		}
-
-		case SyntaxKind::CastExpression:
-		{
-			CastExpressionSyntax* expression = static_cast<CastExpressionSyntax*>(node);
-			VisitCastExpression(expression);
-			return;
-		}
-
-		case SyntaxKind::IsExpression:
-		{
-			IsExpressionSyntax* expression = static_cast<IsExpressionSyntax*>(node);
-			VisitIsExpression(expression);
-			return;
-		}
-
-		case SyntaxKind::IsPattern:
-		{
-			IsPatternSyntax* expression = static_cast<IsPatternSyntax*>(node);
-			VisitIsPattern(expression);
-			return;
-		}
-	}
-}
-
-void SyntaxVisitor::VisitLiteralExpression(LiteralExpressionSyntax* node)
-{
-	if (node == nullptr)
-		return;
-
-	// ..
-	return;
+	if (!(node->get_target_type() == nullptr))
+		node->get_target_type()->accept(*this);
 }
 
-void SyntaxVisitor::VisitBinaryExpression(BinaryExpressionSyntax* node)
+void SyntaxVisitor::visit_cast_expression(const CastExpressionSyntax* node)
 {
 	if (node == nullptr)
 		return;
-
-	if (node->Left != nullptr)
-		VisitExpression(node->Left.get());
 
-	if (node->Right != nullptr)
-		VisitExpression(node->Right.get());
-}
-
-void SyntaxVisitor::VisitUnaryExpression(UnaryExpressionSyntax* node)
-{
-	if (node == nullptr)
-		return;
+	if (!(node->get_expression() == nullptr))
+		node->get_expression()->accept(*this);
 
-	if (node->Expression != nullptr)
-		VisitExpression(node->Expression.get());
+	if (!(node->get_target_type() == nullptr))
+		node->get_target_type()->accept(*this);
 }
 
-void SyntaxVisitor::VisitAwaitExpression(AwaitExpressionSyntax* node)
+void SyntaxVisitor::visit_if_expression(const IfExpressionSyntax* node)
 {
 	if (node == nullptr)
 		return;
 
-	if (node->Expression != nullptr)
-		VisitExpression(node->Expression.get());
-}
+	if (!(node->get_condition() == nullptr))
+		node->get_condition()->accept(*this);
 
-void SyntaxVisitor::VisitCollectionExpression(CollectionExpressionSyntax* node)
-{
-	if (node == nullptr)
-		return;
+	if (!(node->get_then_expression() == nullptr))
+		node->get_then_expression()->accept(*this);
 
-	for (const auto& expression : node->ValuesExpressions)
-		VisitExpression(expression.get());
+	if (!(node->get_else_expression() == nullptr))
+		node->get_else_expression()->accept(*this);
 }
 
-void SyntaxVisitor::VisitRangeExpression(RangeExpressionSyntax* node)
+void SyntaxVisitor::visit_await_expression(const AwaitExpressionSyntax* node)
 {
 	if (node == nullptr)
 		return;
-
-	if (node->Left != nullptr)
-		VisitExpression(node->Left.get());
 
-	if (node->Right != nullptr)
-		VisitExpression(node->Right.get());
+	if (!(node->get_expression() == nullptr))
+		node->get_expression()->accept(*this);
 }
 
-void SyntaxVisitor::VisitLambdaExpression(LambdaExpressionSyntax* node)
+void SyntaxVisitor::visit_range_expression(const RangeExpressionSyntax* node)
 {
 	if (node == nullptr)
 		return;
 
-	if (node->ParametersList != nullptr)
-		VisitParametersList(node->ParametersList.get());
+	if (!(node->get_left() == nullptr))
+		node->get_left()->accept(*this);
 
-	if (node->ReturnType != nullptr)
-		VisitType(node->ReturnType.get());
-
-	if (node->Body != nullptr)
-		VisitStatementsBlock(node->Body.get());
-}
-
-void SyntaxVisitor::VisitTypeExpression(TypeExpressionSyntax* node)
-{
-	if (node == nullptr)
-		return;
-
-	if (node->Type != nullptr)
-		VisitType(node->Type.get());
+	if (!(node->get_right() == nullptr))
+		node->get_right()->accept(*this);
 }
 
-void SyntaxVisitor::VisitTernaryExpression(TernaryExpressionSyntax* node)
+void SyntaxVisitor::visit_collection_expression(const CollectionExpressionSyntax* node)
 {
 	if (node == nullptr)
 		return;
-
-	if (node->Condition != nullptr)
-		VisitExpression(node->Condition.get());
-
-	if (node->Left != nullptr)
-		VisitExpression(node->Left.get());
 
-	if (node->Right != nullptr)
-		VisitExpression(node->Right.get());
+	for (ExpressionSyntax* const& value : node->get_values())
+		value->accept(*this);
 }
 
-void SyntaxVisitor::VisitObjectCreationExpression(ObjectExpressionSyntax* node)
+void SyntaxVisitor::visit_object_creation_expression(const ObjectExpressionSyntax* node)
 {
 	if (node == nullptr)
 		return;
 
-	if (node->Type != nullptr)
-		VisitType(node->Type.get());
+	if (!(node->get_type() == nullptr))
+		node->get_type()->accept(*this);
 
-	if (node->ArraySize != nullptr)
-		VisitExpression(node->ArraySize.get());
+	if (!(node->get_arguments() == nullptr))
+		visit_arguments_list(node->get_arguments());
 
-	if (node->ArgumentsList != nullptr)
-		VisitArgumentsList(node->ArgumentsList.get());
+	if (!(node->get_array_size() == nullptr))
+		node->get_array_size()->accept(*this);
 }
 
-void SyntaxVisitor::VisitMemberAccessExpression(MemberAccessExpressionSyntax* node)
+void SyntaxVisitor::visit_lambda_expression(const LambdaExpressionSyntax* node)
 {
 	if (node == nullptr)
 		return;
 
-	// ...
-	return;
-}
-
-void SyntaxVisitor::VisitInvocationExpression(InvokationExpressionSyntax* node)
-{
-	if (node == nullptr)
-		return;
+	if (!(node->get_parameters() == nullptr))
+		visit_parameters_list(node->get_parameters());
 
-	if (node->TypeArguments != nullptr)
-	{
-		for (const auto& typeArg : node->TypeArguments->Types)
-			VisitType(typeArg.get());
-	}
-
-	if (node->ArgumentsList != nullptr)
-		VisitArgumentsList(node->ArgumentsList.get());
+	if (!(node->get_body() == nullptr))
+		node->get_body()->accept(*this);
 }
 
-void SyntaxVisitor::VisitIndexatorExpression(IndexatorExpressionSyntax* node)
+void SyntaxVisitor::visit_parameter(const ParameterSyntax* node)
 {
 	if (node == nullptr)
 		return;
 
-	if (node->IndexatorList != nullptr)
-		VisitIndexatorList(node->IndexatorList.get());
+	if (!(node->get_type() == nullptr))
+		node->get_type()->accept(*this);
 }
 
-void SyntaxVisitor::VisitArgumentsList(ArgumentsListSyntax* node)
+void SyntaxVisitor::visit_parameters_list(const ParametersListSyntax* node)
 {
 	if (node == nullptr)
 		return;
 
-	for (const auto& argument : node->Arguments)
-		VisitArgument(argument.get());
+	for (ParameterSyntax* const& parameter : node->get_parameters())
+		visit_parameter(parameter);
 }
 
-void SyntaxVisitor::VisitIndexatorList(IndexatorListSyntax* node)
+void SyntaxVisitor::visit_argument(const ArgumentSyntax* node)
 {
 	if (node == nullptr)
 		return;
-
-	for (const auto& argument : node->Arguments)
-		VisitArgument(argument.get());
-}
 
-void SyntaxVisitor::VisitTypeParametersList(TypeParametersListSyntax* node)
-{
-	if (node == nullptr)
-		return;
-	
-	// ...
+	if (!(node->get_expression() == nullptr))
+		node->get_expression()->accept(*this);
 }
 
-void SyntaxVisitor::VisitTypeArgumentsList(TypeArgumentsListSyntax* node)
+void SyntaxVisitor::visit_arguments_list(const ArgumentsListSyntax* node)
 {
 	if (node == nullptr)
 		return;
 
-	for (const auto& type : node->Types)
-		VisitType(type.get());
+	for (ArgumentSyntax* const& argument : node->get_arguments())
+		visit_argument(argument);
 }
 
-void SyntaxVisitor::VisitArgument(ArgumentSyntax* node)
+void SyntaxVisitor::visit_type_arguments_list(const TypeArgumentsListSyntax* node)
 {
 	if (node == nullptr)
 		return;
-
-	if (node->Expression != nullptr)
-		VisitExpression(node->Expression.get());
-}
 
-void SyntaxVisitor::VisitParametersList(ParametersListSyntax* node)
-{
-	for (const auto& parameter : node->Parameters)
-		VisitParameter(parameter.get());
+	for (TypeSyntax* const& type : node->get_types())
+		type->accept(*this);
 }
 
-void SyntaxVisitor::VisitParameter(ParameterSyntax* node)
+void SyntaxVisitor::visit_type_parameter(const TypeParameterSyntax* node)
 {
 	if (node == nullptr)
 		return;
-
-	if (node->Type != nullptr)
-		VisitType(node->Type.get());
 }
 
-void SyntaxVisitor::VisitType(TypeSyntax* node)
+void SyntaxVisitor::visit_type_parameters_list(const TypeParametersListSyntax* node)
 {
 	if (node == nullptr)
 		return;
-
-	switch (node->Kind)
-	{
-		default:
-			throw std::runtime_error("unknown type syntax kind");
-
-		case SyntaxKind::PredefinedType:
-		{
-			PredefinedTypeSyntax* expression = static_cast<PredefinedTypeSyntax*>(node);
-			VisitPredefinedType(expression);
-			return;
-		}
-
-		case SyntaxKind::IdentifierNameType:
-		{
-			IdentifierNameTypeSyntax* expression = static_cast<IdentifierNameTypeSyntax*>(node);
-			VisitIdentifierNameType(expression);
-			return;
-		}
-
-		case SyntaxKind::QualifiedNameType:
-		{
-			QualifiedNameTypeSyntax* expression = static_cast<QualifiedNameTypeSyntax*>(node);
-			VisitQualifiedNameType(expression);
-			return;
-		}
-
-		case SyntaxKind::ArrayType:
-		{
-			ArrayTypeSyntax* expression = static_cast<ArrayTypeSyntax*>(node);
-			VisitArrayType(expression);
-			return;
-		}
 
-		case SyntaxKind::NullableType:
-		{
-			NullableTypeSyntax* expression = static_cast<NullableTypeSyntax*>(node);
-			VisitNullableType(expression);
-			return;
-		}
-
-		case SyntaxKind::GenericType:
-		{
-			GenericTypeSyntax* expression = static_cast<GenericTypeSyntax*>(node);
-			VisitGenericType(expression);
-			return;
-		}
-
-		case SyntaxKind::DelegateType:
-		{
-			DelegateTypeSyntax* expression = static_cast<DelegateTypeSyntax*>(node);
-			VisitDelegateType(expression);
-			return;
-		}
-	}
+	for (TypeParameterSyntax* const& parameter : node->get_parameters())
+		visit_type_parameter(parameter);
 }
 
-void SyntaxVisitor::VisitPredefinedType(PredefinedTypeSyntax* node)
+void SyntaxVisitor::visit_base_types_list(const BaseTypesListSyntax* node)
 {
 	if (node == nullptr)
 		return;
 
-	// ...
-	return;
+	for (TypeSyntax* const& type : node->get_types())
+		type->accept(*this);
 }
 
-void SyntaxVisitor::VisitIdentifierNameType(IdentifierNameTypeSyntax* node)
+void SyntaxVisitor::visit_where_clause(const WhereClauseSyntax* node)
 {
 	if (node == nullptr)
 		return;
 
-	// ...
-	return;
+	for (TypeSyntax* const& constraint : node->get_constraint_types())
+		constraint->accept(*this);
 }
 
-void SyntaxVisitor::VisitQualifiedNameType(QualifiedNameTypeSyntax* node)
+void SyntaxVisitor::visit_where_clauses_list(const WhereClausesListSyntax* node)
 {
 	if (node == nullptr)
 		return;
 
-	if (node->Left != nullptr)
-		VisitType(node->Left.get());
+	for (WhereClauseSyntax* const& clause : node->get_clauses())
+		visit_where_clause(clause);
 }
 
-void SyntaxVisitor::VisitArrayType(ArrayTypeSyntax* node)
+void SyntaxVisitor::visit_predefined_type(const PredefinedTypeSyntax* node)
 {
 	if (node == nullptr)
 		return;
-
-	if (node->UnderlayingType != nullptr)
-		VisitType(node->UnderlayingType.get());
 }
 
-void SyntaxVisitor::VisitNullableType(NullableTypeSyntax* node)
+void SyntaxVisitor::visit_identifier_name_type(const IdentifierNameTypeSyntax* node)
 {
 	if (node == nullptr)
 		return;
-
-	if (node->UnderlayingType != nullptr)
-		VisitType(node->UnderlayingType.get());
 }
 
-void SyntaxVisitor::VisitGenericType(GenericTypeSyntax* node)
+void SyntaxVisitor::visit_qualified_name_type(const QualifiedNameTypeSyntax* node)
 {
 	if (node == nullptr)
 		return;
-
-	if (node->UnderlayingType != nullptr)
-		VisitType(node->UnderlayingType.get());
 
-	if (node->Arguments != nullptr)
-		VisitTypeArgumentsList(node->Arguments.get());
+	if (!(node->get_left() == nullptr))
+		node->get_left()->accept(*this);
 }
 
-void SyntaxVisitor::VisitDelegateType(DelegateTypeSyntax* node)
+void SyntaxVisitor::visit_generic_type(const GenericTypeSyntax* node)
 {
-	if (node->ReturnType != nullptr)
-		VisitType(node->ReturnType.get());
-
-	if (node->Params != nullptr)
-		VisitParametersList(node->Params.get());
-}
-
-void SyntaxVisitor::VisitCastExpression(CastExpressionSyntax* node)
-{
 	if (node == nullptr)
 		return;
 
-	if (node->Expression != nullptr)
-		VisitExpression(node->Expression.get());
+	if (!(node->get_underlaying_type() == nullptr))
+		node->get_underlaying_type()->accept(*this);
 
-	if (node->TargetType != nullptr)
-		VisitType(node->TargetType.get());
+	if (!(node->get_type_arguments() == nullptr))
+		visit_type_arguments_list(node->get_type_arguments());
 }
 
-void SyntaxVisitor::VisitIsExpression(IsExpressionSyntax* node)
+void SyntaxVisitor::visit_array_type(const ArrayTypeSyntax* node)
 {
 	if (node == nullptr)
 		return;
-
-	if (node->Expression != nullptr)
-		VisitExpression(node->Expression.get());
 
-	if (node->TargetType != nullptr)
-		VisitType(node->TargetType.get());
+	if (!(node->get_underlaying_type() == nullptr))
+		node->get_underlaying_type()->accept(*this);
 }
 
-void SyntaxVisitor::VisitIsPattern(IsPatternSyntax* node)
+void SyntaxVisitor::visit_nullable_type(const NullableTypeSyntax* node)
 {
 	if (node == nullptr)
 		return;
 
-	if (node->TargetType != nullptr)
-		VisitType(node->TargetType.get());
+	if (!(node->get_underlaying_type() == nullptr))
+		node->get_underlaying_type()->accept(*this);
 }

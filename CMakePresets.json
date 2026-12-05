@@ -1,99 +1,58 @@
-﻿{
-  "version": 3,
+{
+  "version": 6,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 30,
+    "patch": 0
+  },
   "configurePresets": [
     {
-      "name": "windows-base",
-      "hidden": true,
+      "name": "x64-clang-debug",
+      "displayName": "x64 clang-cl Debug (AVX2, ThinLTO)",
+      "description": "Native x86-64 Windows Debug build. Run from a Visual Studio developer environment (or use build_optimized.bat).",
       "generator": "Ninja",
-      "binaryDir": "${sourceDir}/out/build/${presetName}",
-      "installDir": "${sourceDir}/out/install/${presetName}",
-      "cacheVariables": {
-        "CMAKE_C_COMPILER": "cl.exe",
-        "CMAKE_CXX_COMPILER": "cl.exe"
-      },
-      "condition": {
-        "type": "equals",
-        "lhs": "${hostSystemName}",
-        "rhs": "Windows"
-      }
-    },
-    {
-      "name": "x64-debug",
-      "displayName": "x64 Debug",
-      "inherits": "windows-base",
-      "architecture": {
-        "value": "x64",
-        "strategy": "external"
-      },
-      "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Debug"
-      }
-    },
-    {
-      "name": "x64-release",
-      "displayName": "x64 Release",
-      "inherits": "x64-debug",
-      "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Release"
-      }
-    },
-    {
-      "name": "x86-debug",
-      "displayName": "x86 Debug",
-      "inherits": "windows-base",
-      "architecture": {
-        "value": "x86",
-        "strategy": "external"
-      },
-      "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Debug"
-      }
-    },
-    {
-      "name": "x86-release",
-      "displayName": "x86 Release",
-      "inherits": "x86-debug",
-      "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Release"
-      }
-    },
-    {
-      "name": "linux-debug",
-      "displayName": "Linux (WSL) Debug",
-      "description": "Target WSL or Remote Linux",
-      "generator": "Ninja",
-      "binaryDir": "${sourceDir}/out/build/${presetName}",
-      "installDir": "${sourceDir}/out/install/${presetName}",
+      "binaryDir": "${sourceDir}/out/build/x64-clang-debug-optimized",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
-        "CMAKE_C_COMPILER": "gcc",
-        "CMAKE_CXX_COMPILER": "g++"
-      },
-      "vendor": {
-        "microsoft.com/VisualStudioRemoteSettings/CMake/1.0": {
-          "sourceDir": "$env{HOME}/.vs/$ms{projectDirName}"
-        }
+        "CMAKE_C_COMPILER": "clang-cl",
+        "CMAKE_CXX_COMPILER": "clang-cl",
+        "SHARD_ENABLE_AVX2": "ON",
+        "SHARD_ENABLE_LTO": "ON"
       }
     },
     {
-      "name": "macos-debug",
-      "displayName": "macOS Debug",
+      "name": "x64-clang-release",
+      "displayName": "x64 clang-cl Release (AVX2, ThinLTO)",
+      "description": "Native x86-64 Windows Release build. Run from a Visual Studio developer environment (or use build_optimized.bat).",
       "generator": "Ninja",
-      "binaryDir": "${sourceDir}/out/build/${presetName}",
-      "installDir": "${sourceDir}/out/install/${presetName}",
+      "binaryDir": "${sourceDir}/out/build/x64-clang-release-optimized",
       "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Debug"
-      },
-      "condition": {
-        "type": "equals",
-        "lhs": "${hostSystemName}",
-        "rhs": "Darwin"
-      },
-      "vendor": {
-        "microsoft.com/VisualStudioRemoteSettings/CMake/1.0": {
-          "sourceDir": "$env{HOME}/.vs/$ms{projectDirName}"
-        }
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_C_COMPILER": "clang-cl",
+        "CMAKE_CXX_COMPILER": "clang-cl",
+        "SHARD_ENABLE_AVX2": "ON",
+        "SHARD_ENABLE_LTO": "ON"
       }
+    },
+    {
+      "name": "x64-clang-pgo",
+      "displayName": "x64 clang-cl Release (PGO, AVX2, ThinLTO)",
+      "description": "Release build using the merged LLVM profile in out/perf/pgo.profdata. Generate it with out/perf/build_pgo_instr.bat + run_pgo_workload.sh.",
+      "inherits": "x64-clang-release",
+      "binaryDir": "${sourceDir}/out/build/x64-clang-pgo-optimized",
+      "cacheVariables": {
+        "SHARD_PGO_PROFILE": "${sourceDir}/out/perf/pgo.profdata"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "x64-clang-release",
+      "configurePreset": "x64-clang-release"
+    },
+    {
+      "name": "x64-clang-pgo",
+      "configurePreset": "x64-clang-pgo"
     }
   ]
 }

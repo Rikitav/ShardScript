@@ -1,5 +1,4 @@
 #pragma once
-#include <shard/ShardScriptAPI.hpp>
 
 namespace shard
 {
@@ -10,11 +9,9 @@ namespace shard
 		// Top-tier Units
 		CompilationUnit,
 		UsingDirective,
-		DllImportDirective,
+		NamespaceDirective,
 
 		// Types
-		NamespaceDeclaration,
-		ClassDeclaration,
 		StructDeclaration,
 		InterfaceDeclaration,
 		DelegateDeclaration,
@@ -23,7 +20,7 @@ namespace shard
 
 		// Members
 		FieldDeclaration,
-		MethodDeclaration,
+		FunctionDeclaration,
 		OperatorDeclaration,
 		ConstructorDeclaration,
 		PropertyDeclaration,
@@ -36,10 +33,13 @@ namespace shard
 		TypeParameter,
 		Argument,
 		ArgumentsList,
-		IndexatorList,
+		TypeArgumentsList,
+		TypeParametersList,
+		BaseTypesList,
 		StatementsBlock,
-		MethodBody,
+		ArrowClause,
 		WhereClause,
+		WhereClausesList,
 
 		// Statements
 		ExpressionStatement,
@@ -61,12 +61,15 @@ namespace shard
 		TryStatement,
 		CatchClause,
 		DeferStatement,
+		DeferBlock,
+		DeferVariable,
 		SwitchStatement,
 		SwitchCaseClause,
 
 		// Expressions
 		ObjectExpression,
 		LiteralExpression,
+		DefaultExpression,
 		BinaryExpression,
 		UnaryExpression,
 		TernaryExpression,
@@ -77,7 +80,6 @@ namespace shard
 		PostfixIfExpression,
 		CastExpression,
 		IsExpression,
-		IsPattern,
 
 		// Linked expressions
 		LinkedExpression,
@@ -87,9 +89,10 @@ namespace shard
 		IndexatorExpression,
 		LambdaExpression,
 		TypeExpression,
-		
+
 		// Attributes
 		Attribute,
+		AttributesList,
 
 		// Type identifiers
 		PredefinedType,

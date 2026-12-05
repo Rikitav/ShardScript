@@ -1,73 +1,45 @@
 #pragma once
-#include <shard/ShardScriptAPI.hpp>
+#include <shard/Definitions.hpp>
+
 #include <shard/parsing/SyntaxKind.hpp>
 
-#include <string>
+#include <gmt/Arena.hpp>
+#include <gmt/Containers.hpp>
+#include <gmt/Interner.hpp>
+
+#include <string_view>
 
 namespace shard
 {
-	enum class SymbolAccesibility
-	{
-		Private,
-		Public
-	};
-
-	enum class SymbolLinking
-	{
-		Static,
-		Instance
-	};
-
-	enum class SymbolAnalysisState
-	{
-		JustCreated,
-		Collected,
-		TypeResolved,
-		Verified,
-		Ready
-	};
-
 	class SHARD_API SyntaxSymbol
 	{
-		inline static int counter = 0;
+		SyntaxKind m_kind;
+		SyntaxSymbol* m_parent = nullptr;
+		gmt::StringReference m_name;
 
 	public:
-		const int DefinitionIndex;
-		const SyntaxKind Kind;
-		std::wstring Name;
-		std::wstring FullName;
-		SyntaxSymbol* Parent = nullptr;
+		SyntaxSymbol(std::wstring_view name, const SyntaxKind kind, SyntaxSymbol* parent);
+		SyntaxSymbol(gmt::StringReference name, const SyntaxKind kind, SyntaxSymbol* parent);
+		virtual ~SyntaxSymbol() = default;
 
-		SymbolAccesibility Accesibility = SymbolAccesibility::Private;
-		SymbolAnalysisState AnalysisState = SymbolAnalysisState::JustCreated;
+		SyntaxSymbol(const SyntaxSymbol& other) = delete;
+		SyntaxSymbol& operator=(const SyntaxSymbol& other) = delete;
 
-		inline bool IsReadyForRuntime() const
-		{
-			return AnalysisState == SymbolAnalysisState::Ready;
-		}
+		SyntaxSymbol(SyntaxSymbol&& other) = delete;
+		SyntaxSymbol& operator=(SyntaxSymbol&& other) = delete;
 
-		inline void AdvanceAnalysisState(SymbolAnalysisState target)
-		{
-			if (AnalysisState < target)
-				AnalysisState = target;
-		}
+		SyntaxKind get_kind() const;
 
-		inline SyntaxSymbol(const std::wstring& name, const SyntaxKind kind)
-			: DefinitionIndex(counter++), Name(name), FullName(name), Kind(kind) { }
+		std::wstring_view get_name() const;
+		gmt::StringReference get_name_reference() const;
+		void set_name(std::wstring_view name);
 
-		inline SyntaxSymbol(const SyntaxSymbol& other) = delete;
+		gmt::wstring get_full_name() const;
+		const SyntaxSymbol* get_parent() const;
 
-		inline virtual ~SyntaxSymbol() = default;
-		
-		virtual void OnSymbolDeclared(SyntaxSymbol* symbol) { }
-        virtual bool IsType() const { return false; }
-        virtual bool IsMember() const { return false; }
-        virtual bool IsMethod() const { return false; }
+		virtual void on_symbol_declared(SyntaxSymbol* symbol);
+		virtual bool is_type() const;
+		virtual bool is_member() const;
+		virtual bool is_method() const;
 	};
-
-	constexpr SymbolLinking LINK_STATIC = shard::SymbolLinking::Static;
-	constexpr SymbolLinking LINK_INSTANCE = shard::SymbolLinking::Instance;
-
-	constexpr shard::SymbolAccesibility ACS_PUBLIC = shard::SymbolAccesibility::Public;
-	constexpr shard::SymbolAccesibility ACS_PRIVATE = shard::SymbolAccesibility::Private;
 }

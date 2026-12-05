@@ -1,29 +1,31 @@
 #pragma once
-#include <shard/ShardScriptAPI.hpp>
-
+#include <shard/Definitions.hpp>
 #include <shard/lexical/SourceTextProvider.hpp>
-#include <shard/analysis/TextLocation.hpp>
+#include <shard/parsing/TextLocation.hpp>
+
+#include <gmt/Containers.hpp>
 
 #include <fstream>
 #include <filesystem>
 #include <string>
 
-#ifndef __EMSCRIPTEN__
 namespace shard
 {
 	class SHARD_API FileReader : public SourceTextProvider
 	{
-		std::wstring Filename;
-		std::wfstream InputStream;
+		std::filesystem::path m_filename;
+		// the whole source is decoded once; the previous wfstream performed a
+		// streambuf peek/get for every character the lexer consumed
+		gmt::wstring m_text;
+		std::size_t m_index = 0;
 
 	public:
-		FileReader(const std::string& fileName);
-		FileReader(const std::wstring& fileName);
+		FileReader(const gmt::string& fileName);
+		FileReader(const gmt::wstring& fileName);
 		virtual ~FileReader();
 
-		bool ReadNext(wchar_t& ch) override;
-		bool PeekNext(wchar_t& ch) override;
-		std::wstring& GetName() override;
+		bool read_next(wchar_t& ch) override;
+		bool peek_next(wchar_t& ch) override;
+		gmt::wstring get_name() override;
 	};
 }
-#endif // __EMSCRIPTEN__

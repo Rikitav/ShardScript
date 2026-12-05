@@ -1,212 +1,157 @@
 #include <shard/compilation/ByteCodeDecoder.hpp>
 #include <shard/compilation/OperationCode.hpp>
 
+#include <shard/parsing/SyntaxKind.hpp>
+#include <shard/semantic/SyntaxSymbol.hpp>
 #include <shard/semantic/symbols/ArrayTypeSymbol.hpp>
 #include <shard/semantic/symbols/ConstructorSymbol.hpp>
+#include <shard/semantic/symbols/DelegateTypeSymbol.hpp>
 #include <shard/semantic/symbols/FieldSymbol.hpp>
 #include <shard/semantic/symbols/MethodSymbol.hpp>
-#include <shard/semantic/symbols/TypeSymbol.hpp>
-#include <shard/semantic/symbols/DelegateTypeSymbol.hpp>
+#include <shard/semantic/symbols/StructSymbol.hpp>
 
-#include <stdexcept>
-#include <cstddef>
-#include <cstdint>
 #include <cstring>
-#include <vector>
+#include <stdexcept>
+
+#include <gmt/Allocator.hpp>
+#include <gmt/Arena.hpp>
+#include <gmt/Containers.hpp>
 
 using namespace shard;
 
-template <typename T>
-static bool ReadUnaligned(const std::vector<std::byte>& code, std::size_t& ip, T& value)
+namespace
 {
-    if (ip + sizeof(T) > code.size())
-        return false;
+	SyntaxSymbol* resolve_operand(std::size_t operand)
+	{
+		// operands are raw symbol pointers stored by the emitter; zero is null
+		return reinterpret_cast<SyntaxSymbol*>(operand);
+	}
 
-    std::memcpy(&value, &code[ip], sizeof(T));
-    ip += sizeof(T);
-    return true;
+	template <typename T>
+	T* resolve_as(std::size_t operand, SyntaxKind kind)
+	{
+		SyntaxSymbol* symbol = resolve_operand(operand);
+		if (symbol == nullptr)
+			return nullptr;
+
+		if (symbol->get_kind() != kind)
+			return nullptr;
+
+		return static_cast<T*>(symbol);
+	}
 }
 
-bool ByteCodeDecoder::IsEOF()
+ByteCodeDecoder::ByteCodeDecoder(
+	const gmt::vector<std::byte>& code
+) :
+	m_code(code),
+	m_base(0),
+	m_end(m_code.size()),
+	m_ip(0)
+{ }
+
+ByteCodeDecoder::ByteCodeDecoder(
+	const gmt::vector<std::byte>& code,
+	std::size_t start
+) :
+	m_code(code),
+	m_base(start),
+	m_end(m_code.size()),
+	m_ip(start)
 {
-    return _ip >= _code.size();
+	if (m_base > m_end)
+		throw std::out_of_range("ByteCodeDecoder: Method range out of code boundaries");
 }
 
-std::size_t ByteCodeDecoder::Index() const
+ByteCodeDecoder::ByteCodeDecoder(
+	const gmt::vector<std::byte>& code,
+	std::size_t start,
+	std::size_t length
+) :
+	m_code(code),
+	m_base(start),
+	m_end(start + length),
+	m_ip(start)
 {
-    return _ip;
+	if (m_end > m_code.size() || m_base > m_end)
+		throw std::out_of_range("ByteCodeDecoder: Method range out of code boundaries");
 }
 
-void ByteCodeDecoder::SetCursor(std::int64_t amount)
+std::size_t ByteCodeDecoder::index() const
 {
-    // lower bound check
-    if (amount < static_cast<std::int64_t>(0))
-        throw std::out_of_range("Tried to below code boundaries");
-
-    // upper bound check
-    if (amount > static_cast<std::int64_t>(_code.size()))
-        throw std::out_of_range("Tried to read out of code boundaries");
-
-    // seeking
-    _ip = amount;
+	return m_ip;
 }
 
-void ByteCodeDecoder::Return()
+void ByteCodeDecoder::skip_to_end()
 {
-    _ip = _code.size();
+	m_ip = m_end;
 }
 
-std::size_t ByteCodeDecoder::GetCursor() const
+std::size_t ByteCodeDecoder::peek_jump_at(std::size_t offset) const
 {
-    return _ip;
+	if (offset + sizeof(std::size_t) > m_code.size())
+		throw std::out_of_range("ByteCodeDecoder: Tried to read jump target out of code boundaries");
+
+	std::size_t value{};
+	std::memcpy(&value, &m_code[offset], sizeof(std::size_t));
+	return value;
 }
 
-std::size_t ByteCodeDecoder::PeekJumpAt(std::size_t offset) const
+SyntaxSymbol* ByteCodeDecoder::absorb_symbol()
 {
-    if (offset + sizeof(std::size_t) > _code.size())
-        throw std::out_of_range("Tried to read jump target out of code boundaries");
-
-    std::size_t value{};
-    std::memcpy(&value, &_code[offset], sizeof(std::size_t));
-    return value;
+	const std::size_t offset = absorb_value<std::size_t>();
+	return resolve_operand(offset);
 }
 
-OpCode ByteCodeDecoder::AbsorbOpCode()
+StructSymbol* ByteCodeDecoder::absorb_type_symbol()
 {
-    OpCode value{};
-    ReadUnaligned(_code, _ip, value);
-    return value;
+	const std::size_t offset = absorb_value<std::size_t>();
+
+	SyntaxSymbol* symbol = resolve_operand(offset);
+	if (symbol == nullptr)
+		return nullptr;
+
+	if (!symbol->is_type())
+		return nullptr;
+
+	return static_cast<StructSymbol*>(symbol);
 }
 
-bool ByteCodeDecoder::AbsorbBoolean()
+DelegateTypeSymbol* ByteCodeDecoder::absorb_delegate_type_symbol()
 {
-    bool value{};
-    ReadUnaligned(_code, _ip, value);
-    return value;
+	const std::size_t offset = absorb_value<std::size_t>();
+	return resolve_as<DelegateTypeSymbol>(offset, SyntaxKind::DelegateType);
 }
 
-std::int64_t ByteCodeDecoder::AbsorbInt64()
+FieldSymbol* ByteCodeDecoder::absorb_field_symbol()
 {
-    std::int64_t value{};
-    ReadUnaligned(_code, _ip, value);
-    return value;
+	const std::size_t offset = absorb_value<std::size_t>();
+	return resolve_as<FieldSymbol>(offset, SyntaxKind::FieldDeclaration);
 }
 
-std::intptr_t ByteCodeDecoder::AbsorbIntPtr()
+
+ArrayTypeSymbol* ByteCodeDecoder::absorb_array_symbol()
 {
-    std::intptr_t value{};
-    ReadUnaligned(_code, _ip, value);
-    return value;
+	const std::size_t offset = absorb_value<std::size_t>();
+	return resolve_as<ArrayTypeSymbol>(offset, SyntaxKind::ArrayType);
 }
 
-double ByteCodeDecoder::AbsorbDouble64()
+MethodSymbol* ByteCodeDecoder::absorb_method_symbol()
 {
-    double value{};
-    ReadUnaligned(_code, _ip, value);
-    return value;
+	const std::size_t offset = absorb_value<std::size_t>();
+
+	SyntaxSymbol* symbol = resolve_operand(offset);
+	if (symbol == nullptr)
+		return nullptr;
+
+	if (!symbol->is_method())
+		return nullptr;
+
+	return static_cast<MethodSymbol*>(symbol);
 }
 
-wchar_t ByteCodeDecoder::AbsorbChar16()
+ConstructorSymbol* ByteCodeDecoder::absorb_constructor_symbol()
 {
-    wchar_t value{};
-    ReadUnaligned(_code, _ip, value);
-    return value;
-}
-
-std::size_t ByteCodeDecoder::AbsorbString()
-{
-    std::size_t value{};
-    ReadUnaligned(_code, _ip, value);
-    return value;
-}
-
-std::uint8_t ByteCodeDecoder::AbsorbUInt8()
-{
-    std::uint8_t value{};
-    ReadUnaligned(_code, _ip, value);
-    return value;
-}
-
-std::uint16_t ByteCodeDecoder::AbsorbVariableSlot()
-{
-    std::uint16_t value{};
-    ReadUnaligned(_code, _ip, value);
-    return value;
-}
-
-std::uint16_t ByteCodeDecoder::AbsorbUInt16()
-{
-    std::uint16_t value{};
-    ReadUnaligned(_code, _ip, value);
-    return value;
-}
-
-std::uint32_t ByteCodeDecoder::AbsorbUInt32()
-{
-    std::uint32_t value{};
-    ReadUnaligned(_code, _ip, value);
-    return value;
-}
-
-std::size_t ByteCodeDecoder::AbsorbJump()
-{
-    std::size_t value{};
-    ReadUnaligned(_code, _ip, value);
-    return value;
-}
-
-TypeSymbol* ByteCodeDecoder::AbsorbTypeSymbol()
-{
-    TypeSymbol* value{};
-    ReadUnaligned(_code, _ip, value);
-    return value;
-}
-
-DelegateTypeSymbol* ByteCodeDecoder::AbsordDelegateTypeSymbol()
-{
-    DelegateTypeSymbol* value{};
-    ReadUnaligned(_code, _ip, value);
-    return value;
-}
-
-std::uint32_t ByteCodeDecoder::AbsorbFieldSlot()
-{
-    std::uint32_t value{};
-    ReadUnaligned(_code, _ip, value);
-    return value;
-}
-
-FieldSymbol* ByteCodeDecoder::AbsorbFieldSymbol()
-{
-    FieldSymbol* value{};
-    ReadUnaligned(_code, _ip, value);
-    return value;
-}
-
-ArrayTypeSymbol* ByteCodeDecoder::AbsorbArraySymbol()
-{
-    ArrayTypeSymbol* value{};
-    ReadUnaligned(_code, _ip, value);
-    return value;
-}
-
-MethodSymbol* ByteCodeDecoder::AbsorbMethodSymbol()
-{
-    MethodSymbol* value{};
-    ReadUnaligned(_code, _ip, value);
-    return value;
-}
-
-ConstructorSymbol* ByteCodeDecoder::AbsorbConstructorSymbol()
-{
-    ConstructorSymbol* value{};
-    ReadUnaligned(_code, _ip, value);
-    return value;
-}
-
-MethodSymbolDelegate ByteCodeDecoder::AbsorbFunctionPtr()
-{
-    MethodSymbolDelegate value{};
-    ReadUnaligned(_code, _ip, value);
-    return value;
+	const std::size_t offset = absorb_value<std::size_t>();
+	return resolve_as<ConstructorSymbol>(offset, SyntaxKind::ConstructorDeclaration);
 }

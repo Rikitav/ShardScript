@@ -1,30 +1,23 @@
 #pragma once
-#include <shard/ShardScriptAPI.hpp>
+#include <shard/Definitions.hpp>
+
+#include <shard/parsing/nodes/ExpressionSyntax.hpp>
 
 #include <shard/parsing/SyntaxKind.hpp>
 #include <shard/parsing/SyntaxNode.hpp>
 
-#include <shard/semantic/symbols/TypeSymbol.hpp>
+#include <gmt/Containers.hpp>
 
 #include <string>
 
 namespace shard
 {
-	class SHARD_API TypeSyntax : public SyntaxNode
+	class SHARD_API TypeSyntax : public ExpressionSyntax
 	{
 	public:
-		shard::TypeSymbol* Symbol = nullptr;
+		TypeSyntax(const SyntaxKind kind, SyntaxNode* parent);
+		virtual ~TypeSyntax() = default;
 
-		inline TypeSyntax(const SyntaxKind kind, SyntaxNode* parent)
-			: SyntaxNode(kind, parent) { }
-
-		inline TypeSyntax(const TypeSyntax& other) = delete;
-
-		inline virtual ~TypeSyntax() { }
-
-		inline virtual std::wstring ToString()
-		{
-			return L"<unknown>";
-		}
+		virtual gmt::wstring get_qualifier() const = 0;
 	};
 }

@@ -1,15 +1,55 @@
 #include <shard/semantic/symbols/NamespaceSymbol.hpp>
 
+#include <shard/semantic/SymbolTable.hpp>
+
+#include <optional>
+
 using namespace shard;
 
-void NamespaceSymbol::OnSymbolDeclared(SyntaxSymbol* symbol)
-{
-	if (symbol->IsType() || symbol->IsMember())
-	{
-		symbol->Parent = this;
-		symbol->FullName = FullName + L"." + symbol->Name;
+NamespaceSymbol::NamespaceSymbol(std::wstring_view name, NamespaceSymbol* parent)
+	: SyntaxSymbol(name, SyntaxKind::NamespaceDirective, parent) { }
 
-		Members.push_back(symbol);
-		Node->Members.push_back(symbol);
-	}
+NamespaceSymbol::NamespaceSymbol(gmt::StringReference name, NamespaceSymbol* parent)
+	: SyntaxSymbol(name, SyntaxKind::NamespaceDirective, parent) { }
+
+void NamespaceSymbol::on_symbol_declared(SyntaxSymbol* symbol)
+{
+	if (symbol->is_type() || symbol->is_member())
+		members.push_back(symbol);
+}
+
+const gmt::FlatMap<gmt::StringReference, NamespaceSymbol*>& NamespaceSymbol::get_children() const
+{
+	return m_children;
+}
+
+NamespaceSymbol* NamespaceSymbol::lookup(gmt::StringReference name) const
+{
+	NamespaceSymbol* const* child = m_children.find(name);
+	if (child == nullptr)
+		return nullptr;
+
+	return *child;
+}
+
+NamespaceSymbol* NamespaceSymbol::lookup(std::wstring_view name) const
+{
+	gmt::StringReference key = gmt::intern(name);
+	return lookup(key);
+}
+
+NamespaceSymbol* NamespaceSymbol::lookup_or_create(gmt::StringReference name, SymbolTable& table)
+{
+	if (NamespaceSymbol* const* existing = m_children.find(name))
+		return *existing;
+
+	NamespaceSymbol* child = table.emplace<NamespaceSymbol>(name, this);
+	m_children.try_emplace(name, child);
+	return child;
+}
+
+NamespaceSymbol* NamespaceSymbol::lookup_or_create(std::wstring_view name, SymbolTable& table)
+{
+	gmt::StringReference key = gmt::intern(name);
+	return lookup_or_create(key, table);
 }

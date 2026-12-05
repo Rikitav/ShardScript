@@ -1,0 +1,26 @@
+using stdio;
+using collections;
+using linq;
+
+// Every comparison and predicate below is a script lambda, so this measures the cost of
+// a managed call made from native code: linq's SortBy and List.FindAll drive a
+// DelegateRef.
+
+func Main() -> void
+{
+	list: List<int> = new List<int>();
+	i: int = 0;
+	while (i < 400)
+	{
+		list.Add(400 - i);
+		i = i + 1;
+	}
+
+	values: int[] = list.ToArray();
+	sorted: int[] = values.SortBy(|value: int| => value).Collect();
+	println(sorted[0]);
+	println(sorted[399]);
+
+	big: List<int> = list.FindAll(|value: int| => value >= 200);
+	println(big.Count);
+}

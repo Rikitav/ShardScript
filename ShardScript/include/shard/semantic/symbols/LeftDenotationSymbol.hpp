@@ -1,22 +1,31 @@
 #pragma once
-#include <shard/ShardScriptAPI.hpp>
+#include <shard/Definitions.hpp>
 
-#include <shard/semantic/symbols/TypeSymbol.hpp>
 #include <shard/parsing/SyntaxKind.hpp>
 #include <shard/semantic/SyntaxSymbol.hpp>
 
+#include <gmt/Arena.hpp>
+#include <gmt/Ref.hpp>
+
 namespace shard
 {
-    class SHARD_API LeftDenotationSymbol : public SyntaxSymbol
-    {
-    public:
-        const TypeSymbol* ExpectedType;
-        
-        inline LeftDenotationSymbol(const TypeSymbol* expectedType)
-            : SyntaxSymbol(L"", SyntaxKind::Argument), ExpectedType(expectedType) {}
+	class StructSymbol;
 
-        inline LeftDenotationSymbol(const LeftDenotationSymbol& other) = delete;
+	class SHARD_API LeftDenotationSymbol final : public SyntaxSymbol
+	{
+		StructSymbol* m_expectedType = nullptr;
 
-        inline virtual ~LeftDenotationSymbol() = default;
-    };
+	public:
+		LeftDenotationSymbol(StructSymbol* expected_type, SyntaxSymbol* parent);
+		virtual ~LeftDenotationSymbol() = default;
+
+		LeftDenotationSymbol(const LeftDenotationSymbol& other) = delete;
+		LeftDenotationSymbol& operator=(const LeftDenotationSymbol& other) = delete;
+
+		LeftDenotationSymbol(LeftDenotationSymbol&& other) = delete;
+		LeftDenotationSymbol& operator=(LeftDenotationSymbol&& other) = delete;
+
+		StructSymbol* get_expected_type() const;
+		void set_expected_type(StructSymbol* expected_type);
+	};
 }

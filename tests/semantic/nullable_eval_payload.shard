@@ -1,0 +1,20 @@
+using stdio;
+
+func Pick(value: int?) -> int?
+{
+    return value;
+}
+
+func Main() -> void
+{
+    a: int? = 5;
+    b: int? = Pick(a);
+    c: int? = Pick(b);
+    println(c ?? -1);
+    println(Pick(11) ?? -1);
+
+    if (c != null)
+    {
+        println(c);
+    }
+}

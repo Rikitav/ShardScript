@@ -1,17 +1,14 @@
 #include <shard/semantic/symbols/AccessorSymbol.hpp>
 
+#include <gmt/Interner.hpp>
+
 using namespace shard;
 
-void AccessorSymbol::OnSymbolDeclared(SyntaxSymbol* symbol)
+AccessorSymbol::AccessorSymbol(std::wstring_view name, SyntaxSymbol* parent)
+	: AccessorSymbol(gmt::intern(name), parent) { }
+
+AccessorSymbol::AccessorSymbol(gmt::StringReference name, SyntaxSymbol* parent)
+	: MethodSymbol(name, SyntaxKind::AccessorDeclaration, parent)
 {
-	switch (symbol->Kind)
-	{
-		case SyntaxKind::Parameter:
-		{
-			ParameterSymbol* param = static_cast<ParameterSymbol*>(symbol);
-			//param->Parent = this; // Accessors never own their propertys\indexers parameter symbols
-			Parameters.push_back(param);
-			break;
-		}
-	}
+	set_accesibility(ACS_PUBLIC);
 }

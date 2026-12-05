@@ -1,76 +1,62 @@
 #pragma once
-#include <shard/ShardScriptAPI.hpp>
-#include <shard/ShardScriptLIB.hpp>
+#include <shard/Definitions.hpp>
 #include <shard/ApplicationDomain.hpp>
 
-#include <shard/parsing/SyntaxTree.hpp>
-#include <shard/semantic/SemanticModel.hpp>
-#include <shard/analysis/DiagnosticsContext.hpp>
+#include <shard/compilation/VirtualProgramImage.hpp>
+
 #include <shard/lexical/SourceProvider.hpp>
-#include <shard/lexical/SourceTextProvider.hpp>
 
-#include <shard/parsing/SourceParser.hpp>
-#include <shard/semantic/SemanticAnalyzer.hpp>
-#include <shard/compilation/LayoutGenerator.hpp>
+#include <shard/parsing/Diagnostics.hpp>
+#include <shard/parsing/SyntaxTree.hpp>
 
-#include <utilities/LibraryLoader.hpp>
+#include <shard/pragmatic/PragmaticModel.hpp>
+
+#include <shard/semantic/SemanticModel.hpp>
+
+#include <gmt/Containers.hpp>
+#include <gmt/SharedLibrary.hpp>
 
 #include <filesystem>
 #include <memory>
+#include <string>
+#include <vector>
 
 namespace shard
 {
 	class SHARD_API CompilationContext
 	{
-		std::vector<utilities::SharedLibrary> Libraries;
-		std::vector<CompilationUnitSyntax*> PendingSources;
-
-		SyntaxTree Tree;
-		SemanticModel Model;
-		DiagnosticsContext Diagnostics;
-
-		SourceParser Parser;
-		SemanticAnalyzer Semanter;
-		LayoutGenerator Layouter;
-
-		bool PopExpressionStatement = true;
-		bool ReAnalyze = true;
+		gmt::shared_ptr<CompilationState> m_state;
+		gmt::vector<gmt::SharedLibrary>& m_libraries;
+		SyntaxTree& m_tree;
+		DiagnosticsContext& m_diagnostics;
+		SemanticModel& m_model;
+		PragmaticModel& m_pragmatic;
+		gmt::unique_ptr<VirtualProgramImage> m_image;
 
 	public:
-		bool SetEntryPoint = true;
-
 		CompilationContext();
 		~CompilationContext();
 
 		CompilationContext(const CompilationContext&) = delete;
 		CompilationContext& operator=(const CompilationContext&) = delete;
 
-		void SetPopExpressionStatement(bool pop)
-		{
-			PopExpressionStatement = pop;
-		}
+		void enrich_tree(SourceProvider& provider);
+		void parse_file(const std::filesystem::path path);
+		void parse_source(const gmt::wstring& name, const gmt::wstring& source);
 
-		SyntaxTree& GetSyntaxTree();
-		SemanticModel& GetSemanticModel();
-		const SemanticModel& GetSemanticModel() const;
-		DiagnosticsContext& GetDiagnosticsContext();
+		void add_lib(const std::filesystem::path& path);
+		void add_lib(LibraryHandle handle);
+		void add_lib(gmt::SharedLibrary library);
+		void add_libraries(const gmt::vector<std::filesystem::path>& paths);
 
-		SourceParser& GetParser();
-		SemanticAnalyzer& GetSemanticAnalyzer();
-		LayoutGenerator& GetLayoutGenerator();
+		bool analyze_tree();
+		bool emit_program();
+		gmt::unique_ptr<ApplicationDomain> compile();
 
-		void AddLib(const std::filesystem::path& path);
-		void AddLib(const LibraryHandle& handle);
-		void AddLibraries(const std::vector<std::filesystem::path>& paths);
-
-		void AddLib(utilities::SharedLibrary library);
-
-		void ProvideSource(shard::SourceTextProvider* source);
-
-		void EnrichTree(SourceProvider& sourceProvider, CompilationUnitOrigin origin);
-		void AnalyzeTree();
-		void MarkForReAnalyze() { ReAnalyze = true; }
-
-		std::unique_ptr<ApplicationDomain> Compile();
+		SyntaxTree& get_syntax_tree();
+		SemanticModel& get_semantic_model();
+		PragmaticModel& get_pragmatic_model();
+		DiagnosticsContext& get_diagnostics();
+		VirtualProgramImage& get_program();
 	};
 }

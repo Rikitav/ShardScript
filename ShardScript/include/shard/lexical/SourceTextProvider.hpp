@@ -1,5 +1,7 @@
 #pragma once
-#include <shard/ShardScriptAPI.hpp>
+#include <shard/Definitions.hpp>
+
+#include <gmt/Containers.hpp>
 
 #include <string>
 
@@ -10,8 +12,8 @@ namespace shard
 	public:
 		virtual ~SourceTextProvider() = default;
 
-		virtual bool ReadNext(wchar_t& ch) = 0;
-		virtual bool PeekNext(wchar_t& ch) = 0;
-		virtual std::wstring& GetName() = 0;
+		virtual bool read_next(wchar_t& ch) = 0;
+		virtual bool peek_next(wchar_t& ch) = 0;
+		virtual gmt::wstring get_name() = 0;
 	};
 }

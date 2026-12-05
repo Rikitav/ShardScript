@@ -1,27 +1,29 @@
 #pragma once
-#include <shard/ShardScriptAPI.hpp>
+#include <shard/Definitions.hpp>
 
-#include <shard/semantic/symbols/TypeSymbol.hpp>
 #include <shard/parsing/SyntaxKind.hpp>
+#include <shard/semantic/symbols/StructSymbol.hpp>
 
-#include <string>
+#include <string_view>
 
 namespace shard
 {
-	class SHARD_API EnumSymbol : public TypeSymbol
+	class SHARD_API EnumSymbol final : public StructSymbol
 	{
+		bool m_isFlags = false;
+
 	public:
-		bool IsFlags = false;
+		EnumSymbol(std::wstring_view name, SyntaxSymbol* parent);
+		EnumSymbol(gmt::StringReference name, SyntaxSymbol* parent);
+		virtual ~EnumSymbol() = default;
 
-		inline EnumSymbol(const std::wstring& name) : TypeSymbol(name, SyntaxKind::EnumDeclaration)
-		{
-			Inlining = TypeInlining::ByValue;
-			MemoryBytesSize = sizeof(std::int64_t);
-			LayoutingState = TypeLayoutingState::Visited;
-		}
+		EnumSymbol(const EnumSymbol& other) = delete;
+		EnumSymbol& operator=(const EnumSymbol& other) = delete;
 
-		inline EnumSymbol(const EnumSymbol& other) = delete;
+		EnumSymbol(EnumSymbol&& other) = delete;
+		EnumSymbol& operator=(EnumSymbol&& other) = delete;
 
-		inline virtual ~EnumSymbol() override = default;
+		bool get_is_flags() const;
+		void set_is_flags(bool is_flags);
 	};
 }

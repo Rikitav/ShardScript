@@ -1,21 +1,36 @@
 #pragma once
-#include <shard/ShardScriptAPI.hpp>
-#include <shard/parsing/nodes/CompilationUnitSyntax.hpp>
+#include <shard/Definitions.hpp>
+
+#include <gmt/Arena.hpp>
+#include <gmt/Containers.hpp>
+#include <gmt/Ref.hpp>
+#include <shard/parsing/nodes/TranslationUnitSyntax.hpp>
 
 #include <vector>
-#include <memory>
+#include <span>
 
 namespace shard
 {
-	class SHARD_API SyntaxTree
+	class SHARD_API SyntaxTree final
 	{
-	public:
-		std::vector<std::unique_ptr<shard::CompilationUnitSyntax>> CompilationUnits;
+		gmt::Arena m_arena;
+		gmt::vector<TranslationUnitSyntax*> m_units;
 
-		inline SyntaxTree() = default;
-		inline virtual ~SyntaxTree() = default;
+	public:
+		SyntaxTree() = default;
+		~SyntaxTree() = default;
 
 		SyntaxTree(const SyntaxTree&) = delete;
 		SyntaxTree& operator=(const SyntaxTree&) = delete;
+
+		SyntaxTree(SyntaxTree&&) = delete;
+		SyntaxTree& operator=(SyntaxTree&&) = delete;
+
+		inline gmt::Arena& get_arena() { return m_arena; }
+		inline const gmt::Arena& get_arena() const { return m_arena; }
+
+		std::span<TranslationUnitSyntax* const> get_units() const;
+
+		void add_unit(TranslationUnitSyntax* unit);
 	};
 }

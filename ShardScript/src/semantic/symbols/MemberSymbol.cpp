@@ -2,17 +2,33 @@
 
 using namespace shard;
 
-void MemberSymbol::OnSymbolDeclared(SyntaxSymbol* symbol)
+MemberSymbol::MemberSymbol(std::wstring_view name, const SyntaxKind kind, SyntaxSymbol* parent)
+	: SyntaxSymbol(name, kind, parent) { }
+
+MemberSymbol::MemberSymbol(gmt::StringReference name, const SyntaxKind kind, SyntaxSymbol* parent)
+	: SyntaxSymbol(name, kind, parent) { }
+
+SymbolLinking MemberSymbol::get_linking() const
 {
-	
+	return m_linking;
 }
 
-bool MemberSymbol::IsType() const
+void MemberSymbol::set_linking(SymbolLinking linking)
 {
-	return false;
+	m_linking = linking;
 }
 
-bool MemberSymbol::IsMember() const
+SymbolAccesibility MemberSymbol::get_accesibility() const
+{
+	return m_accesibility;
+}
+
+void MemberSymbol::set_accesibility(SymbolAccesibility accesibility)
+{
+	m_accesibility = accesibility;
+}
+
+bool MemberSymbol::is_member() const
 {
 	return true;
 }

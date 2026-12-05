@@ -1,95 +1,55 @@
 #pragma once
-#include <shard/ShardScriptAPI.hpp>
-#include <shard/ApplicationDomain.hpp>
+#include <shard/Definitions.hpp>
 
-#include <shard/runtime/ObjectInstance.hpp>
-
-#include <uv.h>
-
-#include <vector>
-#include <algorithm>
+#include <cstdint>
 
 namespace shard
 {
-    // ------------------------------------------------------------------------
-    // Async state constants
-    // ------------------------------------------------------------------------
-    enum class AsyncState : std::int64_t
-    {
-        PENDING,
-        COMPLETED,
-        FAULTED,
-    };
+	/// <summary>
+	/// The loop's private state, defined in the implementation file. It is named here rather than
+	/// nested so the class body can keep its members private from the first line.
+	/// </summary>
+	struct EventLoopImpl;
 
-    // ------------------------------------------------------------------------
-    // Helper state passed through a libuv handle's data pointer.
-    // ------------------------------------------------------------------------
-    struct DelayState
-    {
-        ApplicationDomain* Domain;
-        ObjectInstance Task; // identity stored through the uv handle data pointer
-        FieldSymbol* StateField;
-        FieldSymbol* ContinuationField;
-        MethodSymbol* MoveNextMethod;
-    };
+	/// <summary>
+	/// The single-threaded libuv loop the VM owns. This header deliberately stays free of uv.h:
+	/// libuv is an implementation detail of the core library, never part of its public surface.
+	/// </summary>
+	class SHARD_API EventLoop
+	{
+		// ---- fields ------------------------------------------------------------
 
-    /// <summary>
-    /// Single-threaded cooperative event loop backed by libuv.
-    /// Owned by ApplicationDomain and shared by all VMs in that domain.
-    /// </summary>
-    class SHARD_API EventLoop
-    {
-        uv_loop_t m_loop;
-        std::vector<ObjectInstance> m_rootedTasks;
+		EventLoopImpl* m_impl = nullptr;
 
-    public:
-        EventLoop();
-        ~EventLoop();
+	public:
+		// ---- types -------------------------------------------------------------
 
-        EventLoop(const EventLoop&) = delete;
-        EventLoop& operator=(const EventLoop&) = delete;
+		using TimerCallback = void(*)(void* context);
 
-        EventLoop(EventLoop&&) = delete;
-        EventLoop& operator=(EventLoop&&) = delete;
+		// ---- ctors -------------------------------------------------------------
 
-        [[nodiscard]] uv_loop_t* GetLoop() noexcept;
+		EventLoop();
+		~EventLoop();
 
-        /// <summary>
-        /// Run the loop until there are no pending async operations.
-        /// </summary>
-        void Run();
+		EventLoop(const EventLoop&) = delete;
+		EventLoop& operator=(const EventLoop&) = delete;
 
-        /// <summary>
-        /// Run the loop for a single iteration.
-        /// </summary>
-        void RunOnce();
+		// ---- methods -----------------------------------------------------------
 
-        /// <summary>
-        /// Stop the loop as soon as possible.
-        /// </summary>
-        void Stop();
+		/// <summary>
+		/// Runs one loop iteration; <paramref name="block"/> waits for the next event when the
+		/// loop has active handles.
+		/// </summary>
+		bool run_once(bool block);
+		bool is_alive() const;
+		void stop();
+		void* get_native_loop() const;
 
-        [[nodiscard]] bool IsAlive() const;
-
-        /// <summary>
-        /// Keep a Task / state-machine object alive while it is suspended in libuv.
-        /// </summary>
-        void RootTask(ObjectInstance task);
-
-        /// <summary>
-        /// Release the strong reference acquired by RootTask.
-        /// </summary>
-        void UnrootTask(ObjectInstance task);
-
-        [[nodiscard]] const std::vector<ObjectInstance>& GetRootedTasks() const noexcept { return m_rootedTasks; }
-
-        /// <summary>
-        /// Returns true when the loop has no pending work and all rooted tasks are complete.
-        /// </summary>
-        [[nodiscard]] bool IsEmptyOrAllTasksCompleted() const;
-    };
-
-    AsyncState GetTaskState(ObjectInstance task, FieldSymbol* stateField);
-    void SetTaskState(ObjectInstance task, FieldSymbol* stateField, AsyncState state, GarbageCollector& gc);
-    void ResumeContinuation(ObjectInstance task, FieldSymbol* continuationField, MethodSymbol* moveNextMethod, ApplicationDomain& domain);
+		/// <summary>
+		/// Schedules a one-shot timer. The callback runs on the loop thread and must not execute
+		/// managed code; <paramref name="cancel"/> runs instead when the timer is closed before it
+		/// fires.
+		/// </summary>
+		void schedule_timer(std::uint64_t milliseconds, TimerCallback callback, void* context, TimerCallback cancel = nullptr);
+	};
 }

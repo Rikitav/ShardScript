@@ -1,35 +1,47 @@
 #pragma once
-#include <shard/ShardScriptAPI.hpp>
-
-#include <shard/parsing/nodes/ExpressionSyntax.hpp>
-#include <shard/semantic/symbols/TypeSymbol.hpp>
-#include <shard/semantic/symbols/MemberSymbol.hpp>
+#include <shard/Definitions.hpp>
 
 #include <shard/parsing/SyntaxKind.hpp>
-#include <shard/semantic/SyntaxSymbol.hpp>
+#include <shard/semantic/symbols/MemberSymbol.hpp>
 
-#include <string>
+#include <gmt/Arena.hpp>
+#include <gmt/Ref.hpp>
+
 #include <cstdint>
-#include <limits>
+#include <string_view>
 
 namespace shard
 {
-    class SHARD_API FieldSymbol : public MemberSymbol
-    {
-    public:
-        ExpressionSyntax* DefaultValueExpression = nullptr;
-        std::size_t MemoryBytesOffset = 0;
-        std::uint32_t SlotIndex = std::numeric_limits<std::uint32_t>::max();
-        TypeSymbol* ReturnType = nullptr;
+	class StructSymbol;
 
-        bool IsEnumValue = false;
-        std::int64_t EnumValue = 0;
+	class SHARD_API FieldSymbol final : public MemberSymbol
+	{
+		StructSymbol* m_returnType = nullptr;
+		bool m_isEnumValue = false;
+		bool m_isWeak = false;
+		std::int64_t m_enumValue = 0;
 
-        inline FieldSymbol(const std::wstring& name)
-            : MemberSymbol(name, SyntaxKind::FieldDeclaration) { }
+	public:
+		FieldSymbol(std::wstring_view name, SyntaxSymbol* parent);
+		FieldSymbol(gmt::StringReference name, SyntaxSymbol* parent);
+		virtual ~FieldSymbol() = default;
 
-        inline FieldSymbol(const FieldSymbol& other) = delete;
+		FieldSymbol(const FieldSymbol& other) = delete;
+		FieldSymbol& operator=(const FieldSymbol& other) = delete;
 
-        inline virtual ~FieldSymbol() = default;
-    };
+		FieldSymbol(FieldSymbol&& other) = delete;
+		FieldSymbol& operator=(FieldSymbol&& other) = delete;
+
+		StructSymbol* get_return_type() const;
+		void set_return_type(StructSymbol* return_type);
+
+		bool get_is_enum_value() const;
+		void set_is_enum_value(bool is_enum_value);
+
+		bool get_is_weak() const;
+		void set_is_weak(bool isWeak);
+
+		std::int64_t get_enum_value() const;
+		void set_enum_value(std::int64_t enum_value);
+	};
 }

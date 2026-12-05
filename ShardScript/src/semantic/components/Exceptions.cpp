@@ -1,139 +1,151 @@
-#include <shard/semantic/TypeLayout.hpp>
 #include <shard/semantic/SymbolTable.hpp>
-#include <shard/semantic/SymbolFactory.hpp>
-#include <shard/semantic/SymbolBuilder.hpp>
 
+#include <shard/semantic/symbols/AccessorSymbol.hpp>
 #include <shard/semantic/symbols/FieldSymbol.hpp>
+#include <shard/semantic/symbols/ParameterSymbol.hpp>
+#include <shard/semantic/symbols/PropertySymbol.hpp>
 
-#include <shard/runtime/MethodCallState.hpp>
-#include <shard/runtime/ObjectInstance.hpp>
+#include <shard/LibraryMetadata.hpp>
+#include <shard/semantic/SemanticModel.hpp>
+#include <shard/libframework/FuncCallState.hpp>
 #include <shard/runtime/VirtualMachine.hpp>
 
 using namespace shard;
 
 namespace
 {
-	static inline void inherit_size(FieldSymbol* field)
+	static void read_reference_field(FuncCallState& context, StandardTypes fieldSlot)
 	{
-		TypeSymbol* parent = static_cast<TypeSymbol*>(field->Parent);
-		if (field->SlotIndex == std::numeric_limits<std::uint32_t>::max())
-			field->SlotIndex = parent->NextSlotIndex++;
+		SymbolTable& table = context.get_vm().get_model().get_table();
+		FieldSymbol* field = static_cast<FieldSymbol*>(table.get_standard_type(fieldSlot));
 
-		parent->MemoryBytesSize = AlignUp(parent->MemoryBytesSize, GetTypeAlignment(field->ReturnType));
-		field->MemoryBytesOffset = parent->MemoryBytesSize;
-		parent->MemoryBytesSize += field->ReturnType->GetInlineSize();
+		// get_field returns a view onto the slot storage; reference payloads
+		// are pointers and must be dereferenced before boxing the result
+		ObjectInstance slot = context.get_argument(0).get_field(field);
+		context.set_return(ObjectInstance(slot.get_shape(), slot.as_pointer()));
+	}
+
+	static void write_reference_field(FuncCallState& context, StandardTypes fieldSlot)
+	{
+		SymbolTable& table = context.get_vm().get_model().get_table();
+		FieldSymbol* field = static_cast<FieldSymbol*>(table.get_standard_type(fieldSlot));
+		context.get_argument(0).set_field(field, context.get_argument(1));
+	}
+
+	static void runtime_exception_message_get(FuncCallState& context)
+	{
+		read_reference_field(context, StandardTypes::RuntimeException_MessageField);
+	}
+
+	static void runtime_exception_stack_trace_get(FuncCallState& context)
+	{
+		read_reference_field(context, StandardTypes::RuntimeException_StackTraceField);
+	}
+
+	static void runtime_exception_stack_trace_set(FuncCallState& context)
+	{
+		write_reference_field(context, StandardTypes::RuntimeException_StackTraceField);
+	}
+
+	static void undefined_behaviour_message_get(FuncCallState& context)
+	{
+		read_reference_field(context, StandardTypes::UndefinedBehaviour_MessageField);
+	}
+
+	static void undefined_behaviour_stack_trace_get(FuncCallState& context)
+	{
+		read_reference_field(context, StandardTypes::UndefinedBehaviour_StackTraceField);
+	}
+
+	static void undefined_behaviour_stack_trace_set(FuncCallState& context)
+	{
+		write_reference_field(context, StandardTypes::UndefinedBehaviour_StackTraceField);
+	}
+
+	static FieldSymbol* make_backing_field(SymbolTable& table, StructSymbol* owner, const wchar_t* name)
+	{
+		FieldSymbol* field = table.emplace<FieldSymbol>(name, owner);
+		field->set_return_type(table.get_string_primitive());
+		field->set_accesibility(ACS_PRIVATE);
+		field->set_linking(LINK_INSTANCE);
+
+		owner->fields.push_back(field);
+		return field;
+	}
+
+	static void make_throwable_property(SymbolTable& table, StructSymbol* owner, const wchar_t* name, FuncHandler getterCallback, FuncHandler setterCallback = nullptr)
+	{
+		PropertySymbol* property = table.emplace<PropertySymbol>(name, SyntaxKind::PropertyDeclaration, owner);
+		property->set_return_type(table.get_string_primitive());
+		property->set_accesibility(ACS_PUBLIC);
+		property->set_linking(LINK_INSTANCE);
+
+		AccessorSymbol* getter = table.emplace<AccessorSymbol>(L"get", property);
+		getter->set_return_type(table.get_string_primitive());
+		getter->set_linking(LINK_INSTANCE);
+		getter->set_accesibility(ACS_PUBLIC);
+		getter->set_calling_convention(CallingConvention::NativeSync);
+		getter->set_function_pointer(reinterpret_cast<void*>(getterCallback));
+		getter->set_effects_computed(true);
+
+		property->set_getter(getter);
+
+		if (setterCallback != nullptr)
+		{
+			AccessorSymbol* setter = table.emplace<AccessorSymbol>(L"set", property);
+			setter->set_return_type(table.get_void_primitive());
+			setter->set_linking(LINK_INSTANCE);
+			setter->set_accesibility(ACS_PUBLIC);
+			setter->set_calling_convention(CallingConvention::NativeSync);
+			setter->set_function_pointer(reinterpret_cast<void*>(setterCallback));
+			setter->set_effects_computed(true);
+
+			ParameterSymbol* value = table.emplace<ParameterSymbol>(L"value", setter);
+			value->set_type(table.get_string_primitive());
+			setter->on_symbol_declared(value);
+
+			property->set_setter(setter);
+		}
+
+		owner->properties.push_back(property);
 	}
 }
 
-static void runtime_capture_stack_trace(const CallState& context)
+void SymbolTable::resolve_exceptions()
 {
-	std::wstring trace = context.Runtimer.GetStackTrace();
-	context.PlaceReturned(context.Collector.FromString(trace));
-	return;
-}
+	StructSymbol* throwable = static_cast<StructSymbol*>(get_standard_type(StandardTypes::IThrowable));
 
-void SymbolTable::ResolveExceptions(SymbolTable* table)
-{
-	static bool resolved = false;
-	if (resolved)
-		return;
-
-	SymbolFactory factory(table);
-
-	// Runtime class with capture_stack_trace
+	// RuntimeException
 	{
-		SymbolBuilder<ClassSymbol> builder = SymbolBuilder<ClassSymbol>(table, L"runtime", SymbolTable::Global::Namespace);
-		SymbolTable::StandardTypes::Runtime = builder
-			.DeclareGlobal();
+		StructSymbol* exception = m_arena.emplace_obj<StructSymbol>(L"RuntimeException", SyntaxKind::StructDeclaration, m_rootNamespace);
+		exception->interfaces.push_back(throwable);
 
-		SymbolTable::StandardTypes::RuntimeCaptureStackTrace = builder.AddMethod(L"capture_stack_trace", SymbolTable::Primitives::String, LINK_STATIC)
-			.SetCallback(&runtime_capture_stack_trace);
+		FieldSymbol* messageField = make_backing_field(*this, exception, L"_message");
+		FieldSymbol* stackTraceField = make_backing_field(*this, exception, L"_stackTrace");
+
+		make_throwable_property(*this, exception, L"message", &runtime_exception_message_get);
+		make_throwable_property(*this, exception, L"stack_trace", &runtime_exception_stack_trace_get, &runtime_exception_stack_trace_set);
+
+		m_rootNamespace->members.push_back(exception);
+		set_standard_type(StandardTypes::RuntimeException, exception);
+		set_standard_type(StandardTypes::RuntimeException_MessageField, messageField);
+		set_standard_type(StandardTypes::RuntimeException_StackTraceField, stackTraceField);
 	}
 
-	// RuntimeException class
+	// UndefinedBehaviour — the managed face of native contract violations
 	{
-		SymbolBuilder<ClassSymbol> builder = SymbolBuilder<ClassSymbol>(table, L"RuntimeException", SymbolTable::Global::Namespace);
-		SymbolTable::StandardTypes::RuntimeException = builder
-			.Implements(TRAIT_THROWABLE)
-			.DeclareGlobal();
+		StructSymbol* undefined = m_arena.emplace_obj<StructSymbol>(L"UndefinedBehaviour", SyntaxKind::StructDeclaration, m_rootNamespace);
+		undefined->interfaces.push_back(throwable);
 
-		builder
-			.AddInit();
+		FieldSymbol* messageField = make_backing_field(*this, undefined, L"_message");
+		FieldSymbol* stackTraceField = make_backing_field(*this, undefined, L"_stackTrace");
 
-		SymbolBuilder<PropertySymbol> messageProp = builder.AddProperty(L"message", SymbolTable::Primitives::String, LINK_INSTANCE);
-		SymbolTable::StandardTypes::RuntimeExceptionMessageField = messageProp
-			.AddBackingField();
+		make_throwable_property(*this, undefined, L"message", &undefined_behaviour_message_get);
+		make_throwable_property(*this, undefined, L"stack_trace", &undefined_behaviour_stack_trace_get, &undefined_behaviour_stack_trace_set);
 
-		messageProp.AddGetter()
-			.IsImplementationOf(TRAIT_THROWABLE_getMessage)
-			.SetCallback([](const CallState& context) {
-				ObjectInstance value = context.Args[0].GetField(SymbolTable::StandardTypes::RuntimeExceptionMessageField->SlotIndex);
-				context.PlaceReturned(value);
-				return;
-			});
-
-		SymbolBuilder<PropertySymbol> stackTraceProp = builder.AddProperty(L"stack_trace", SymbolTable::Primitives::String, LINK_INSTANCE);
-		SymbolTable::StandardTypes::RuntimeExceptionStackTraceField = stackTraceProp
-			.AddBackingField();
-
-		stackTraceProp.AddGetter()
-			.IsImplementationOf(TRAIT_THROWABLE_getStackTrace)
-			.SetCallback([](const CallState& context) {
-				ObjectInstance value = context.Args[0].GetField(SymbolTable::StandardTypes::RuntimeExceptionStackTraceField->SlotIndex);
-				context.PlaceReturned(value);
-				return;
-			});
-
-		// RuntimeException is created implicitly and does not go through normal
-		// layout generation; lay it out manually so the runtime can instantiate it.
-		inherit_size(SymbolTable::StandardTypes::RuntimeExceptionMessageField);
-		inherit_size(SymbolTable::StandardTypes::RuntimeExceptionStackTraceField);
-
-		SymbolTable::StandardTypes::RuntimeException->AnalysisState = SymbolAnalysisState::Ready;
-		SymbolTable::StandardTypes::RuntimeException->LayoutingState = TypeLayoutingState::Visited;
+		m_rootNamespace->members.push_back(undefined);
+		set_standard_type(StandardTypes::UndefinedBehaviour, undefined);
+		set_standard_type(StandardTypes::UndefinedBehaviour_MessageField, messageField);
+		set_standard_type(StandardTypes::UndefinedBehaviour_StackTraceField, stackTraceField);
 	}
-
-	// UndefinedBehaviour class — the managed face of native contract violations
-	// from foreign code (see undefined_behaviour in RuntimeException.hpp).
-	{
-		SymbolBuilder<ClassSymbol> builder = SymbolBuilder<ClassSymbol>(table, L"UndefinedBehaviour", SymbolTable::Global::Namespace);
-		SymbolTable::StandardTypes::UndefinedBehaviour = builder
-			.Implements(TRAIT_THROWABLE)
-			.DeclareGlobal();
-
-		builder
-			.AddInit();
-
-		SymbolBuilder<PropertySymbol> messageProp = builder.AddProperty(L"message", SymbolTable::Primitives::String, LINK_INSTANCE);
-		SymbolTable::StandardTypes::UndefinedBehaviourMessageField = messageProp
-			.AddBackingField();
-
-		messageProp.AddGetter()
-			.IsImplementationOf(TRAIT_THROWABLE_getMessage)
-			.SetCallback([](const CallState& context) {
-				ObjectInstance value = context.Args[0].GetField(SymbolTable::StandardTypes::UndefinedBehaviourMessageField->SlotIndex);
-				context.PlaceReturned(value);
-				return;
-			});
-
-		SymbolBuilder<PropertySymbol> stackTraceProp = builder.AddProperty(L"stack_trace", SymbolTable::Primitives::String, LINK_INSTANCE);
-		SymbolTable::StandardTypes::UndefinedBehaviourStackTraceField = stackTraceProp
-			.AddBackingField();
-
-		stackTraceProp.AddGetter()
-			.IsImplementationOf(TRAIT_THROWABLE_getStackTrace)
-			.SetCallback([](const CallState& context) {
-				ObjectInstance value = context.Args[0].GetField(SymbolTable::StandardTypes::UndefinedBehaviourStackTraceField->SlotIndex);
-				context.PlaceReturned(value);
-				return;
-			});
-
-		inherit_size(SymbolTable::StandardTypes::UndefinedBehaviourMessageField);
-		inherit_size(SymbolTable::StandardTypes::UndefinedBehaviourStackTraceField);
-
-		SymbolTable::StandardTypes::UndefinedBehaviour->AnalysisState = SymbolAnalysisState::Ready;
-		SymbolTable::StandardTypes::UndefinedBehaviour->LayoutingState = TypeLayoutingState::Visited;
-	}
-
-	resolved = true;
 }

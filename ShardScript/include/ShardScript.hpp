@@ -2,13 +2,6 @@
 #ifndef _SHARDSCRIPT_
 #define _SHARDSCRIPT_
 
-#ifdef _WINDOWS_
-  #ifndef _SHARDSCRIPT_EMMITED_WINDOWS_ERROR
-    #define _TERMINALITY_EMMITED_WINDOWS_ERROR
-    #error Never include Windows.h before ShardScript.hpp
-  #endif // #ifndef _SHARDSCRIPT_EMMITED_WINDOWS_ERROR
-#endif // #ifdef _WINDOWS_
-
 /*
 *                                  .:::::::.
 *                              .:::-+-:::-+-:::.
@@ -45,186 +38,198 @@
 *                                  ........
 */
 
+#ifdef _WINDOWS_
+	#error Never include Windows.h before ShardScript.hpp
+#else
+
+// --- GMT (general memory toolkit) ---
+#include <gmt/Alignment.hpp>
+#include <gmt/Allocator.hpp>
+#include <gmt/Containers.hpp>
+#include <gmt/Ref.hpp>
+#include <gmt/Span.hpp>
+#include <gmt/Arena.hpp>
+#include <gmt/FlatMap.hpp>
+#include <gmt/InlineVector.hpp>
+#include <gmt/Interner.hpp>
+#include <gmt/Strings.hpp>
+#include <gmt/Concat.hpp>
+#include <gmt/SharedLibrary.hpp>
+
 // --- Core / Platform ---
-#include <shard/ShardScriptAPI.hpp>
-#include <utilities/Strings.hpp>
+#include <shard/Definitions.hpp>
+#include <shard/LibraryMetadata.hpp>
 
-// --- Syntax / Foundation ---
-#include <shard/lexical/TokenType.hpp>
-#include <shard/parsing/SyntaxKind.hpp>
-#include <shard/parsing/SyntaxNode.hpp>
-#include <shard/parsing/SyntaxToken.hpp>
-
-// --- Compilation Analysis ---
-#include <shard/analysis/TextLocation.hpp>
-#include <shard/analysis/DiagnosticSeverity.hpp>
-#include <shard/analysis/Diagnostic.hpp>
-#include <shard/analysis/DiagnosticsContext.hpp>
-
-// --- Semantic / Parsing Infrastructure ---
-#include <shard/semantic/NamespaceTree.hpp>
-#include <shard/semantic/SemanticScope.hpp>
-#include <shard/semantic/SymbolTable.hpp>
-#include <shard/semantic/SemanticModel.hpp>
-#include <shard/semantic/SyntaxSymbol.hpp>
-#include <shard/semantic/SymbolBuilder.hpp>
-#include <shard/semantic/SemanticAnalyzer.hpp>
-
-// --- Syntax / Symbols ---
-#include <shard/semantic/symbols/MemberSymbol.hpp>
-#include <shard/semantic/symbols/TypeSymbol.hpp>
-#include <shard/semantic/symbols/NamespaceSymbol.hpp>
-#include <shard/semantic/symbols/ParameterSymbol.hpp>
-#include <shard/semantic/symbols/MethodSymbol.hpp>
-#include <shard/semantic/symbols/FieldSymbol.hpp>
-#include <shard/semantic/symbols/DelegateTypeSymbol.hpp>
-#include <shard/semantic/symbols/AccessorSymbol.hpp>
-#include <shard/semantic/symbols/PropertySymbol.hpp>
-#include <shard/semantic/symbols/IndexatorSymbol.hpp>
-#include <shard/semantic/symbols/ArrayTypeSymbol.hpp>
-#include <shard/semantic/symbols/ConstructorSymbol.hpp>
-#include <shard/semantic/symbols/VariableSymbol.hpp>
-#include <shard/semantic/symbols/TypeParameterSymbol.hpp>
-#include <shard/semantic/symbols/GenericTypeSymbol.hpp>
-#include <shard/semantic/symbols/StructSymbol.hpp>
-#include <shard/semantic/symbols/ClassSymbol.hpp>
-#include <shard/semantic/symbols/LeftDenotationSymbol.hpp>
-#include <shard/semantic/symbols/LiteralSymbol.hpp>
-#include <shard/semantic/symbols/CompilationUnit.hpp>
-
-// --- Syntax / Nodes ---
-#include <shard/parsing/nodes/TypeSyntax.hpp>
-#include <shard/parsing/nodes/TypeParametersListSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/ExpressionSyntax.hpp>
-#include <shard/parsing/nodes/BodyDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/StatementSyntax.hpp>
-#include <shard/parsing/nodes/StatementsBlockSyntax.hpp>
-#include <shard/parsing/nodes/ParametersListSyntax.hpp>
-#include <shard/parsing/nodes/ArgumentsListSyntax.hpp>
-#include <shard/parsing/nodes/TypeArgumentsListSyntax.hpp>
-#include <shard/parsing/nodes/TypeDeclarationSyntax.hpp>
-
-// --- Syntax / Directives ---
-#include <shard/parsing/nodes/Directives/UsingDirectiveSyntax.hpp>
-
-// --- Syntax / Compilation Unit ---
-#include <shard/parsing/nodes/CompilationUnitSyntax.hpp>
-
-// --- Syntax / Statements ---
-#include <shard/parsing/nodes/Statements/ConditionalClauseSyntax.hpp>
-#include <shard/parsing/nodes/Statements/ExpressionStatementSyntax.hpp>
-#include <shard/parsing/nodes/Statements/VariableStatementSyntax.hpp>
-#include <shard/parsing/nodes/Statements/DeferStatementSyntax.hpp>
-#include <shard/parsing/nodes/Statements/ReturnStatementSyntax.hpp>
-#include <shard/parsing/nodes/Statements/BreakStatementSyntax.hpp>
-#include <shard/parsing/nodes/Statements/ContinueStatementSyntax.hpp>
-#include <shard/parsing/nodes/Statements/ThrowStatementSyntax.hpp>
-#include <shard/parsing/nodes/Statements/TryStatementSyntax.hpp>
-
-// --- Syntax / Loops ---
-#include <shard/parsing/nodes/Loops/ForStatementSyntax.hpp>
-#include <shard/parsing/nodes/Loops/ForEachStatementSyntax.hpp>
-#include <shard/parsing/nodes/Loops/WhileStatementSyntax.hpp>
-#include <shard/parsing/nodes/Loops/UntilStatementSyntax.hpp>
-
-// --- Syntax / Member Declarations ---
-#include <shard/parsing/nodes/MemberDeclarations/ConstructorDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/AccessorDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/IndexatorDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/MethodDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/DelegateDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/InterfaceDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/FieldDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/ClassDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/NamespaceDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/StructDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/PropertyDeclarationSyntax.hpp>
-
-// --- Syntax / Expressions ---
-#include <shard/parsing/nodes/Expressions/LinkedExpressionSyntax.hpp>
-#include <shard/parsing/nodes/Expressions/ObjectExpressionSyntax.hpp>
-#include <shard/parsing/nodes/Expressions/CollectionExpressionSyntax.hpp>
-#include <shard/parsing/nodes/Expressions/RangeExpressionSyntax.hpp>
-#include <shard/parsing/nodes/Expressions/LambdaExpressionSyntax.hpp>
-#include <shard/parsing/nodes/Expressions/TernaryExpressionSyntax.hpp>
-#include <shard/parsing/nodes/Expressions/IfExpressionSyntax.hpp>
-#include <shard/parsing/nodes/Expressions/SwitchExpressionSyntax.hpp>
-#include <shard/parsing/nodes/Expressions/LiteralExpressionSyntax.hpp>
-#include <shard/parsing/nodes/Expressions/UnaryExpressionSyntax.hpp>
-#include <shard/parsing/nodes/Expressions/AwaitExpressionSyntax.hpp>
-#include <shard/parsing/nodes/Expressions/BinaryExpressionSyntax.hpp>
-
-// --- Syntax / Types ---
-#include <shard/parsing/nodes/Types/DelegateTypeSyntax.hpp>
-#include <shard/parsing/nodes/Types/GenericTypeSyntax.hpp>
-#include <shard/parsing/nodes/Types/NullableTypeSyntax.hpp>
-#include <shard/parsing/nodes/Types/ArrayTypeSyntax.hpp>
-#include <shard/parsing/nodes/Types/PredefinedTypeSyntax.hpp>
-#include <shard/parsing/nodes/Types/IdentifierNameTypeSyntax.hpp>
-
-// --- Attributes ---
-#include <shard/parsing/nodes/AttributeSyntax.hpp>
-
-// --- Syntax / Utilities ---
-#include <shard/semantic/SymbolFactory.hpp>
-
-// --- Lexical / Reading ---
+// --- Lexical ---
 #include <shard/lexical/SourceProvider.hpp>
 #include <shard/lexical/SourceTextProvider.hpp>
-#include <shard/lexical/LexicalAnalyzer.hpp>
-#include <shard/lexical/LexicalBuffer.hpp>
-#include <shard/lexical/FileReader.hpp>
 #include <shard/lexical/StringStreamReader.hpp>
+#include <shard/lexical/FileReader.hpp>
+#include <shard/lexical/LexicalBuffer.hpp>
+#include <shard/lexical/SyntaxFacts.hpp>
+#include <shard/lexical/LexicalAnalyzer.hpp>
 
 // --- Parsing ---
+#include <shard/parsing/TokenType.hpp>
+#include <shard/parsing/SyntaxKind.hpp>
+#include <shard/parsing/TextLocation.hpp>
+#include <shard/parsing/SyntaxToken.hpp>
+#include <shard/parsing/SyntaxNode.hpp>
+#include <shard/parsing/Diagnostics.hpp>
+#include <shard/parsing/SemanticVersion.hpp>
+#include <shard/parsing/nodes/ExpressionSyntax.hpp>
+#include <shard/parsing/nodes/StatementSyntax.hpp>
+#include <shard/parsing/nodes/TypeSyntax.hpp>
+#include <shard/parsing/nodes/BlockSyntax.hpp>
+#include <shard/parsing/nodes/blocks/ArrowClauseSyntax.hpp>
+#include <shard/parsing/nodes/blocks/StatementsBlockSyntax.hpp>
+#include <shard/parsing/nodes/directives/NamespaceDirectiveSyntax.hpp>
+#include <shard/parsing/nodes/directives/UsingDirectiveSyntax.hpp>
+#include <shard/parsing/nodes/expressions/AwaitExpressionSyntax.hpp>
+#include <shard/parsing/nodes/expressions/BinaryExpressionSyntax.hpp>
+#include <shard/parsing/nodes/expressions/CastExpressionSyntax.hpp>
+#include <shard/parsing/nodes/expressions/CollectionExpressionSyntax.hpp>
+#include <shard/parsing/nodes/expressions/IfExpressionSyntax.hpp>
+#include <shard/parsing/nodes/expressions/IsExpressionSyntax.hpp>
+#include <shard/parsing/nodes/expressions/LiteralExpressionsSyntax.hpp>
+#include <shard/parsing/nodes/expressions/MemberAccessExpressionSyntax.hpp>
+#include <shard/parsing/nodes/expressions/RangeExpressionSyntax.hpp>
+#include <shard/parsing/nodes/expressions/UnaryExpressionSyntax.hpp>
+#include <shard/parsing/nodes/lists/ArgumentsListSyntax.hpp>
+#include <shard/parsing/nodes/expressions/IndexatorExpressionSyntax.hpp>
+#include <shard/parsing/nodes/expressions/ObjectExpressionSyntax.hpp>
+#include <shard/parsing/nodes/lists/AttributesListSyntax.hpp>
+#include <shard/parsing/nodes/lists/BaseTypesListSyntax.hpp>
+#include <shard/parsing/nodes/lists/ParametersListSyntax.hpp>
+#include <shard/parsing/nodes/expressions/LambdaExpressionSyntax.hpp>
+#include <shard/parsing/nodes/lists/TypeArgumentsListSyntax.hpp>
+#include <shard/parsing/nodes/expressions/InvokationExpressionSyntax.hpp>
+#include <shard/parsing/nodes/lists/TypeParametersListSyntax.hpp>
+#include <shard/parsing/nodes/lists/WhereClausesListSyntax.hpp>
+#include <shard/parsing/nodes/MemberDeclarationSyntax.hpp>
+#include <shard/parsing/nodes/TypeDeclarationSyntax.hpp>
+#include <shard/parsing/nodes/TranslationUnitSyntax.hpp>
+#include <shard/parsing/nodes/loops/ForInStatementSyntax.hpp>
+#include <shard/parsing/nodes/loops/UntilStatementSyntax.hpp>
+#include <shard/parsing/nodes/loops/WhileStatementSyntax.hpp>
+#include <shard/parsing/nodes/members/AccessorDeclarationSyntax.hpp>
+#include <shard/parsing/nodes/members/ConstructorDeclarationSyntax.hpp>
+#include <shard/parsing/nodes/members/DelegateDeclarationSyntax.hpp>
+#include <shard/parsing/nodes/members/EnumFieldDeclarationSyntax.hpp>
+#include <shard/parsing/nodes/members/EnumDeclarationSyntax.hpp>
+#include <shard/parsing/nodes/members/FieldDeclarationSyntax.hpp>
+#include <shard/parsing/nodes/members/FunctionDeclarationSyntax.hpp>
+#include <shard/parsing/nodes/members/IndexatorDeclarationSyntax.hpp>
+#include <shard/parsing/nodes/members/InterfaceDeclarationSyntax.hpp>
+#include <shard/parsing/nodes/members/OperatorDeclarationSyntax.hpp>
+#include <shard/parsing/nodes/members/PropertyDeclarationSyntax.hpp>
+#include <shard/parsing/nodes/members/StructDeclarationSyntax.hpp>
+#include <shard/parsing/nodes/statements/BreakStatementSyntax.hpp>
+#include <shard/parsing/nodes/statements/CatchClauseSyntax.hpp>
+#include <shard/parsing/nodes/statements/ConditionalClauseBaseSyntax.hpp>
+#include <shard/parsing/nodes/statements/ConditionalClauseSyntax.hpp>
+#include <shard/parsing/nodes/statements/ContinueStatementSyntax.hpp>
+#include <shard/parsing/nodes/statements/DeferBlockSyntax.hpp>
+#include <shard/parsing/nodes/statements/DeferStatementSyntax.hpp>
+#include <shard/parsing/nodes/statements/ElseStatementSyntax.hpp>
+#include <shard/parsing/nodes/statements/ExpressionStatementSyntax.hpp>
+#include <shard/parsing/nodes/statements/IfStatementSyntax.hpp>
+#include <shard/parsing/nodes/statements/ReturnStatementSyntax.hpp>
+#include <shard/parsing/nodes/statements/ThrowStatementSyntax.hpp>
+#include <shard/parsing/nodes/statements/TryStatementSyntax.hpp>
+#include <shard/parsing/nodes/statements/UnlessStatementSyntax.hpp>
+#include <shard/parsing/nodes/statements/VariableStatementSyntax.hpp>
+#include <shard/parsing/nodes/statements/DeferVariableSyntax.hpp>
+#include <shard/parsing/nodes/types/ArrayTypeSyntax.hpp>
+#include <shard/parsing/nodes/types/GenericTypeSyntax.hpp>
+#include <shard/parsing/nodes/types/IdentifierNameTypeSyntax.hpp>
+#include <shard/parsing/nodes/types/NullableTypeSyntax.hpp>
+#include <shard/parsing/nodes/types/PredefinedTypeSyntax.hpp>
+#include <shard/parsing/nodes/types/QualifiedNameTypeSyntax.hpp>
 #include <shard/parsing/SyntaxTree.hpp>
-#include <shard/parsing/MemberDeclarationInfo.hpp>
-#include <shard/parsing/SyntaxFacts.hpp>
+#include <shard/parsing/SyntaxVisitor.hpp>
 #include <shard/parsing/SourceParser.hpp>
 
-// --- Semantic Visitors ---
-#include <shard/semantic/ScopeVisitor.hpp>
+// --- Semantic ---
+#include <shard/semantic/SyntaxSymbol.hpp>
+#include <shard/semantic/StandardTypes.hpp>
+#include <shard/semantic/symbols/MemberSymbol.hpp>
+#include <shard/semantic/symbols/NamespaceSymbol.hpp>
+#include <shard/semantic/symbols/StructSymbol.hpp>
+#include <shard/semantic/symbols/InterfaceSymbol.hpp>
+#include <shard/semantic/symbols/EnumSymbol.hpp>
+#include <shard/semantic/symbols/FieldSymbol.hpp>
+#include <shard/semantic/symbols/PropertySymbol.hpp>
+#include <shard/semantic/symbols/IndexatorSymbol.hpp>
+#include <shard/semantic/symbols/ParameterSymbol.hpp>
+#include <shard/semantic/symbols/TypeParameterSymbol.hpp>
+#include <shard/semantic/symbols/VariableSymbol.hpp>
+#include <shard/semantic/symbols/GenericTypeSymbol.hpp>
+#include <shard/semantic/symbols/ArrayTypeSymbol.hpp>
+#include <shard/semantic/symbols/NullableTypeSymbol.hpp>
+#include <shard/semantic/symbols/DelegateTypeSymbol.hpp>
+#include <shard/semantic/symbols/LeftDenotationSymbol.hpp>
+#include <shard/semantic/symbols/LiteralSymbol.hpp>
+#include <shard/semantic/SymbolInterner.hpp>
+#include <shard/semantic/SemanticScope.hpp>
+#include <shard/semantic/MethodEffectSummary.hpp>
+#include <shard/semantic/symbols/MethodSymbol.hpp>
+#include <shard/semantic/symbols/ConstructorSymbol.hpp>
+#include <shard/semantic/symbols/OperatorSymbol.hpp>
+#include <shard/semantic/symbols/AccessorSymbol.hpp>
+#include <shard/semantic/symbols/GenericMethodSymbol.hpp>
+#include <shard/semantic/SymbolTable.hpp>
+#include <shard/semantic/SemanticModel.hpp>
+#include <shard/semantic/SemanticVisitor.hpp>
+#include <shard/semantic/SymbolFactory.hpp>
+#include <shard/semantic/SymbolBuilder.hpp>
 #include <shard/semantic/DeclarationCollector.hpp>
-#include <shard/semantic/ExpressionBinder.hpp>
 #include <shard/semantic/TypeBinder.hpp>
+#include <shard/semantic/ExpressionBinder.hpp>
+#include <shard/semantic/ControlFlowAnalyzer.hpp>
+#include <shard/semantic/SemanticAnalyzer.hpp>
+
+// --- Pragmatic ---
+#include <shard/pragmatic/PlacementVerdict.hpp>
+#include <shard/pragmatic/SinkSet.hpp>
+#include <shard/pragmatic/SinkSummary.hpp>
+#include <shard/pragmatic/TypeShape.hpp>
+#include <shard/pragmatic/TypeShapeCache.hpp>
+#include <shard/pragmatic/FrameLayout.hpp>
+#include <shard/pragmatic/PragmaticModel.hpp>
+#include <shard/pragmatic/SinkAnalyzer.hpp>
+#include <shard/pragmatic/PlacementAnalyzer.hpp>
+#include <shard/pragmatic/LayoutGenerator.hpp>
+#include <shard/pragmatic/PragmaticAnalyzer.hpp>
 
 // --- Compilation ---
-#include <shard/compilation/LayoutGenerator.hpp>
-#include <shard/compilation/ProgramVirtualImage.hpp>
 #include <shard/compilation/OperationCode.hpp>
-#include <shard/compilation/ByteCodeDecoder.hpp>
+#include <shard/compilation/VirtualProgramImage.hpp>
 #include <shard/compilation/ByteCodeEncoder.hpp>
-#include <shard/compilation/AbstractEmiter.hpp>
+#include <shard/compilation/ByteCodeDecoder.hpp>
+#include <shard/compilation/ByteCodeEmitter.hpp>
 #include <shard/compilation/ProgramDisassembler.hpp>
 
 // --- Runtime ---
-#include <shard/runtime/TypeShape.hpp>
-#include <shard/runtime/TypeShapeCache.hpp>
 #include <shard/runtime/ObjectInstance.hpp>
-#include <shard/runtime/GarbageCollector.hpp>
+#include <shard/runtime/PrimitiveMath.hpp>
 #include <shard/runtime/CallStackFrame.hpp>
-#include <shard/runtime/PrimitiveMathModule.hpp>
+#include <shard/runtime/GarbageCollector.hpp>
+#include <shard/runtime/AsyncRuntime.hpp>
 #include <shard/runtime/VirtualMachine.hpp>
-#include <shard/runtime/ConsoleHelper.hpp>
-#include <shard/runtime/MethodCallState.hpp>
-#include <shard/runtime/RuntimeException.hpp>
 
-// --- Runtime / Adapters ---
-#include <shard/runtime/adapters/EnumerableAdapter.hpp>
+// --- Library Framework ---
+#include <shard/libframework/NativeHandlers.hpp>
+#include <shard/libframework/FuncCallState.hpp>
+#include <shard/libframework/AsyncFuncCallState.hpp>
+#include <shard/libframework/NativeWrapper.hpp>
+#include <shard/libframework/AsyncMutex.hpp>
+#include <shard/libframework/adapters/EnumerableAdapter.hpp>
 
-// transitivelly includes Windows.h
-#ifndef SHARDSCRIPT_NO_WINDOWS
-#include <shard/runtime/EventLoop.hpp>
-#include <shard/runtime/NativeAsync.hpp> 
-#endif
-
-// --- Application / Context ---
+// --- Driving ---
+#include <shard/CompilationState.hpp>
 #include <shard/ApplicationDomain.hpp>
 #include <shard/CompilationContext.hpp>
-#include <shard/ShardScriptLIB.hpp>
 
-// --- Public C/C++ API ---
-//#include <shard/ShardScriptExtern.hpp>
-
+#endif // _WINDOWS_
 #endif // _SHARDSCRIPT_

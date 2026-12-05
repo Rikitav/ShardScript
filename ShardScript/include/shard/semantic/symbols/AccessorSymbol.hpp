@@ -1,32 +1,24 @@
 #pragma once
-#include <string>
-
-#include <shard/ShardScriptAPI.hpp>
+#include <shard/Definitions.hpp>
 
 #include <shard/parsing/SyntaxKind.hpp>
-#include <shard/semantic/SyntaxSymbol.hpp>
 #include <shard/semantic/symbols/MethodSymbol.hpp>
+
+#include <string_view>
 
 namespace shard
 {
-    class SHARD_API AccessorSymbol : public MethodSymbol
-    {
-    public:
-        inline AccessorSymbol(std::wstring name) : MethodSymbol(name, SyntaxKind::AccessorDeclaration)
-        {
-            Accesibility = SymbolAccesibility::Public;
-        }
+	class SHARD_API AccessorSymbol final : public MethodSymbol
+	{
+	public:
+		AccessorSymbol(std::wstring_view name, SyntaxSymbol* parent);
+		AccessorSymbol(gmt::StringReference name, SyntaxSymbol* parent);
+		virtual ~AccessorSymbol() = default;
 
-        inline AccessorSymbol(std::wstring name, MethodSymbolDelegate delegate) : MethodSymbol(name, SyntaxKind::AccessorDeclaration)
-        {
-            FunctionPointer = delegate;
-            HandleType = MethodHandleType::External;
-            Accesibility = SymbolAccesibility::Public;
-        }
+		AccessorSymbol(const AccessorSymbol& other) = delete;
+		AccessorSymbol& operator=(const AccessorSymbol& other) = delete;
 
-        inline AccessorSymbol(const AccessorSymbol& other) = delete;
-        inline virtual ~AccessorSymbol() = default;
-
-        void OnSymbolDeclared(SyntaxSymbol* symbol) override;
-    };
+		AccessorSymbol(AccessorSymbol&& other) = delete;
+		AccessorSymbol& operator=(AccessorSymbol&& other) = delete;
+	};
 }

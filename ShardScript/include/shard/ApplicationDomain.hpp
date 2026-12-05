@@ -1,38 +1,28 @@
 #pragma once
-#include <shard/compilation/ProgramVirtualImage.hpp>
-#include <shard/runtime/GarbageCollector.hpp>
+#include <shard/Definitions.hpp>
+#include <gmt/Containers.hpp>
+#include <shard/CompilationState.hpp>
+#include <shard/compilation/VirtualProgramImage.hpp>
 #include <shard/runtime/VirtualMachine.hpp>
-
-#include <memory>
-#include <string>
-#include <vector>
 
 namespace shard
 {
-	class EventLoop;
-
 	class SHARD_API ApplicationDomain
 	{
-		std::unique_ptr<ProgramVirtualImage> virtualProgram;
-		GarbageCollector garbageCollector;
-		std::unique_ptr<EventLoop> eventLoop;
-		VirtualMachine virtualMachine;
-		std::vector<std::wstring> scriptArguments;
+		gmt::shared_ptr<CompilationState> m_state;
+		gmt::unique_ptr<VirtualProgramImage> m_program;
+		VirtualMachine m_machine;
 
 	public:
-		ApplicationDomain(std::unique_ptr<ProgramVirtualImage> program);
+		ApplicationDomain(gmt::unique_ptr<VirtualProgramImage> program, gmt::shared_ptr<CompilationState> state);
 		~ApplicationDomain();
 
 		ApplicationDomain(const ApplicationDomain&) = delete;
 		ApplicationDomain& operator=(const ApplicationDomain&) = delete;
 
-		ProgramVirtualImage& GetProgram();
-		EventLoop& GetEventLoop();
-		GarbageCollector& GetGarbageCollector();
-		VirtualMachine& GetVirtualMachine();
-
-		inline void SetScriptArguments(const std::vector<std::wstring>& args) { scriptArguments = args; }
-		inline void SetScriptArguments(std::vector<std::wstring>&& args) { scriptArguments = std::move(args); }
-		inline const std::vector<std::wstring>& GetScriptArguments() const { return scriptArguments; }
+		VirtualProgramImage& get_program() const;
+		SemanticModel& get_semantic_model() const;
+		PragmaticModel& get_pragmatic_model() const;
+		VirtualMachine& get_virtual_machine();
 	};
 }

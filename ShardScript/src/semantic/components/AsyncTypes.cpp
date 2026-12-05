@@ -1,603 +1,204 @@
 #include <shard/semantic/SymbolTable.hpp>
+
 #include <shard/semantic/SymbolBuilder.hpp>
-#include <shard/semantic/SymbolFactory.hpp>
-#include <shard/semantic/TypeLayout.hpp>
-
+#include <shard/semantic/symbols/DelegateTypeSymbol.hpp>
 #include <shard/semantic/symbols/FieldSymbol.hpp>
-#include <shard/semantic/symbols/TypeSymbol.hpp>
+#include <shard/semantic/symbols/GenericTypeSymbol.hpp>
+#include <shard/semantic/symbols/MethodSymbol.hpp>
+#include <shard/semantic/symbols/PropertySymbol.hpp>
+#include <shard/semantic/symbols/StructSymbol.hpp>
+#include <shard/semantic/symbols/TypeParameterSymbol.hpp>
 
-#include <shard/runtime/GarbageCollector.hpp>
-#include <shard/runtime/TypeShape.hpp>
+#include <shard/libframework/FuncCallState.hpp>
 #include <shard/runtime/ObjectInstance.hpp>
+#include <shard/runtime/AsyncRuntime.hpp>
 #include <shard/runtime/VirtualMachine.hpp>
-#include <shard/runtime/MethodCallState.hpp>
-#include <shard/runtime/EventLoop.hpp>
-#include <shard/runtime/NativeAsync.hpp>
 
-#include <cstdint>
-#include <unordered_map>
-#include <vector>
-#include <string>
-#include <optional>
+#include <span>
 
 using namespace shard;
 
 namespace
 {
-	static inline void inherit_size(FieldSymbol* field)
+	ObjectInstance task_state_of(FuncCallState& state, ObjectInstance source, StandardTypes stateFieldSlot)
 	{
-		TypeSymbol* parent = static_cast<TypeSymbol*>(field->Parent);
-		if (field->SlotIndex == std::numeric_limits<std::uint32_t>::max())
-			field->SlotIndex = parent->NextSlotIndex++;
+		SymbolTable& table = state.get_vm().get_model().get_table();
+		FieldSymbol* stateField = static_cast<FieldSymbol*>(table.get_standard_type(stateFieldSlot));
 
-		parent->MemoryBytesSize = AlignUp(parent->MemoryBytesSize, GetTypeAlignment(field->ReturnType));
-		field->MemoryBytesOffset = parent->MemoryBytesSize;
-		parent->MemoryBytesSize += field->ReturnType->GetInlineSize();
+		// the field stores a reference; dereference the slot payload
+		ObjectInstance slot = source.get_field(stateField);
+		return ObjectInstance(slot.get_shape(), slot.as_pointer());
+	}
+
+	void task_completion_source_ctor(FuncCallState& state)
+	{
+		ObjectInstance self = state.get_argument(0);
+		SymbolTable& table = state.get_vm().get_model().get_table();
+		FieldSymbol* stateField = static_cast<FieldSymbol*>(table.get_standard_type(StandardTypes::TaskCompletionSource_StateField));
+
+		ObjectInstance slot = self.get_field(stateField);
+		ObjectInstance taskState = state.get_vm().get_collector().allocate_instance(slot.get_shape());
+		self.set_field(stateField, taskState);
+	}
+
+	void task_completion_source_set_result(FuncCallState& state)
+	{
+		ObjectInstance self = state.get_argument(0);
+		ObjectInstance value = state.get_argument(1);
+		state.get_vm().get_async().complete_state(task_state_of(state, self, StandardTypes::TaskCompletionSource_StateField), value);
+	}
+
+	void task_completion_source_set_exception(FuncCallState& state)
+	{
+		ObjectInstance self = state.get_argument(0);
+		ObjectInstance exception = state.get_argument(1);
+		state.get_vm().get_async().fail_state(task_state_of(state, self, StandardTypes::TaskCompletionSource_StateField), exception);
+	}
+
+	void task_completion_source_task_get(FuncCallState& state)
+	{
+		ObjectInstance self = state.get_argument(0);
+		ObjectInstance taskState = task_state_of(state, self, StandardTypes::TaskCompletionSource_StateField);
+		state.set_return(state.get_vm().get_async().create_wrapper(taskState));
+	}
+
+	void task_delay(FuncCallState& state)
+	{
+		state.set_return(state.get_vm().get_async().delay(state.get_integer_argument(0)));
+	}
+
+	void task_continue_with(FuncCallState& state)
+	{
+		ObjectInstance self = state.get_argument(0);
+		ObjectInstance continuation = state.get_argument(1);
+		state.set_return(state.get_vm().get_async().continue_with(self, continuation));
 	}
 }
 
-// ------------------------------------------------------------------------
-// Internal native continuation used by NativeAsync Await helpers
-// ------------------------------------------------------------------------
-static void shard_async_NativeContinuation_MoveNext(const CallState& context) noexcept
+void SymbolTable::resolve_async_types()
 {
-	shard::detail::InvokeNativeContinuationCallback(context.Args[0]);
-	return;
-}
+	StructSymbol* voidType = m_void;
+	StructSymbol* integerType = m_integer;
+	StructSymbol* throwableType = static_cast<StructSymbol*>(get_standard_type(StandardTypes::IThrowable));
 
-// ------------------------------------------------------------------------
-// Task (non-generic)
-// ------------------------------------------------------------------------
-static void shard_async_Task_MoveNext(const CallState& context) noexcept
-{
-	ObjectInstance task = context.Args[0];
-	ResumeContinuation(task, CLASS_TASK_ContinuationField, TRAIT_ASYNCSTATE_MoveNext, context.Domain);
-	return;
-}
-
-static void shard_async_Task_IsCompleted_get(const CallState& context) noexcept
-{
-	ObjectInstance task = context.Args[0];
-	AsyncState state = GetTaskState(task, CLASS_TASK_StateField);
-	context.ReturnBoolean(state != AsyncState::PENDING);
-	return;
-}
-
-static void shard_async_Task_GetResult(const CallState& context) noexcept
-{
-	ObjectInstance task = context.Args[0];
-	if (GetTaskState(task, CLASS_TASK_StateField) == AsyncState::FAULTED)
-	{
-		ObjectInstance exceptionValue = task.GetField(CLASS_TASK_ExceptionField->SlotIndex);
-		ObjectInstance exception = exceptionValue;
-		if (!exception.IsNullInstance())
-		{
-			if (context.Frame != nullptr)
-			{
-				exception.IncrementReference();
-				context.Frame->InterruptionReason = FrameInterruptionReason::ExceptionRaised;
-				context.Frame->CurrentException = exception;
-				return;
-			}
-		}
-	}
-
-	// Non-generic Task has no result.
-	context.PlaceReturned(ObjectInstance());
-	return;
-}
-
-static void shard_async_Task_OnCompleted(const CallState& context) noexcept
-{
-	ObjectInstance task = context.Args[0];
-	ObjectInstance continuation = context.Args[1];
-
-	task.SetField(CLASS_TASK_ContinuationField->SlotIndex, continuation);
-
-	AsyncState state = GetTaskState(task, CLASS_TASK_StateField);
-	if (state != AsyncState::PENDING)
-	{
-		ResumeContinuation(task, CLASS_TASK_ContinuationField, TRAIT_ASYNCSTATE_MoveNext, context.Domain);
-	}
-
-	return;
-}
-
-static void shard_async_Task_InternalRoot(const CallState& context) noexcept
-{
-	ObjectInstance task = context.Args[0];
-	context.Collector.MarkTaskLike(task);
-	context.Domain.GetEventLoop().RootTask(task);
-	return;
-}
-
-static void shard_async_Task_Complete(const CallState& context) noexcept
-{
-	ObjectInstance task = context.Args[0];
-
-	SetTaskState(task, CLASS_TASK_StateField, AsyncState::COMPLETED, context.Collector);
-	context.Collector.ReleaseFrameOwner(task);
-	ResumeContinuation(task, CLASS_TASK_ContinuationField, TRAIT_ASYNCSTATE_MoveNext, context.Domain);
-
-	// Release the factory root. Tasks created by Task.Delay carry a second
-	// root that is released by the timer callback.
-	context.Domain.GetEventLoop().UnrootTask(task);
-
-	return;
-}
-
-static void shard_async_Task_Delay(const CallState& context) noexcept
-{
-	std::int64_t milliseconds = context.Args[0].AsInteger();
-
-	context.PlaceReturned(shard::DoAsync(context, [milliseconds](shard::AsyncScope async)
-	{
-		async.Delay(milliseconds, [async]() mutable { async.Complete(); });
-	}));
-	return;
-}
-
-static void shard_async_Task_SetException(const CallState& context) noexcept
-{
-	ObjectInstance task = context.Args[0];
-	ObjectInstance exception = context.Args[1];
-
-	SetTaskState(task, CLASS_TASK_StateField, AsyncState::FAULTED, context.Collector);
-	task.SetField(CLASS_TASK_ExceptionField->SlotIndex, exception);
-	context.Collector.ReleaseFrameOwner(task);
-
-	ResumeContinuation(task, CLASS_TASK_ContinuationField, TRAIT_ASYNCSTATE_MoveNext, context.Domain);
-
-	// Release the factory root.
-	context.Domain.GetEventLoop().UnrootTask(task);
-
-	return;
-}
-
-static void shard_async_Task_Wait(const CallState& context)
-{
-	ObjectInstance task = context.Args[0];
-	EventLoop& loop = context.Domain.GetEventLoop();
-
-	while (GetTaskState(task, CLASS_TASK_StateField) == AsyncState::PENDING)
-		loop.RunOnce();
-
-	if (GetTaskState(task, CLASS_TASK_StateField) == AsyncState::FAULTED)
-	{
-		ObjectInstance exceptionValue = task.GetField(CLASS_TASK_ExceptionField->SlotIndex);
-		ObjectInstance exception = exceptionValue;
-		if (!exception.IsNullInstance())
-		{
-			CallStackFrame* caller = context.Frame != nullptr
-				? const_cast<CallStackFrame*>(context.Frame->PreviousFrame) : nullptr;
-
-			if (caller != nullptr)
-			{
-				exception.IncrementReference();
-				caller->InterruptionReason = FrameInterruptionReason::ExceptionRaised;
-				caller->CurrentException = exception;
-				return;
-			}
-		}
-
-		throw std::runtime_error("Task faulted");
-	}
-
-	return;
-}
-
-static void shard_async_Task_Shoot(const CallState& context) noexcept
-{
-	ObjectInstance task = context.Args[0];
-	if (!task.IsNullInstance())
-	{
-		context.Collector.MarkFireAndForget(task);
-		context.Collector.ReleaseFrameOwner(task);
-	}
-	return;
-}
-
-static void shard_async_Task_GetAwaiter(const CallState& context) noexcept
-{
-	context.PlaceReturned(context.Args[0]);
-	return;
-}
-
-// ------------------------------------------------------------------------
-// Task<T>
-// ------------------------------------------------------------------------
-static void shard_async_ValueTask_MoveNext(const CallState& context) noexcept
-{
-	ObjectInstance task = context.Args[0];
-	ResumeContinuation(task, CLASS_VALUETASK_ContinuationField, TRAIT_ASYNCSTATE_MoveNext, context.Domain);
-	return;
-}
-
-static void shard_async_ValueTask_IsCompleted_get(const CallState& context) noexcept
-{
-	ObjectInstance task = context.Args[0];
-	AsyncState state = GetTaskState(task, CLASS_VALUETASK_StateField);
-	context.ReturnBoolean(state != AsyncState::PENDING);
-	return;
-}
-
-static void shard_async_ValueTask_GetResult(const CallState& context) noexcept
-{
-	ObjectInstance task = context.Args[0];
-	if (GetTaskState(task, CLASS_VALUETASK_StateField) == AsyncState::FAULTED)
-	{
-		ObjectInstance exceptionValue = task.GetField(CLASS_VALUETASK_ExceptionField->SlotIndex);
-		ObjectInstance exception = exceptionValue;
-
-		if (!exception.IsNullInstance())
-		{
-			if (context.Frame != nullptr)
-			{
-				exception.IncrementReference();
-				context.Frame->InterruptionReason = FrameInterruptionReason::ExceptionRaised;
-				context.Frame->CurrentException = exception;
-				return;
-			}
-		}
-	}
-
-	ObjectInstance result = task.GetField(CLASS_VALUETASK_ResultField->SlotIndex);
-	context.PlaceReturned(result);
-	return;
-}
-
-static void shard_async_ValueTask_OnCompleted(const CallState& context) noexcept
-{
-	ObjectInstance task = context.Args[0];
-	ObjectInstance continuation = context.Args[1];
-
-	task.SetField(CLASS_VALUETASK_ContinuationField->SlotIndex, continuation);
-
-	AsyncState state = GetTaskState(task, CLASS_VALUETASK_StateField);
-	if (state != AsyncState::PENDING)
-	{
-		ResumeContinuation(task, CLASS_VALUETASK_ContinuationField, TRAIT_ASYNCSTATE_MoveNext, context.Domain);
-	}
-
-	return;
-}
-
-static void shard_async_ValueTask_GetAwaiter(const CallState& context) noexcept
-{
-	context.PlaceReturned(context.Args[0]);
-	return;
-}
-
-static void shard_async_ValueTask_FromResult(const CallState& context) noexcept
-{
-	ObjectInstance result = context.Args[0];
-	context.PlaceReturned(shard::CompletedValueTask(context, result));
-	return;
-}
-
-static void shard_async_ValueTask_SetException(const CallState& context) noexcept
-{
-	ObjectInstance task = context.Args[0];
-	ObjectInstance exception = context.Args[1];
-
-	SetTaskState(task, CLASS_VALUETASK_StateField, AsyncState::FAULTED, context.Collector);
-	task.SetField(CLASS_VALUETASK_ExceptionField->SlotIndex, exception);
-	context.Collector.ReleaseFrameOwner(task);
-
-	ResumeContinuation(task, CLASS_VALUETASK_ContinuationField, TRAIT_ASYNCSTATE_MoveNext, context.Domain);
-
-	context.Domain.GetEventLoop().UnrootTask(task);
-
-	return;
-}
-
-static void shard_async_ValueTask_SetResult(const CallState& context) noexcept
-{
-	ObjectInstance task = context.Args[0];
-	ObjectInstance result = context.Args[1];
-
-	SetTaskState(task, CLASS_VALUETASK_StateField, AsyncState::COMPLETED, context.Collector);
-	task.SetField(CLASS_VALUETASK_ResultField->SlotIndex, result);
-	context.Collector.ReleaseFrameOwner(task);
-
-	ResumeContinuation(task, CLASS_VALUETASK_ContinuationField, TRAIT_ASYNCSTATE_MoveNext, context.Domain);
-
-	context.Domain.GetEventLoop().UnrootTask(task);
-
-	return;
-}
-
-static void shard_async_ValueTask_InternalRoot(const CallState& context) noexcept
-{
-	ObjectInstance task = context.Args[0];
-	context.Collector.MarkTaskLike(task);
-	context.Domain.GetEventLoop().RootTask(task);
-	return;
-}
-
-static void shard_async_ValueTask_Wait(const CallState& context)
-{
-	ObjectInstance task = context.Args[0];
-	EventLoop& loop = context.Domain.GetEventLoop();
-
-	while (GetTaskState(task, CLASS_VALUETASK_StateField) == AsyncState::PENDING)
-		loop.RunOnce();
-
-	if (GetTaskState(task, CLASS_VALUETASK_StateField) == AsyncState::FAULTED)
-	{
-		ObjectInstance exceptionValue = task.GetField(CLASS_VALUETASK_ExceptionField->SlotIndex);
-		ObjectInstance exception = exceptionValue;
-		if (!exception.IsNullInstance())
-		{
-			CallStackFrame* caller = context.Frame != nullptr
-				? const_cast<CallStackFrame*>(context.Frame->PreviousFrame) : nullptr;
-			
-			if (caller != nullptr)
-			{
-				exception.IncrementReference();
-				caller->InterruptionReason = FrameInterruptionReason::ExceptionRaised;
-				caller->CurrentException = exception;
-				return;
-			}
-		}
-
-		throw std::runtime_error("ValueTask faulted");
-	}
-
-	return;
-}
-
-void SymbolTable::ResolveAsyncTypes(SymbolTable* globalTable)
-{
-	SymbolFactory factory(globalTable);
-	SymbolBuilder<NamespaceSymbol> asyncNs(globalTable, L"async");
-
-	// -------------------------------------------------------------------------
-	// interface IAsyncState
-	// -------------------------------------------------------------------------
-	{
-		SymbolBuilder<InterfaceSymbol> builder = asyncNs.AddInterface(L"IAsyncState");
-		SymbolTable::StandardTypes::IAsyncState = builder
-			.DeclareGlobal();;
-
-		SymbolTable::StandardTypes::IAsyncState_MoveNext = builder
-			.AddMethod(L"MoveNext", TYPE_VOID, LINK_INSTANCE);
-
-		SymbolTable::StandardTypes::IAsyncState_MoveNext->IsAbstract = true;
-	}
-
-	// -------------------------------------------------------------------------
-	// interface IAwaiter
-	// -------------------------------------------------------------------------
-	{
-		SymbolBuilder<InterfaceSymbol> builder = asyncNs.AddInterface(L"IAwaiter");
-		SymbolTable::StandardTypes::IAwaiter = builder
-			.DeclareGlobal();
-
-		SymbolTable::StandardTypes::IAwaiter_IsCompleted = builder
-			.AddMethod(L"IsCompleted", TYPE_BOOL, LINK_INSTANCE);
-
-		SymbolTable::StandardTypes::IAwaiter_OnCompleted = builder
-			.AddMethod(L"OnCompleted", TYPE_VOID, LINK_INSTANCE)
-			.AddParameter(L"continuation", SymbolTable::StandardTypes::IAsyncState);
-
-		SymbolTable::StandardTypes::IAwaiter_GetResult = builder
-			.AddMethod(L"GetResult", TYPE_ANY, LINK_INSTANCE);
-
-		SymbolTable::StandardTypes::IAwaiter_OnCompleted->IsAbstract = true;
-		SymbolTable::StandardTypes::IAwaiter_IsCompleted->IsAbstract = true;
-		SymbolTable::StandardTypes::IAwaiter_GetResult->IsAbstract = true;
-	}
-
-	// -------------------------------------------------------------------------
-	// interface IAwaitable
-	// -------------------------------------------------------------------------
-	{
-		SymbolBuilder<InterfaceSymbol> builder(globalTable, L"IAwaitable", asyncNs);
-		SymbolTable::StandardTypes::IAwaitable = builder.DeclareGlobal();
-
-		SymbolTable::StandardTypes::IAwaitable_GetAwaiter = builder
-			.AddMethod(L"GetAwaiter", SymbolTable::StandardTypes::IAwaiter, LINK_INSTANCE);
-
-		SymbolTable::StandardTypes::IAwaitable_GetAwaiter->IsAbstract = true;
-	}
-
-	// -------------------------------------------------------------------------
-	// class Task
-	// -------------------------------------------------------------------------
-	{
-		SymbolBuilder<ClassSymbol> builder(globalTable, L"Task", asyncNs);
-		SymbolTable::StandardTypes::Task = builder
-			.Implements(SymbolTable::StandardTypes::IAsyncState)
-			.Implements(SymbolTable::StandardTypes::IAwaitable)
-			.Implements(SymbolTable::StandardTypes::IAwaiter)
-			.DeclareGlobal();
-
-		SymbolTable::StandardTypes::Task_StateField = builder.AddField(L"_state", TYPE_INT, LINK_INSTANCE, ACS_PRIVATE);
-		SymbolTable::StandardTypes::Task_ContinuationField = builder.AddField(L"_continuation", SymbolTable::StandardTypes::IAsyncState, LINK_INSTANCE, ACS_PRIVATE);
-		SymbolTable::StandardTypes::Task_ExceptionField = builder.AddField(L"_exception", TRAIT_THROWABLE, LINK_INSTANCE, ACS_PRIVATE);
-
-		inherit_size(SymbolTable::StandardTypes::Task_StateField);
-		inherit_size(SymbolTable::StandardTypes::Task_ContinuationField);
-		inherit_size(SymbolTable::StandardTypes::Task_ExceptionField);
-
-		SymbolTable::StandardTypes::Task->LayoutingState = TypeLayoutingState::Visited;
-
-		builder.AddInit();
-
-		SymbolTable::StandardTypes::Task_MoveNext = builder.AddMethod(L"MoveNext", TYPE_VOID, LINK_INSTANCE)
-			.IsImplementationOf(SymbolTable::StandardTypes::IAsyncState_MoveNext)
-			.SetCallback(&shard_async_Task_MoveNext);
-
-		SymbolTable::StandardTypes::Task_IsCompleted = builder.AddProperty(L"IsCompleted", TYPE_BOOL, LINK_INSTANCE)
-			.AddGetter()
-			.IsImplementationOf(SymbolTable::StandardTypes::IAwaiter_IsCompleted)
-			.SetCallback(&shard_async_Task_IsCompleted_get);
-
-		SymbolTable::StandardTypes::Task_GetAwaiter = builder.AddMethod(L"GetAwaiter", SymbolTable::StandardTypes::IAwaiter, LINK_INSTANCE)
-			.IsImplementationOf(SymbolTable::StandardTypes::IAwaitable_GetAwaiter)
-			.SetCallback(&shard_async_Task_GetAwaiter);
-
-		SymbolTable::StandardTypes::Task_GetResult = builder.AddMethod(L"GetResult", TYPE_ANY, LINK_INSTANCE)
-			.IsImplementationOf(SymbolTable::StandardTypes::IAwaiter_GetResult)
-			.SetCallback(&shard_async_Task_GetResult);
-
-		SymbolTable::StandardTypes::Task_OnCompleted = builder.AddMethod(L"OnCompleted", TYPE_VOID, LINK_INSTANCE)
-			.AddParameter(L"continuation", SymbolTable::StandardTypes::IAsyncState)
-			.IsImplementationOf(SymbolTable::StandardTypes::IAwaiter_OnCompleted)
-			.SetCallback(&shard_async_Task_OnCompleted);
-
-		SymbolTable::StandardTypes::Task_Complete = builder.AddMethod(L"Complete", TYPE_VOID, LINK_INSTANCE)
-			.SetCallback(&shard_async_Task_Complete);
-
-		SymbolTable::StandardTypes::Task_SetException = builder.AddMethod(L"SetException", TYPE_VOID, LINK_INSTANCE)
-			.AddParameter(L"exception", TRAIT_THROWABLE)
-			.SetCallback(&shard_async_Task_SetException);
-
-		SymbolTable::StandardTypes::Task_InternalRoot = builder.AddMethod(L"InternalRoot", TYPE_VOID, LINK_STATIC)
-			.AddParameter(L"task", SymbolTable::StandardTypes::Task)
-			.SetCallback(&shard_async_Task_InternalRoot);
-
-		SymbolTable::StandardTypes::Task_Delay = builder.AddMethod(L"Delay", SymbolTable::StandardTypes::Task, LINK_STATIC)
-			.AddParameter(L"milliseconds", TYPE_INT)
-			.SetCallback(&shard_async_Task_Delay);
-
-		SymbolTable::StandardTypes::Task_Shoot = builder.AddMethod(L"Shoot", TYPE_VOID, LINK_STATIC)
-			.AddParameter(L"task", SymbolTable::StandardTypes::Task)
-			.SetCallback(&shard_async_Task_Shoot);
-
-		builder.AddMethod(L"Wait", TYPE_VOID, LINK_INSTANCE)
-			.SetCallback(&shard_async_Task_Wait);
-
-		SymbolTable::StandardTypes::Wait_Task = builder.AddMethod(L"Wait", TYPE_VOID, LINK_STATIC)
-			.AddParameter(L"task", SymbolTable::StandardTypes::Task)
-			.SetCallback(&shard_async_Task_Wait);
-	}
-
-	// -------------------------------------------------------------------------
-	// Global Wait(Task)
-	// -------------------------------------------------------------------------
-	{
-		SymbolBuilder<MethodSymbol> globalWait(globalTable, L"Wait", TYPE_VOID, LINK_STATIC, ACS_PUBLIC, SymbolTable::Global::Namespace);
-		globalWait.AddParameter(L"task", SymbolTable::StandardTypes::Task)
-			.SetCallback(&shard_async_Task_Wait)
-			.DeclareGlobal();
-	}
-
-	// -------------------------------------------------------------------------
-	// class ValueTask<T>
-	// -------------------------------------------------------------------------
-	{
-		SymbolBuilder<ClassSymbol> builder(globalTable, L"ValueTask", asyncNs);
-		SymbolTable::StandardTypes::ValueTask = builder
-			.Implements(SymbolTable::StandardTypes::IAsyncState)
-			.Implements(SymbolTable::StandardTypes::IAwaitable)
-			.Implements(SymbolTable::StandardTypes::IAwaiter)
-			.DeclareGlobal();
-
-		SymbolTable::StandardTypes::ValueTask_T = builder.AddTypeParameter(L"T");
-
-		GenericTypeSymbol* valueTaskOfT = factory.GenericType(
-			SymbolTable::StandardTypes::ValueTask, { { L"T", SymbolTable::StandardTypes::ValueTask_T } });
-
-		SymbolTable::StandardTypes::ValueTask_StateField = builder.AddField(L"_state", TYPE_INT, LINK_INSTANCE, ACS_PRIVATE);
-		SymbolTable::StandardTypes::ValueTask_ResultField = builder.AddField(L"_result", SymbolTable::StandardTypes::ValueTask_T, LINK_INSTANCE, ACS_PRIVATE);
-		SymbolTable::StandardTypes::ValueTask_ContinuationField = builder.AddField(L"_continuation", SymbolTable::StandardTypes::IAsyncState, LINK_INSTANCE, ACS_PRIVATE);
-		SymbolTable::StandardTypes::ValueTask_ExceptionField = builder.AddField(L"_exception", TRAIT_THROWABLE, LINK_INSTANCE, ACS_PRIVATE);
-
-		inherit_size(SymbolTable::StandardTypes::ValueTask_StateField);
-		inherit_size(SymbolTable::StandardTypes::ValueTask_ResultField);
-		inherit_size(SymbolTable::StandardTypes::ValueTask_ContinuationField);
-		inherit_size(SymbolTable::StandardTypes::ValueTask_ExceptionField);
-
-		SymbolTable::StandardTypes::ValueTask->LayoutingState = TypeLayoutingState::Visited;
-
-		SymbolTable::StandardTypes::ValueTask_IsCompleted_get = builder.AddProperty(L"IsCompleted", TYPE_BOOL, LINK_INSTANCE)
-			.AddGetter()
-			.IsImplementationOf(SymbolTable::StandardTypes::IAwaiter_IsCompleted)
-			.SetCallback(&shard_async_ValueTask_IsCompleted_get);
-
-		SymbolTable::StandardTypes::ValueTask_Result_get = builder.AddProperty(L"Result", SymbolTable::StandardTypes::ValueTask_T, LINK_INSTANCE)
-			.AddGetter()
-			.SetCallback(&shard_async_ValueTask_GetResult);
-
-		builder.AddInit();
-
-		SymbolTable::StandardTypes::ValueTask_MoveNext = builder.AddMethod(L"MoveNext", TYPE_VOID, LINK_INSTANCE)
-			.IsImplementationOf(SymbolTable::StandardTypes::IAsyncState_MoveNext)
-			.SetCallback(&shard_async_ValueTask_MoveNext);
-
-		SymbolTable::StandardTypes::ValueTask_GetAwaiter = builder.AddMethod(L"GetAwaiter", SymbolTable::StandardTypes::IAwaiter, LINK_INSTANCE)
-			.IsImplementationOf(SymbolTable::StandardTypes::IAwaitable_GetAwaiter)
-			.SetCallback(&shard_async_ValueTask_GetAwaiter);
-
-		SymbolTable::StandardTypes::ValueTask_GetResult = builder.AddMethod(L"GetResult", SymbolTable::StandardTypes::ValueTask_T, LINK_INSTANCE)
-			.IsImplementationOf(SymbolTable::StandardTypes::IAwaiter_GetResult)
-			.SetCallback(&shard_async_ValueTask_GetResult);
-
-		SymbolTable::StandardTypes::ValueTask_OnCompleted = builder.AddMethod(L"OnCompleted", TYPE_VOID, LINK_INSTANCE)
-			.AddParameter(L"continuation", SymbolTable::StandardTypes::IAsyncState)
-			.IsImplementationOf(SymbolTable::StandardTypes::IAwaiter_OnCompleted)
-			.SetCallback(&shard_async_ValueTask_OnCompleted);
-
-		SymbolTable::StandardTypes::ValueTask_InternalRoot = builder.AddMethod(L"InternalRoot", TYPE_VOID, LINK_STATIC)
-			.AddParameter(L"task", TYPE_ANY)
-			.SetCallback(&shard_async_ValueTask_InternalRoot);
-
-		builder.AddMethod(L"Wait", TYPE_VOID, LINK_INSTANCE)
-			.SetCallback(&shard_async_ValueTask_Wait);
-
-		SymbolTable::StandardTypes::ValueTask_FromResult = builder.AddMethod(L"FromResult", valueTaskOfT, LINK_STATIC)
-			.AddParameter(L"value", SymbolTable::StandardTypes::ValueTask_T)
-			.SetCallback(&shard_async_ValueTask_FromResult);
-
-		SymbolTable::StandardTypes::ValueTask_SetResult = builder.AddMethod(L"SetResult", TYPE_VOID, LINK_INSTANCE)
-			.AddParameter(L"value", SymbolTable::StandardTypes::ValueTask_T)
-			.SetCallback(&shard_async_ValueTask_SetResult);
-
-		SymbolTable::StandardTypes::ValueTask_SetException = builder.AddMethod(L"SetException", TYPE_VOID, LINK_INSTANCE)
-			.AddParameter(L"exception", TRAIT_THROWABLE)
-			.SetCallback(&shard_async_ValueTask_SetException);
-
-		SymbolTable::StandardTypes::ValueTask_Shoot = asyncNs.AddMethod(L"Shoot", TYPE_VOID, LINK_STATIC)
-			.AddParameter(L"task", valueTaskOfT)
-			.SetCallback(&shard_async_Task_Shoot);
-
-		SymbolTable::StandardTypes::Wait_ValueTask = builder.AddMethod(L"Wait", TYPE_VOID, LINK_STATIC)
-			.AddParameter(L"task", valueTaskOfT)
-			.SetCallback(&shard_async_ValueTask_Wait);
-	}
-
-	// -------------------------------------------------------------------------
-	// Generic Task.Shoot<T>(ValueTask<T>) overload
-	// -------------------------------------------------------------------------
-	{
-		SymbolBuilder<ClassSymbol> taskBuilder(globalTable, SymbolTable::StandardTypes::Task);
-		SymbolBuilder<MethodSymbol> shootBuilder = taskBuilder.AddMethod(L"Shoot", TYPE_VOID, LINK_STATIC);
-		TypeParameterSymbol* methodT = shootBuilder.AddTypeParameter(L"T").Get();
-
-		GenericTypeSymbol* valueTaskOfT = factory.GenericType(
-			SymbolTable::StandardTypes::ValueTask, { { L"T", methodT } });
-
-		SymbolTable::StandardTypes::Task_ShootGeneric = shootBuilder
-			.AddParameter(L"task", valueTaskOfT)
-			.SetCallback(&shard_async_Task_Shoot)
-			.Get();
-	}
-
-	// -------------------------------------------------------------------------
-	// class __NativeContinuation (internal, used by NativeAsync Await helpers)
-	// -------------------------------------------------------------------------
-	{
-		SymbolBuilder<ClassSymbol> builder(globalTable, L"__NativeContinuation", asyncNs);
-		SymbolTable::StandardTypes::NativeContinuation = builder
-			.Implements(SymbolTable::StandardTypes::IAsyncState)
-			.DeclareGlobal();
-
-		SymbolTable::StandardTypes::NativeContinuation->LayoutingState = TypeLayoutingState::Visited;
-
-		SymbolTable::StandardTypes::NativeContinuation_MoveNext = builder.AddMethod(L"MoveNext", TYPE_VOID, LINK_INSTANCE)
-			.IsImplementationOf(SymbolTable::StandardTypes::IAsyncState_MoveNext)
-			.SetCallback(&shard_async_NativeContinuation_MoveNext);
-	}
+	// ---- shared task state ------------------------------------------------
+	// non-generic state for 'Task', generic state for 'Task<T>'
+	SymbolBuilder<StructSymbol> taskStateBuilder(*this, L"__TaskState", m_rootNamespace);
+	StructSymbol* taskState = taskStateBuilder.get();
+	taskState->set_accesibility(ACS_PRIVATE);
+
+	FieldSymbol* statusField = taskStateBuilder.add_field(L"_status", integerType, LINK_INSTANCE, ACS_PRIVATE);
+	FieldSymbol* exceptionField = taskStateBuilder.add_field(L"_exception", throwableType, LINK_INSTANCE, ACS_PRIVATE);
+
+	SymbolBuilder<StructSymbol> taskStateTBuilder(*this, L"__TaskState", m_rootNamespace);
+	StructSymbol* taskStateT = taskStateTBuilder.get();
+	taskStateT->set_accesibility(ACS_PRIVATE);
+
+	TypeParameterSymbol* taskStateTParameter = taskStateTBuilder.add_type_parameter(L"T").get();
+
+	taskStateTBuilder.add_field(L"_status", integerType, LINK_INSTANCE, ACS_PRIVATE);
+	taskStateTBuilder.add_field(L"_exception", throwableType, LINK_INSTANCE, ACS_PRIVATE);
+	FieldSymbol* resultFieldT = taskStateTBuilder.add_field(L"_result", taskStateTParameter, LINK_INSTANCE, ACS_PRIVATE);
+
+	set_standard_type(StandardTypes::TaskState, taskState);
+	set_standard_type(StandardTypes::TaskState_T, taskStateT);
+	set_standard_type(StandardTypes::TaskState_StatusField, statusField);
+	set_standard_type(StandardTypes::TaskState_ExceptionField, exceptionField);
+	set_standard_type(StandardTypes::TaskState_ResultField, resultFieldT);
+
+	// ---- continuation delegate -------------------------------------------
+	SymbolBuilder<DelegateTypeSymbol> actionBuilder(*this, L"Action", voidType, m_rootNamespace);
+	set_standard_type(StandardTypes::AsyncAction, actionBuilder.get());
+
+	// ---- Task -------------------------------------------------------------
+	SymbolBuilder<StructSymbol> taskBuilder(*this, L"Task", m_rootNamespace);
+	StructSymbol* task = taskBuilder.get();
+
+	FieldSymbol* taskStateField = taskBuilder.add_field(L"_state", taskState, LINK_INSTANCE, ACS_PRIVATE);
+
+	MethodSymbol* delayMethod = taskBuilder.add_method(L"Delay", task, LINK_STATIC)
+		.add_parameter(L"milliseconds", integerType, EscapeContract::BORROWED_REFERENCE)
+		.set_callback(&task_delay)
+		.get();
+
+	set_standard_type(StandardTypes::Task, task);
+	set_standard_type(StandardTypes::Task_StateField, taskStateField);
+	set_standard_type(StandardTypes::Task_Delay, delayMethod);
+
+	// TODO: port 'Task.Shoot' once its semantics for the rewrite are decided
+
+	// ---- Task<T> ----------------------------------------------------------
+	SymbolBuilder<StructSymbol> taskTBuilder(*this, L"Task", m_rootNamespace);
+	StructSymbol* taskT = taskTBuilder.get();
+
+	TypeParameterSymbol* taskTParameter = taskTBuilder.add_type_parameter(L"T").get();
+	StructSymbol* taskTArguments[1] = { taskTParameter };
+
+	GenericTypeSymbol* stateOfT = find_or_create_generic_type(taskStateT, std::span<StructSymbol* const>(taskTArguments, 1));
+	FieldSymbol* taskTStateField = taskTBuilder.add_field(L"_state", stateOfT, LINK_INSTANCE, ACS_PRIVATE);
+
+	set_standard_type(StandardTypes::Task_T, taskT);
+	set_standard_type(StandardTypes::TaskT_StateField, taskTStateField);
+
+	// ---- ContinueWith extensions -----------------------------------------
+	// a static function whose first parameter is the receiver binds as an
+	// extension call: 'task.ContinueWith(continuation)'
+	MethodSymbol* continueMethod = SymbolBuilder<MethodSymbol>(*this, L"ContinueWith", task, LINK_STATIC, ACS_PUBLIC, m_rootNamespace)
+		.add_parameter(L"task", task, EscapeContract::BORROWED_REFERENCE)
+		.add_parameter(L"continuation", actionBuilder.get(), EscapeContract::GLOBAL)
+		.set_callback(&task_continue_with)
+		.get();
+
+	SymbolBuilder<MethodSymbol> continueGeneric(*this, L"ContinueWith", task, LINK_STATIC, ACS_PUBLIC, m_rootNamespace);
+	TypeParameterSymbol* continueTParameter = continueGeneric.add_type_parameter(L"T").get();
+	StructSymbol* continueArguments[1] = { continueTParameter };
+	GenericTypeSymbol* continueTaskType = find_or_create_generic_type(taskT, std::span<StructSymbol* const>(continueArguments, 1));
+
+	continueGeneric.get()->set_return_type(continueTaskType);
+	MethodSymbol* continueTMethod = continueGeneric
+		.add_parameter(L"task", continueTaskType, EscapeContract::BORROWED_REFERENCE)
+		.add_parameter(L"continuation", actionBuilder.get(), EscapeContract::GLOBAL)
+		.set_callback(&task_continue_with)
+		.get();
+
+	set_standard_type(StandardTypes::Task_ContinueWith, continueMethod);
+	set_standard_type(StandardTypes::TaskT_ContinueWith, continueTMethod);
+
+	// ---- TaskCompletionSource<T> -----------------------------------------
+	SymbolBuilder<StructSymbol> completionSourceBuilder(*this, L"TaskCompletionSource", m_rootNamespace);
+	StructSymbol* completionSource = completionSourceBuilder.get();
+
+	TypeParameterSymbol* completionTParameter = completionSourceBuilder.add_type_parameter(L"T").get();
+	StructSymbol* completionArguments[1] = { completionTParameter };
+
+	GenericTypeSymbol* completionState = find_or_create_generic_type(taskStateT, std::span<StructSymbol* const>(completionArguments, 1));
+	FieldSymbol* completionStateField = completionSourceBuilder.add_field(L"_state", completionState, LINK_INSTANCE, ACS_PRIVATE);
+
+	GenericTypeSymbol* completionTaskType = find_or_create_generic_type(taskT, std::span<StructSymbol* const>(completionArguments, 1));
+
+	ConstructorSymbol* completionConstructor = completionSourceBuilder.add_constructor(ACS_PUBLIC)
+		.set_callback(&task_completion_source_ctor)
+		.get();
+
+	MethodSymbol* setResultMethod = completionSourceBuilder.add_method(L"SetResult", voidType, LINK_INSTANCE)
+		.add_parameter(L"result", completionTParameter, EscapeContract::INSTANCE_BOUNDED)
+		.set_callback(&task_completion_source_set_result)
+		.get();
+
+	MethodSymbol* setExceptionMethod = completionSourceBuilder.add_method(L"SetException", voidType, LINK_INSTANCE)
+		.add_parameter(L"exception", throwableType, EscapeContract::INSTANCE_BOUNDED)
+		.set_callback(&task_completion_source_set_exception)
+		.get();
+
+	AccessorSymbol* taskGetter = completionSourceBuilder.add_property(L"task", completionTaskType, LINK_INSTANCE)
+		.add_getter()
+		.set_callback(&task_completion_source_task_get)
+		.get();
+
+	set_standard_type(StandardTypes::TaskCompletionSource_T, completionSource);
+	set_standard_type(StandardTypes::TaskCompletionSource_StateField, completionStateField);
+	set_standard_type(StandardTypes::TaskCompletionSource_Constructor, completionConstructor);
+	set_standard_type(StandardTypes::TaskCompletionSource_SetResult, setResultMethod);
+	set_standard_type(StandardTypes::TaskCompletionSource_SetException, setExceptionMethod);
+	set_standard_type(StandardTypes::TaskCompletionSource_Task_get, taskGetter);
 }

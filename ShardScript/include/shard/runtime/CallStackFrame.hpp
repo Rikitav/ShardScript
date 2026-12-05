@@ -1,222 +1,481 @@
 #pragma once
-#include <shard/ShardScriptAPI.hpp>
+#include <shard/Definitions.hpp>
 
+#include <shard/pragmatic/FrameLayout.hpp>
+#include <shard/pragmatic/PragmaticModel.hpp>
+#include <shard/pragmatic/TypeShape.hpp>
+
+#include <shard/runtime/ObjectHeader.hpp>
 #include <shard/runtime/ObjectInstance.hpp>
 
-#include <shard/semantic/symbols/TypeSymbol.hpp>
+#include <shard/semantic/SemanticModel.hpp>
 #include <shard/semantic/symbols/MethodSymbol.hpp>
+
+#include <gmt/Containers.hpp>
+#include <gmt/Ref.hpp>
 
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
-#include <memory>
+#include <stdexcept>
 #include <vector>
-
-// ============================================================================
-// CallStackFrame — one invocation of a method on the virtual machine's call
-// stack.
-//
-// MEMORY LAYOUT
-//
-// `CallStackFrame::Create` mi_mallocs ONE fixed-size block:
-//
-//     [CallStackFrame][return slot][args region][locals region][eval region]
-//
-// The `CallStackFrame` object is placement-new'd at the block head and the
-// arena (args/locals/eval + a single reserved return entry) trails it. The
-// block is sized once at creation from the bytecode-emission metadata
-// (MethodSymbol::Layout) and is never reallocated. The only runtime sizing is
-// for generic methods: when TypeArguments are supplied, substituted type
-// shapes are resolved before the mi_malloc and their exact inline sizes fold
-// into the arena size.
-//
-// Every slot in args/locals/eval is a `{ TypeShape*, Payload }` entry:
-//   - by-value instance  -> inline payload of Align(shape->Size) bytes;
-//   - by-reference       -> payload holds a pointer to a GC-heap-allocated
-//                           instance ([GcHeader][payload]); null = null ptr.
-//
-// Region memory is never wiped or zeroed; slots are only (re)written when a
-// value is pushed/stored.
-//
-// EVAL REGION
-//
-// The eval region grows/shrinks via a byte cursor. Push advances the cursor by
-// sizeof(TypeShape*) + Align(payload size); PopStack rewinds it by the same
-// amount and returns an ObjectInstance VIEW into the eval region. Popped
-// values are never cleared — they stay in place until the next push overwrites
-// them.
-// ============================================================================
 
 namespace shard
 {
-	class VirtualMachine;
+	// ---- forward declarations --------------------------------------------------
+
+	/// <summary>
+	/// The collector keeps frames in an intrusive list and reads their slots, so it needs this
+	/// header; the declaration stays here because that is a genuine cycle.
+	/// </summary>
 	class GarbageCollector;
 
-	enum class FrameInterruptionReason
+	// ---- frame value types -----------------------------------------------------
+
+	/// <summary>
+	/// Why a frame stopped running: it returned, it raised, or it is waiting on a task.
+	/// </summary>
+	enum class InterruptionReason
 	{
 		None,
-		EndOfInstructions,
 		ValueReturned,
 		ExceptionRaised,
+		Awaiting
 	};
 
-	class SHARD_API CallStackFrame : public std::enable_shared_from_this<CallStackFrame>
+	/// <summary>
+	/// One catch region: where its handler starts, and the stack depths to restore when unwinding
+	/// enters it.
+	/// </summary>
+	struct ExceptionHandlerRecord
 	{
-		friend class VirtualMachine;
-		friend class CallState;
+		std::size_t handlerOffset;
+		std::size_t deferStackBase;
+		std::size_t evalDepthBase;
+	};
 
-		struct LocalSlotDesc
-		{
-			const TypeShape* Shape;     // resolved shape (value shape for inline, referenced object shape for references; null if unknown)
-			std::uint32_t Offset;		// byte offset into the arena
-		};
+	/// <summary>
+	/// How one eval entry is stored: either the value itself sits in the entry, or the entry holds
+	/// a pointer to it.
+	/// </summary>
+	struct FrameEntryView
+	{
+		const TypeShape* shape;
+		bool isReferenceStorage;
+		std::byte* payloadAddress;
+	};
 
-		std::byte* ReturnSlot = nullptr;
-		TypeShape* ReturnSlotShape = nullptr;
+	/// <summary>
+	/// Free lists of frame blocks, one per size class, so a call and its locals are carved from
+	/// recycled storage instead of the heap.
+	/// </summary>
+	class SHARD_API FrameBlockPool
+	{
+		// ---- fields ------------------------------------------------------------
 
-		std::vector<LocalSlotDesc> LocalSlots;
-		std::byte* LocalRegionEnd = nullptr;
+		static constexpr std::size_t MaxClasses = 32;
+		std::byte* m_heads[MaxClasses] = {};
 
-		std::byte* EvalEntries = nullptr;
-		std::size_t EvalCapacityBytes = 0;
-		std::size_t EvalCursorBytes = 0;
-		std::vector<std::uint32_t> EvalOffsets;
+		// ---- methods -----------------------------------------------------------
 
-	public:
-		struct LocalSlotInfo
-		{
-			const TypeShape* Shape;  // resolved slot shape (null if unresolved)
-			std::uint32_t Offset;    // byte offset from Arena
-			bool IsArgument;         // true when the slot holds a method parameter (args region)
-		};
-
-		struct ExceptionHandlerFrame
-		{
-			std::size_t HandlerOffset;
-			std::size_t DeferStackBase;
-		};
-
-		static constexpr std::size_t SlotHeaderBytes = sizeof(TypeShape*);
-		static constexpr std::size_t ReferencePayloadBytes = sizeof(void*);
-		static constexpr std::size_t BoxedEntryStride = SlotHeaderBytes + ReferencePayloadBytes;
-
-		const VirtualMachine* Host;
-		const CallStackFrame* PreviousFrame;
-		const MethodSymbol* Method;
-
-		std::byte* Arena = nullptr;
-		std::size_t ArenaBytes = 0;
-
-		std::vector<TypeSymbol*> TypeArguments;
-		std::vector<ExceptionHandlerFrame> ExceptionHandlers;
-		std::size_t PendingTaskCount = 0;
-
-		std::vector<std::size_t> DeferStack;
-		std::size_t DeferDrainDepth = 0;
-
-		FrameInterruptionReason InterruptionReason = FrameInterruptionReason::None;
-		ObjectInstance CurrentException;
-
-	private:
-		CallStackFrame(const VirtualMachine* host, const CallStackFrame* previousFrame, const MethodSymbol* method)
-			: Host(host), Method(method), PreviousFrame(previousFrame) { }
+		static std::size_t class_of(std::size_t bytes);
 
 	public:
-		~CallStackFrame();
+		// ---- ctors -------------------------------------------------------------
 
-		static std::shared_ptr<CallStackFrame> Create(
-			const VirtualMachine* host,
-			const CallStackFrame* previousFrame,
-			const MethodSymbol* method,
-			const std::vector<TypeSymbol*>& typeArguments);
+		FrameBlockPool() = default;
+		~FrameBlockPool();
 
-		void CopyArgumentPayloads();
-		TypeSymbol* ResolveType(TypeSymbol* type);
+		FrameBlockPool(const FrameBlockPool&) = delete;
+		FrameBlockPool& operator=(const FrameBlockPool&) = delete;
 
-		ObjectInstance GetLocal(std::uint16_t slot) const;
-		void SetLocal(std::uint16_t slot, const ObjectInstance& value);
+		// ---- methods -----------------------------------------------------------
 
-		ObjectInstance PushStack(ObjectInstance value);
-		ObjectInstance PopStack();
-		ObjectInstance PeekStack();
+		std::byte* acquire(std::size_t bytes);
+		void release(std::byte* block, std::size_t bytes);
+		void release_all();
+	};
 
-		void PlaceReturned(ObjectInstance value);
-		ObjectInstance ReturnView() const;
+	/// <summary>
+	/// One call in flight: the method it runs, the block it was given, its eval stack, its locals,
+	/// its return storage and its unwinding state. Frames are chained twice, along the call stack
+	/// and along the collector's list of active frames.
+	/// </summary>
+	class SHARD_API CallStackFrame
+	{
+		// ---- types -------------------------------------------------------------
 
-		inline bool interrupted() const
+		/// <summary>
+		/// One local or argument slot, and the storage behind it.
+		/// </summary>
+		struct LocalSlot
 		{
-			return InterruptionReason != FrameInterruptionReason::None;
+			const TypeShape* shape = nullptr;
+			std::byte* dataAddress = nullptr;
+			bool isNullable = false;
+			bool isOpen = false; // names a type parameter: the stored value owns the shape
+		};
+
+		// ---- fields ------------------------------------------------------------
+
+		// ---- links -------------------------------------------------------------
+
+		MethodSymbol* m_method = nullptr;
+		CallStackFrame* m_previous = nullptr;
+		GarbageCollector* m_collector = nullptr;
+
+		CallStackFrame* m_activePrevious = nullptr;
+		CallStackFrame* m_activeNext = nullptr;
+
+		// ---- eval stack --------------------------------------------------------
+
+		std::byte* m_evalRegion = nullptr;
+		std::size_t m_evalStride = 0;
+		std::uint32_t m_evalCapacity = 0;
+		std::uint32_t m_evalDepth = 0;
+
+		// ---- locals ------------------------------------------------------------
+
+		LocalSlot* m_localSlots = nullptr;
+		std::byte** m_variableSlots = nullptr;
+		std::uint16_t m_localCount = 0;
+		std::uint16_t m_argumentCount = 0;
+		std::uint16_t m_variableCount = 0;
+		std::byte* m_localsRegion = nullptr;
+
+		// ---- return ------------------------------------------------------------
+
+		const TypeShape* m_returnShape = nullptr;
+		std::byte* m_returnEntry = nullptr;
+		ObjectInstance m_returnSlot;
+
+		// ---- code --------------------------------------------------------------
+
+		const FrameLayout* m_layout = nullptr;
+		std::size_t m_blockBytes = 0;
+		std::size_t m_instructionPointer = 0;
+		InterruptionReason m_interruption = InterruptionReason::None;
+
+		// ---- unwinding ---------------------------------------------------------
+
+		ObjectInstance m_currentException;
+		gmt::vector<std::size_t> m_deferStack;
+		gmt::vector<ExceptionHandlerRecord> m_exceptionHandlers;
+
+		// ---- async -------------------------------------------------------------
+
+		std::uint32_t m_pendingChildren = 0;
+		std::byte* m_asyncState = nullptr;
+		std::byte* m_awaitedState = nullptr;
+		bool m_suspendedAtReturn = false;
+		bool m_runnable = false;
+
+		// ---- ctors -------------------------------------------------------------
+
+		CallStackFrame() = default;
+
+		// ---- methods -----------------------------------------------------------
+
+		SHARD_FORCE_INLINE FrameEntryView entry_view(std::byte* entry) const
+		{
+			return peek_entry(entry);
 		}
 
-		inline std::size_t LocalCount() const
+		SHARD_FORCE_INLINE std::byte* entry_at(std::size_t depth) const
 		{
-			return LocalSlots.size();
+			return m_evalRegion + m_evalStride * depth;
 		}
 
-		inline std::size_t EvalCount() const
+		/// <summary>
+		/// Materializes a slot whose storage has to come from the collector.
+		/// </summary>
+		std::byte* allocate_local_cell(std::uint16_t slot);
+
+	public:
+		// ---- fields ------------------------------------------------------------
+
+		/// <summary>
+		/// The eval region reserves one ObjectHeader per entry, so the entry header and the header
+		/// of the value it holds are the same bytes.
+		/// </summary>
+		static constexpr std::size_t EntryHeaderSize = OBJECT_HEADER_BYTES;
+
+		// ---- ctors -------------------------------------------------------------
+
+		CallStackFrame(const CallStackFrame&) = delete;
+		CallStackFrame& operator=(const CallStackFrame&) = delete;
+
+		// ---- methods -----------------------------------------------------------
+
+		// ---- lifetime ----------------------------------------------------------
+
+		static CallStackFrame* create(MethodSymbol* method, const FrameLayout* layout, SemanticModel& model, PragmaticModel& pragmatic, CallStackFrame* previous, GarbageCollector* collector = nullptr, std::byte* externalReturnDestination = nullptr, std::size_t externalReturnPayload = 0, FrameBlockPool* pool = nullptr);
+		static void destroy(CallStackFrame* frame, FrameBlockPool* pool = nullptr);
+
+		// ---- links -------------------------------------------------------------
+
+		SHARD_FORCE_INLINE MethodSymbol* get_method() const { return m_method; }
+		SHARD_FORCE_INLINE CallStackFrame* get_previous() const { return m_previous; }
+
+		SHARD_FORCE_INLINE CallStackFrame* get_active_previous() const { return m_activePrevious; }
+		SHARD_FORCE_INLINE CallStackFrame* get_active_next() const { return m_activeNext; }
+		SHARD_FORCE_INLINE void set_active_previous(CallStackFrame* frame) { m_activePrevious = frame; }
+		SHARD_FORCE_INLINE void set_active_next(CallStackFrame* frame) { m_activeNext = frame; }
+
+		// ---- code --------------------------------------------------------------
+
+		SHARD_FORCE_INLINE std::size_t get_instruction_pointer() const { return m_instructionPointer; }
+		SHARD_FORCE_INLINE void set_instruction_pointer(std::size_t offset) { m_instructionPointer = offset; }
+
+		SHARD_FORCE_INLINE InterruptionReason get_interruption() const { return m_interruption; }
+		SHARD_FORCE_INLINE void set_interruption(InterruptionReason reason) { m_interruption = reason; }
+
+		// ---- unwinding ---------------------------------------------------------
+
+		SHARD_FORCE_INLINE ObjectInstance get_current_exception() const { return m_currentException; }
+		SHARD_FORCE_INLINE void set_current_exception(ObjectInstance value) { m_currentException = value; }
+
+		SHARD_FORCE_INLINE gmt::vector<std::size_t>& get_defer_stack() { return m_deferStack; }
+		SHARD_FORCE_INLINE gmt::vector<ExceptionHandlerRecord>& get_exception_handlers() { return m_exceptionHandlers; }
+
+		// ---- eval stack --------------------------------------------------------
+
+		SHARD_FORCE_INLINE static FrameEntryView peek_entry(std::byte* entry)
 		{
-			return EvalOffsets.size();
+			const auto* objectHeader = reinterpret_cast<const ObjectHeader*>(entry);
+
+			FrameEntryView view{};
+			view.shape = objectHeader->shape;
+			view.isReferenceStorage = (objectHeader->control & ObjectHeader::ENTRY_TAG) != 0;
+			view.payloadAddress = entry + EntryHeaderSize;
+			return view;
 		}
 
-		inline TypeShape* ReturnShape() const
+		SHARD_FORCE_INLINE void push_entry(const TypeShape* shape, bool isReferenceStorage, const void* payload, std::size_t payloadBytes)
 		{
-			return ReturnSlotShape;
+			if (m_evalDepth >= m_evalCapacity)
+				throw std::overflow_error("eval stack overflow");
+
+			std::byte* entry = entry_at(m_evalDepth);
+
+			// the entry header doubles as the header of the value it holds; the region is frame
+			// storage, so nothing here is ever reference counted
+			auto* objectHeader = reinterpret_cast<ObjectHeader*>(entry);
+			objectHeader->shape = shape;
+			objectHeader->control = ObjectHeader::STACK_PINNED
+				| (isReferenceStorage ? ObjectHeader::ENTRY_TAG : 0u);
+			objectHeader->payloadBytes = static_cast<std::uint32_t>(payloadBytes);
+
+			if (payloadBytes > 0)
+				std::memcpy(entry + EntryHeaderSize, payload, payloadBytes);
+
+			++m_evalDepth;
 		}
 
-		inline std::byte* ReturnSlotMemory() const
+		SHARD_FORCE_INLINE ObjectInstance pop_entry()
 		{
-			return ReturnSlot;
+			if (m_evalDepth == 0)
+				throw std::underflow_error("eval stack underflow");
+
+			--m_evalDepth;
+			FrameEntryView view = entry_view(entry_at(m_evalDepth));
+			if (view.isReferenceStorage)
+			{
+				std::byte* pointer;
+				std::memcpy(&pointer, view.payloadAddress, sizeof(std::byte*));
+				return ObjectInstance(view.shape, pointer, m_collector);
+			}
+
+			return ObjectInstance(view.shape, view.payloadAddress, m_collector);
 		}
 
-		[[nodiscard]] std::size_t GetLocalSlotCount() const
+		SHARD_FORCE_INLINE ObjectInstance peek_entry() const
 		{
-			return LocalSlots.size();
+			if (m_evalDepth == 0)
+				throw std::underflow_error("eval stack underflow");
+
+			FrameEntryView view = entry_view(entry_at(static_cast<std::size_t>(m_evalDepth) - 1));
+			if (view.isReferenceStorage)
+			{
+				std::byte* pointer;
+				std::memcpy(&pointer, view.payloadAddress, sizeof(std::byte*));
+				return ObjectInstance(view.shape, pointer, m_collector);
+			}
+
+			return ObjectInstance(view.shape, view.payloadAddress, m_collector);
 		}
 
-		[[nodiscard]] LocalSlotInfo GetLocalSlotInfo(std::size_t index) const;
-
-		[[nodiscard]] std::uint16_t GetArgumentSlotCount() const
+		SHARD_FORCE_INLINE ObjectInstance peek_entry_at(std::size_t depthFromTop) const
 		{
-			return Method->GetEvalStackArgumentsCount();
+			if (depthFromTop >= m_evalDepth)
+				throw std::underflow_error("eval stack underflow");
+
+			FrameEntryView view = entry_view(entry_at(static_cast<std::size_t>(m_evalDepth) - 1 - depthFromTop));
+			if (view.isReferenceStorage)
+			{
+				std::byte* pointer;
+				std::memcpy(&pointer, view.payloadAddress, sizeof(std::byte*));
+				return ObjectInstance(view.shape, pointer, m_collector);
+			}
+
+			return ObjectInstance(view.shape, view.payloadAddress, m_collector);
 		}
 
-		/// Stride of the return slot entry: SlotHeaderBytes + aligned payload.
-		[[nodiscard]] std::size_t GetReturnSlotStride() const;
-
-		/// First byte of the args+locals region (== end of the return slot).
-		[[nodiscard]] std::byte* GetLocalsRegionStart() const;
-
-		[[nodiscard]] std::byte* GetEvalRegionStart() const
+		SHARD_FORCE_INLINE std::size_t get_eval_depth() const
 		{
-			return EvalEntries;
+			return m_evalDepth;
 		}
 
-		[[nodiscard]] std::size_t GetEvalRegionCapacity() const
+		SHARD_FORCE_INLINE void reset_eval_depth(std::size_t depth)
 		{
-			return EvalCapacityBytes;
+			m_evalDepth = static_cast<std::uint32_t>(depth);
 		}
 
-		[[nodiscard]] std::size_t GetEvalRegionUsedBytes() const
+		// ---- locals ------------------------------------------------------------
+
+		SHARD_FORCE_INLINE std::uint16_t get_argument_count() const { return m_argumentCount; }
+		SHARD_FORCE_INLINE std::uint16_t get_variable_count() const { return m_variableCount; }
+
+		SHARD_FORCE_INLINE ObjectInstance get_local(std::uint16_t slot) const
 		{
-			return EvalCursorBytes;
+			return ObjectInstance(m_localSlots[slot].shape, m_variableSlots[slot], m_collector);
 		}
 
-		/// Byte offsets (relative to EvalEntries) of the live eval entries, bottom to top.
-		[[nodiscard]] const std::vector<std::uint32_t>& GetEvalOffsets() const
+		SHARD_FORCE_INLINE void set_local(std::uint16_t slot, ObjectInstance value)
 		{
-			return EvalOffsets;
+			if (slot >= m_localCount)
+				throw std::runtime_error("local slot index is out of range");
+
+			LocalSlot& local = m_localSlots[slot];
+			if (value.get_shape() != nullptr && (local.shape == nullptr || local.isOpen))
+				local.shape = value.get_shape();
+
+			if (local.shape == nullptr || local.shape->is_reference())
+			{
+				m_variableSlots[slot] = value.get_memory();
+				return;
+			}
+
+			if (value == nullptr)
+			{
+				m_variableSlots[slot] = nullptr;
+				return;
+			}
+
+			std::byte* destination = local.dataAddress;
+			if (destination == nullptr)
+				destination = m_variableSlots[slot];
+
+			if (destination == nullptr)
+				destination = allocate_local_cell(slot);
+
+			m_variableSlots[slot] = destination;
+			std::memcpy(destination, value.get_memory(), local.shape->get_size());
 		}
 
-	private:
-		ObjectInstance PushReference(ObjectInstance value);
-		ObjectInstance PushInline(const TypeShape* shape, const void* payloadBytes);
-		ObjectInstance PushInlineUninitialized(const TypeShape* shape);
+		/// <summary>
+		/// An argument slot keeps the shape of the value the caller passed: the declared parameter
+		/// type is only a static view, and native code reads the argument as the object it truly is.
+		/// </summary>
+		SHARD_FORCE_INLINE void set_argument(std::uint16_t slot, ObjectInstance value)
+		{
+			if (slot >= m_localCount)
+				throw std::runtime_error("local slot index is out of range");
 
-		void DrainReferences(GarbageCollector& gc);
-		void DrainEvalReferences(GarbageCollector& gc);
-		void DrainLocalReferences(GarbageCollector& gc);
+			LocalSlot& local = m_localSlots[slot];
+			if (local.shape == nullptr || local.shape->is_reference())
+			{
+				const TypeShape* concrete = value.get_concrete_shape();
+				if (concrete != nullptr)
+					local.shape = concrete;
 
-		static void ReleaseValue(const ObjectInstance& value, GarbageCollector& gc);
-		static void DiscardValue(const ObjectInstance& value, GarbageCollector& gc);
+				m_variableSlots[slot] = value.get_memory();
+				return;
+			}
+
+			// a value argument with no storage of its own stays in the caller's
+			if (value == nullptr || local.dataAddress == nullptr)
+			{
+				m_variableSlots[slot] = value.get_memory();
+				return;
+			}
+
+			std::memcpy(local.dataAddress, value.get_memory(), local.shape->get_size());
+			m_variableSlots[slot] = local.dataAddress;
+		}
+
+		SHARD_FORCE_INLINE void push_local(std::uint16_t slot)
+		{
+			const LocalSlot& local = m_localSlots[slot];
+			std::byte* pointer = m_variableSlots[slot];
+			if (pointer == nullptr || local.shape == nullptr || local.shape->is_reference())
+			{
+				push_entry(local.shape, true, &pointer, sizeof(std::byte*));
+				return;
+			}
+
+			push_entry(local.shape, false, pointer, local.shape->get_size());
+		}
+
+		ObjectInstance get_local_address(std::uint16_t slot);
+		ObjectInstance ensure_local_storage(std::uint16_t slot);
+		FrameEntryView get_local_view(std::uint16_t slot) const;
+		std::byte* get_local_entry(std::uint16_t slot) const;
+
+		// ---- return ------------------------------------------------------------
+
+		void complete_return(ObjectInstance value);
+		void set_return_result(ObjectInstance value);
+
+		/// <summary>
+		/// Writes a scalar result: straight into the frame's storage, or into a cell when the
+		/// declared return type is open and carries no storage.
+		/// </summary>
+		void write_return(const TypeShape* shape, const void* payload, std::size_t bytes);
+
+		FrameEntryView get_return_view() const;
+
+		SHARD_FORCE_INLINE ObjectInstance get_return_slot() const { return m_returnSlot; }
+		SHARD_FORCE_INLINE ObjectInstance get_return_destination() const { return ObjectInstance(m_returnShape, m_returnEntry, m_collector); }
+		SHARD_FORCE_INLINE std::byte* get_return_entry() const { return m_returnEntry; }
+		SHARD_FORCE_INLINE std::size_t get_return_payload_bytes() const { return m_returnShape != nullptr ? m_returnShape->get_size() : 0; }
+
+		// ---- async -------------------------------------------------------------
+
+		SHARD_FORCE_INLINE std::uint32_t get_pending_children() const { return m_pendingChildren; }
+		SHARD_FORCE_INLINE void increment_pending_children() { ++m_pendingChildren; }
+		SHARD_FORCE_INLINE void decrement_pending_children() { if (m_pendingChildren > 0) --m_pendingChildren; }
+
+		SHARD_FORCE_INLINE std::byte* get_async_state() const { return m_asyncState; }
+		SHARD_FORCE_INLINE void set_async_state(std::byte* state) { m_asyncState = state; }
+
+		SHARD_FORCE_INLINE std::byte* get_awaited_state() const { return m_awaitedState; }
+		SHARD_FORCE_INLINE void set_awaited_state(std::byte* state) { m_awaitedState = state; }
+
+		SHARD_FORCE_INLINE bool get_suspended_at_return() const { return m_suspendedAtReturn; }
+		SHARD_FORCE_INLINE void set_suspended_at_return(bool value) { m_suspendedAtReturn = value; }
+
+		SHARD_FORCE_INLINE bool get_is_runnable() const { return m_runnable; }
+		SHARD_FORCE_INLINE void set_is_runnable(bool value) { m_runnable = value; }
+
+		// ---- traversal ---------------------------------------------------------
+
+		template<typename F>
+		void for_each_live_entry(F&& visitor)
+		{
+			for (std::uint32_t i = 0; i < m_evalDepth; ++i)
+			{
+				FrameEntryView view = entry_view(entry_at(i));
+				if (view.shape != nullptr)
+					visitor(view);
+			}
+		}
+
+		template<typename F>
+		void for_each_local(F&& visitor) const
+		{
+			for (std::size_t i = 0; i < m_localCount; ++i)
+				visitor(get_local(static_cast<std::uint16_t>(i)));
+		}
 	};
 }

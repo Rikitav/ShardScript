@@ -1,192 +1,94 @@
 #pragma once
-#include <shard/ShardScriptAPI.hpp>
+#include <shard/Definitions.hpp>
 
-#include <shard/semantic/symbols/TypeSymbol.hpp>
-#include <shard/semantic/symbols/FieldSymbol.hpp>
-#include <shard/runtime/TypeShape.hpp>
+#include <gmt/Ref.hpp>
 
-#include <string>
+#include <cstddef>
 #include <cstdint>
-#include <span>
-#include <memory>
+#include <string_view>
 
 namespace shard
 {
-	class CallStackFrame;
-	class MethodSymbol;
-	class ObjectInstance;
+	class TypeShape;
+	class FieldSymbol;
 	class GarbageCollector;
 
-	/// <summary>
-	/// Lightweight value wrapper over a single byte pointer plus the type
-	/// metadata needed to interpret it. It is NOT an owning object and is not
-	/// embedded inside heap allocations.
-	///
-	/// The pointer this wrapper holds is either:
-	///   - the payload of a GC-managed heap block whose layout is
-	///     `[GcHeader][payload]` (by-reference objects), or
-	///   - inline bytes inside a stack frame or an enclosing object's payload
-	///     (by-value objects).
-	///
-	/// The GcHeader is recovered by walking back `sizeof(GcHeader)` bytes from
-	/// the payload pointer and validating the magic; a null by-reference value
-	/// has a null payload pointer and therefore no GcHeader.
-	/// </summary>
 	class SHARD_API ObjectInstance
 	{
-		friend class GarbageCollector;
-
-	public:
-		struct GcHeader
-		{
-			static constexpr std::uint64_t MAGIC = 0x5348415244474348ULL; // "SHARDGCH
-			
-			const std::uint64_t Magic = MAGIC;
-			const TypeShape* Shape;
-			
-			std::int64_t ReferencesCounter;
-			bool Terminated;
-		};
-
-	private:
 		const TypeShape* m_shape;
-		std::byte* m_rawMemoryPtr;
+		std::byte* m_memory;
+		GarbageCollector* m_collector = nullptr;
 
-		inline GcHeader* getGcHeader() const
-		{
-			if (m_rawMemoryPtr == nullptr)
-				return nullptr;
+		static std::uint32_t resolve_field_slot(FieldSymbol* field);
 
-			GcHeader* header = reinterpret_cast<GcHeader*>(m_rawMemoryPtr - sizeof(GcHeader));
-			return header->Magic == GcHeader::MAGIC ? header : nullptr;
-		}
+		std::byte* element_address(std::int64_t index) const;
+		const TypeShape* resolve_element_shape(const TypeShape* elementShape) const;
+
+		// reading storage as a kind it does not hold is a defect, so fault loudly
+		void require_kind(std::uint32_t allowedKinds, const char* accessor) const;
+		void require_integral(std::size_t capacity, const char* accessor) const;
 
 	public:
-		inline ObjectInstance()
-			: m_shape(nullptr), m_rawMemoryPtr(nullptr) { }
+		ObjectInstance();
+		ObjectInstance(const TypeShape* shape, std::byte* memory, GarbageCollector* collector = nullptr);
 
-		inline ObjectInstance(const TypeShape* shape, std::byte* memory)
-			: m_shape(shape), m_rawMemoryPtr(memory) { }
+		static ObjectInstance null() { return ObjectInstance(nullptr, nullptr); }
 
-		~ObjectInstance() = default;
+		bool is_null() const { return m_memory == nullptr; }
+		friend bool operator==(const ObjectInstance& value, std::nullptr_t) noexcept { return value.is_null(); }
+		friend bool operator!=(const ObjectInstance& value, std::nullptr_t) noexcept { return !value.is_null(); }
+		friend bool operator==(std::nullptr_t, const ObjectInstance& value) noexcept { return value.is_null(); }
+		friend bool operator!=(std::nullptr_t, const ObjectInstance& value) noexcept { return !value.is_null(); }
 
-		inline bool operator==(const ObjectInstance& other) const { return m_rawMemoryPtr == other.m_rawMemoryPtr; }
-		inline bool operator!=(const ObjectInstance& other) const { return m_rawMemoryPtr != other.m_rawMemoryPtr; }
+		const TypeShape* get_shape() const { return m_shape; }
+		std::byte* get_memory() const { return m_memory; }
+		GarbageCollector* get_collector() const { return m_collector; }
 
-		inline bool IsHeapBacked() const
-		{
-			return getGcHeader() != nullptr;
-		}
+		// The type behind a reference instance: the slot may be declared wider than the
+		// value, and the header is the authority (a scalar has none).
+		const TypeShape* get_concrete_shape() const;
 
-		[[nodiscard]] const TypeSymbol* getInfo() const;
-		[[nodiscard]] const TypeShape* getShape() const;
-		[[nodiscard]] std::byte* getMemory() const;
-		[[nodiscard]] std::size_t getMemorySize() const;
-		[[nodiscard]] std::int64_t getReferencesCounter() const;
+		ObjectInstance retype(const TypeShape* shape) const { return ObjectInstance(shape, m_memory, m_collector); }
 
-		// Fields. A by-reference field slot stores a raw payload pointer; a
-		// by-value field slot stores the value's bytes inline.
-		ObjectInstance GetField(std::uint32_t slot);
-		ObjectInstance GetField(const FieldSymbol* field);
-		void SetField(std::uint32_t slot, ObjectInstance instance);
-		void SetField(const FieldSymbol* field, ObjectInstance instance);
+		ObjectInstance get_field(std::uint32_t slot) const;
+		ObjectInstance get_field(FieldSymbol* field) const;
+		void set_field(std::uint32_t slot, const ObjectInstance& value);
+		void set_field(FieldSymbol* field, const ObjectInstance& value);
 
-		// Arrays — same contract as GetField.
-		std::size_t GetArrayLength() const;
-		ObjectInstance GetElement(std::size_t index, CallStackFrame* frame = nullptr);
-		void SetElement(std::size_t index, ObjectInstance instance, CallStackFrame* frame = nullptr);
-		bool IsInBounds(std::size_t index);
+		void set_scalar_field(std::uint32_t slot, const ObjectInstance& value);
+		void init_reference_field(std::uint32_t slot, const ObjectInstance& value);
 
-		void IncrementReference() const;
-		void DecrementReference() const;
+		bool as_boolean() const;
+		std::int64_t as_integer() const;
+		double as_float() const;
+		wchar_t as_char() const;
+		std::uintptr_t as_nint() const;
+		std::byte* as_pointer() const;
+		std::wstring_view as_string() const;
 
-		// Null exists only for by-reference values: a null payload pointer.
-		// By-value values always have a valid inline payload and are never null.
-		[[nodiscard]] bool IsNullInstance() const;
+		// Value equality as the language defines it for containers: primitives by value
+		// (with int/float widening), references by identity, structs by their bytes.
+		// Promoted from the two library copies that had to agree on it.
+		bool equals(const ObjectInstance& other) const;
 
-		void WriteBoolean(const bool& value) const;
-		void WriteInteger(const std::int64_t& value) const;
-		void WriteDouble(const double& value) const;
-		void WriteCharacter(const wchar_t& value) const;
-		void WriteByte(const std::uint8_t& value) const;
+		// the length header of a variable length object (string, array)
+		std::int64_t as_length() const;
 
-		bool& AsBoolean() const;
-		std::int64_t& AsInteger() const;
-		double& AsDouble() const;
-		wchar_t& AsCharacter() const;
-		std::uint8_t& AsByte() const;
-		const wchar_t* AsString() const;
-		std::int64_t& AsStringLength() const;
-		void* AsNint() const;
+		// --- arrays: a length header followed by pointer-sized element slots; a value
+		// element's slot points at its own cell. Bounds checking stays with the caller.
+		std::int64_t array_length() const;	// 0 for a null array
+		ObjectInstance array_element(std::int64_t index, const TypeShape* elementShape = nullptr) const;
+		void set_array_element(std::int64_t index, ObjectInstance value, const TypeShape* elementShape = nullptr);
+		void clear_array_element(std::int64_t index);
 
-		/// <summary>
-		/// Helper method to unwrap native object handle, saved as nint
-		/// </summary>
-		/// <typeparam name="T"></typeparam>
-		/// <returns></returns>
-		template<typename T>
-		T* AsNint() const
-		{
-			return static_cast<T*>(AsNint());
-		}
+		// the storage of a 'byte[]': one shared block every element slot points into
+		std::uint8_t* byte_array_data() const;
 
-		std::byte* OffsetMemory(const std::size_t offset, const std::size_t size) const;
-		void ReadMemory(const std::size_t offset, const std::size_t size, void* dst) const;
-		void WriteMemory(const std::size_t offset, const std::size_t size, const void* src) const;
-	};
-
-	static ObjectInstance null_instance = ObjectInstance();
-
-	/// <summary>
-	/// RAII wrapper that keeps an ObjectInstance alive across an async boundary.
-	/// Holds the wrapper by value and roots/unroots the underlying heap object
-	/// (if any) via its GcHeader.
-	/// </summary>
-	struct SHARD_API ObjectRef
-	{
-		ObjectInstance Value;
-
-		ObjectRef() = default;
-
-		explicit ObjectRef(ObjectInstance value) : Value(value)
-		{
-			if (!Value.IsNullInstance())
-				Value.IncrementReference();
-		}
-
-		explicit ObjectRef(ObjectInstance* value)
-			: Value(value != nullptr ? *value : ObjectInstance())
-		{
-			if (!Value.IsNullInstance())
-				Value.IncrementReference();
-		}
-
-		~ObjectRef()
-		{
-			if (!Value.IsNullInstance())
-				Value.DecrementReference();
-		}
-
-		ObjectRef(const ObjectRef&) = delete;
-		ObjectRef& operator=(const ObjectRef&) = delete;
-
-		ObjectRef(ObjectRef&& other) noexcept : Value(other.Value)
-		{
-			other.Value = ObjectInstance();
-		}
-
-		ObjectRef& operator=(ObjectRef&& other) noexcept
-		{
-			if (this != &other)
-			{
-				if (!Value.IsNullInstance())
-					Value.DecrementReference();
-				Value = other.Value;
-				other.Value = ObjectInstance();
-			}
-			return *this;
-		}
-
-		[[nodiscard]] bool IsNull() const { return Value.IsNullInstance(); }
+		void write_boolean(bool value);
+		void write_integer(std::int64_t value);
+		void write_float(double value);
+		void write_char(wchar_t value);
+		void write_pointer(std::byte* value);
+		void write_length(std::int64_t value);
 	};
 }

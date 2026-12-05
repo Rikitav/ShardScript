@@ -1,182 +1,195 @@
 #include <shard/lexical/LexicalBuffer.hpp>
 #include <shard/lexical/LexicalAnalyzer.hpp>
 #include <shard/lexical/SourceProvider.hpp>
-#include <shard/analysis/TextLocation.hpp>
 
+#include <shard/parsing/TextLocation.hpp>
 #include <shard/parsing/SyntaxToken.hpp>
-#include <shard/lexical/TokenType.hpp>
+#include <shard/parsing/TokenType.hpp>
+
+#include <gmt/Containers.hpp>
 
 #include <string>
 #include <vector>
 
 using namespace shard;
 
-LexicalBuffer::LexicalBuffer() : Sequence(), CurrentIndex(0)
-{
-
-}
-
-LexicalBuffer::~LexicalBuffer()
-{
-	Sequence.clear();
-}
-
-LexicalBuffer LexicalBuffer::From(SourceProvider& reader)
+LexicalBuffer LexicalBuffer::from(SourceProvider& reader)
 {
 	LexicalBuffer sequenceReader;
-	while (reader.CanConsume())
+	while (reader.can_consume())
 	{
-		sequenceReader.Push(reader.Current());
-		reader.Consume();
+		sequenceReader.push_back(reader.current());
+		reader.consume();
 	}
 
 	return sequenceReader;
 }
 
-LexicalBuffer LexicalBuffer::From(SourceTextProvider& reader)
+LexicalBuffer LexicalBuffer::from(SourceTextProvider& reader)
 {
 	LexicalAnalyzer lexer(reader);
-	return LexicalBuffer::From(lexer);
+	return LexicalBuffer::from(lexer);
 }
 
-LexicalBuffer LexicalBuffer::From(std::vector<shard::SyntaxToken> fromvector)
+LexicalBuffer LexicalBuffer::from(gmt::vector<SyntaxToken> fromvector)
 {
 	LexicalBuffer buffer;
-	buffer.SetSequence(fromvector);
+	buffer.set_sequence(fromvector);
 	return buffer;
 }
 
-void LexicalBuffer::PopulateFrom(SourceProvider& reader)
+void LexicalBuffer::populate_from(SourceProvider& reader)
 {
-	while (reader.CanConsume())
+	while (reader.can_consume())
 	{
-		Push(reader.Current());
-		reader.Consume();
+		push_back(reader.current());
+		reader.consume();
 	}
 }
 
-void LexicalBuffer::PopulateFrom(SourceTextProvider& reader)
+void LexicalBuffer::populate_from(SourceTextProvider& reader)
 {
 	LexicalAnalyzer lexer(reader);
-	while (lexer.CanConsume())
+	while (lexer.can_consume())
 	{
-		Push(lexer.Current());
-		lexer.Consume();
+		push_back(lexer.current());
+		lexer.consume();
 	}
 }
 
-void LexicalBuffer::PopulateFrom(std::vector<SyntaxToken> fromvector)
+void LexicalBuffer::populate_from(gmt::vector<SyntaxToken> fromvector)
 {
 	for (const SyntaxToken& fromToken : fromvector)
-		Push(fromToken);
+		push_back(fromToken);
 }
 
-void LexicalBuffer::Push(SyntaxToken token)
+void LexicalBuffer::push_back(SyntaxToken token)
 {
-	Sequence.push_back(token);
+	m_sequence.push_back(token);
 }
 
-void LexicalBuffer::SetSequence(std::vector<SyntaxToken> setvector)
+bool LexicalBuffer::is_empty()
 {
-	Clear();
-	Sequence = setvector;
+	return m_sequence.empty();
 }
 
-void LexicalBuffer::SetIndex(std::size_t newIndex)
+void LexicalBuffer::set_sequence(gmt::vector<SyntaxToken> setvector)
 {
-	CurrentIndex = newIndex;
+	clear();
+	m_sequence = setvector;
 }
 
-SyntaxToken LexicalBuffer::At(std::size_t index)
+void LexicalBuffer::set_index(std::size_t newIndex)
 {
-	return Sequence.at(index);
+	m_currentIndex = newIndex;
+	m_pending.clear();
 }
 
-SyntaxToken LexicalBuffer::Front()
+SyntaxToken LexicalBuffer::at(std::size_t index)
 {
-	return Sequence.front();
+	return m_sequence.at(index);
 }
 
-SyntaxToken LexicalBuffer::Back()
+SyntaxToken LexicalBuffer::first()
 {
-	return Sequence.back();
+	return m_sequence.front();
 }
 
-std::vector<SyntaxToken>::iterator LexicalBuffer::begin()
+SyntaxToken LexicalBuffer::last()
 {
-	return Sequence.begin();
+	return m_sequence.back();
 }
 
-std::vector<SyntaxToken>::iterator LexicalBuffer::end()
+gmt::vector<SyntaxToken>::iterator LexicalBuffer::begin()
 {
-	return Sequence.end();
+	return m_sequence.begin();
 }
 
-std::vector<SyntaxToken>::const_iterator LexicalBuffer::begin() const
+gmt::vector<SyntaxToken>::iterator LexicalBuffer::end()
 {
-	return Sequence.begin();
+	return m_sequence.end();
 }
 
-std::vector<SyntaxToken>::const_iterator LexicalBuffer::end() const
+gmt::vector<SyntaxToken>::const_iterator LexicalBuffer::begin() const
 {
-	return Sequence.end();
+	return m_sequence.begin();
 }
 
-std::size_t LexicalBuffer::Size()
+gmt::vector<SyntaxToken>::const_iterator LexicalBuffer::end() const
 {
-	return Sequence.size();
+	return m_sequence.end();
 }
 
-void LexicalBuffer::Clear()
+std::size_t LexicalBuffer::size()
 {
-	CurrentIndex = 0;
-	Sequence.clear();
+	return m_sequence.size();
 }
 
-SyntaxToken LexicalBuffer::Current()
+void LexicalBuffer::clear()
 {
-	if (CurrentIndex >= Sequence.size())
+	m_currentIndex = 0;
+	m_sequence.clear();
+	m_pending.clear();
+}
+
+SyntaxToken LexicalBuffer::current()
+{
+	if (!m_pending.empty())
+		return m_pending.back();
+
+	if (m_currentIndex >= m_sequence.size())
 		return SyntaxToken(TokenType::EndOfFile, L"", TextLocation());
 
-	return Sequence[CurrentIndex];
+	return m_sequence[m_currentIndex];
 }
 
-SyntaxToken LexicalBuffer::Consume()
+SyntaxToken LexicalBuffer::consume()
 {
-	if (CurrentIndex >= Sequence.size())
+	if (!m_pending.empty())
+	{
+		SyntaxToken token = m_pending.back();
+		m_pending.pop_back();
+		return token;
+	}
+
+	if (m_currentIndex >= m_sequence.size())
 		return SyntaxToken(TokenType::EndOfFile, L"", TextLocation());
 
-	SyntaxToken token = Sequence[CurrentIndex];
-	CurrentIndex += 1;
+	SyntaxToken token = m_sequence[m_currentIndex];
+	m_currentIndex += 1;
 	return token;
 }
 
-SyntaxToken LexicalBuffer::Peek(int index)
+SyntaxToken LexicalBuffer::peek(int index)
 {
-	std::size_t target = CurrentIndex + 1 + static_cast<std::size_t>(index);
-	if (target >= Sequence.size())
+	// pending tokens are read newest-first, ahead of the sequence
+	const std::int64_t pendingCount = static_cast<std::int64_t>(m_pending.size());
+	const std::int64_t target = static_cast<std::int64_t>(index) + 1;
+
+	if (target < pendingCount)
+		return m_pending[m_pending.size() - 1 - static_cast<std::size_t>(target)];
+
+	const std::int64_t sequenceIndex = static_cast<std::int64_t>(m_currentIndex) + (target - pendingCount);
+	if (sequenceIndex < 0 || sequenceIndex >= static_cast<std::int64_t>(m_sequence.size()))
 		return SyntaxToken(TokenType::EndOfFile, L"", TextLocation());
 
-	return Sequence[target];
+	return m_sequence[static_cast<std::size_t>(sequenceIndex)];
 }
 
-void LexicalBuffer::PutBackToken(SyntaxToken token)
+void LexicalBuffer::put_back(SyntaxToken token)
 {
-	if (CurrentIndex > Sequence.size())
-		CurrentIndex = Sequence.size();
-
-	Sequence.insert(Sequence.begin() + CurrentIndex, token);
+	m_pending.push_back(token);
 }
 
-bool LexicalBuffer::CanConsume()
+bool LexicalBuffer::can_consume()
 {
-	return CurrentIndex < Sequence.size();
+	return !m_pending.empty() || m_currentIndex < m_sequence.size();
 }
 
-bool LexicalBuffer::CanPeek()
+bool LexicalBuffer::can_peek()
 {
-	if (Sequence.empty())
-		return false;
+	if (!m_pending.empty())
+		return true;
 
-	return CurrentIndex + 1 < Sequence.size();
+	return m_currentIndex + 1 < m_sequence.size();
 }

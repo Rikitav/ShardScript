@@ -1,702 +1,435 @@
-#include <shard/ShardScriptAPI.hpp>
-#include <shard/ShardScriptLIB.hpp>
-#include <shard/ApplicationDomain.hpp>
 #include <shard/CompilationContext.hpp>
 
-#include <shard/parsing/SourceParser.hpp>
-#include <shard/parsing/SyntaxTree.hpp>
-#include <shard/semantic/SemanticAnalyzer.hpp>
-#include <shard/compilation/LayoutGenerator.hpp>
+#include <shard/ApplicationDomain.hpp>
+#include <shard/LibraryMetadata.hpp>
 
-#include <shard/semantic/SemanticModel.hpp>
-#include <shard/semantic/SymbolTable.hpp>
-#include <shard/semantic/SemanticValidator.hpp>
+#include <shard/compilation/ByteCodeEmitter.hpp>
+#include <shard/compilation/VirtualProgramImage.hpp>
 
-#include <shard/analysis/DiagnosticsContext.hpp>
+#include <shard/lexical/FileReader.hpp>
 #include <shard/lexical/LexicalAnalyzer.hpp>
-#include <shard/lexical/SourceProvider.hpp>
+#include <shard/lexical/StringStreamReader.hpp>
 
-#include <shard/parsing/SyntaxKind.hpp>
+#include <shard/parsing/SourceParser.hpp>
+#include <shard/parsing/SyntaxToken.hpp>
 
-#include <shard/semantic/symbols/MethodSymbol.hpp>
-#include <shard/semantic/symbols/ParameterSymbol.hpp>
-#include <shard/semantic/symbols/AccessorSymbol.hpp>
-#include <shard/semantic/symbols/PropertySymbol.hpp>
-#include <shard/semantic/symbols/ConstructorSymbol.hpp>
-#include <shard/semantic/symbols/IndexatorSymbol.hpp>
+#include <shard/pragmatic/PragmaticAnalyzer.hpp>
+#include <shard/semantic/SemanticAnalyzer.hpp>
 
-#include <shard/parsing/nodes/MemberDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/CompilationUnitSyntax.hpp>
+#include <shard/parsing/SemanticVersion.hpp>
 
-#include <shard/parsing/nodes/MemberDeclarations/MethodDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/NamespaceDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/ClassDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/StructDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/ConstructorDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/PropertyDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/IndexatorDeclarationSyntax.hpp>
+#include <gmt/Containers.hpp>
 
-#include <shard/compilation/AbstractEmiter.hpp>
-#include <shard/compilation/AsyncStateMachineLowering.hpp>
-#include <shard/compilation/ProgramVirtualImage.hpp>
+#include <gmt/Concat.hpp>
+#include <gmt/Strings.hpp>
 
-#include <utilities/SemanticVersion.hpp>
-#include <utilities/LibraryLoader.hpp>
-#include <utilities/Strings.hpp>
-
-#include <string>
-#include <vector>
-#include <memory>
-#include <stdexcept>
-#include <filesystem>
-#include <map>
+#include <optional>
 #include <queue>
 #include <set>
+#include <stdexcept>
 #include <unordered_map>
-#include <unordered_set>
-
-#define SHARD_STRINGIFY_IMPL(x) #x
-#define SHARD_STRINGIFY(x) SHARD_STRINGIFY_IMPL(x)
+#include <utility>
 
 using namespace shard;
 
-typedef void (*GetMetadataFunction)(ShardLibMetadata& lib);
-typedef void (*EntryPointFunction)(CompilationContext& context);
+using GetMetadataFunction = void (*)(ShardLibMetadata& lib);
+using EntryPointFunction = void (*)(CompilationContext& context);
 
 namespace
 {
-	// ========================================================================
-	// Library dependency resolution
-	// ========================================================================
-    struct ResolvedLibrary
-    {
-        std::filesystem::path Path;
-        std::wstring Name;
-        std::wstring Description;
-        std::wstring Version;
-        std::vector<std::pair<std::wstring, std::wstring>> Dependencies;
-    };
-
-    struct LibraryDependency
-    {
-        const ResolvedLibrary* Source = nullptr;
-        std::wstring Name;
-        std::wstring VersionExpression;
-        const ResolvedLibrary* Target = nullptr;
-    };
-
-    static std::wstring CopyOrEmpty(const wchar_t* value)
-    {
-        return value != nullptr ? std::wstring(value) : std::wstring();
-    }
-
-    static bool TryReadLibraryMetadata(const std::filesystem::path& path, ResolvedLibrary& outLibrary)
-    {
-        utilities::SharedLibrary library;
-        try
-        {
-            library.Load(path);
-        }
-        catch (...)
-        {
-            return false;
-        }
-
-        GetMetadataFunction getMetadata = library.GetFunction<GetMetadataFunction>(SHARD_STRINGIFY(SHARDLIB_GETMETADATA_FUNCNAME));
-        if (getMetadata == nullptr)
-            return false;
-
-        ShardLibMetadata metadata;
-        getMetadata(metadata);
-
-        outLibrary.Path = path;
-        outLibrary.Name = CopyOrEmpty(metadata.Name);
-        outLibrary.Description = CopyOrEmpty(metadata.Description);
-        outLibrary.Version = CopyOrEmpty(metadata.Version);
-
-        if (metadata.Dependencies != nullptr)
-        {
-            for (std::size_t i = 0; i < metadata.DependenciesLength; ++i)
-            {
-                const ShardLibDependencyInfo* dep = &metadata.Dependencies[i];
-                if (dep->Name == nullptr)
-                    continue;
-
-                outLibrary.Dependencies.emplace_back(
-                    CopyOrEmpty(dep->Name),
-                    CopyOrEmpty(dep->VersionExpression));
-            }
-        }
-
-        return true;
-    }
-
-    static std::wstring GetLibraryDisplayName(const ResolvedLibrary* lib)
-    {
-        if (lib == nullptr)
-            return L"<unknown>";
-
-        if (!lib->Name.empty())
-        {
-            std::wstring result = lib->Name;
-            if (!lib->Version.empty())
-                result += L"@" + lib->Version;
-
-            return result;
-        }
-
-        return lib->Path.wstring();
-    }
-
-    static bool ResolveLibraryDependencies(
-        const std::vector<ResolvedLibrary>& libraries,
-        DiagnosticsContext& diagnostics,
-        std::vector<const ResolvedLibrary*>& outLoadOrder,
-        std::vector<LibraryDependency>& outResolvedDependencies)
-    {
-        // Build a name -> [libraries] multimap so multiple versions can coexist.
-        std::unordered_multimap<std::wstring, const ResolvedLibrary*> librariesByName;
-        for (const auto& lib : libraries)
-        {
-            if (!lib.Name.empty())
-                librariesByName.emplace(lib.Name, &lib);
-        }
-
-        // Resolve each library's dependencies to a concrete target library/version.
-        std::vector<LibraryDependency> resolved;
-        resolved.reserve(libraries.size() * 2);
-
-        for (const auto& lib : libraries)
-        {
-            for (const auto& dep : lib.Dependencies)
-            {
-                const std::wstring& depName = dep.first;
-                std::wstring versionExpr = !dep.second.empty() ? dep.second : L"*";
-
-                auto range = librariesByName.equal_range(depName);
-                if (range.first == range.second)
-                {
-                    diagnostics.ReportError(
-                        shard::SyntaxToken(),
-                        L"Library '" + GetLibraryDisplayName(&lib) +
-                        L"' depends on '" + depName +
-                        L"' which was not found.");
-
-                    return false;
-                }
-
-                const ResolvedLibrary* bestMatch = nullptr;
-                std::optional<semver::VersionExpression> expr;
-
-                if (versionExpr != L"*")
-                {
-                    auto parsed = semver::VersionExpression::Parse(versionExpr);
-                    if (!parsed.has_value())
-                    {
-                        diagnostics.ReportError(
-                            shard::SyntaxToken(),
-                            L"Library '" + GetLibraryDisplayName(&lib) +
-                            L"' has invalid version expression '" + versionExpr + L"' for dependency '" + depName + L"'.");
-                        
-						return false;
-                    }
-
-                    expr = parsed.value();
-                }
-
-                for (auto& it = range.first; it != range.second; ++it)
-                {
-                    const ResolvedLibrary* candidate = it->second;
-                    if (expr.has_value())
-                    {
-                        auto candidateVersion = semver::ParseVersion(
-                            !candidate->Version.empty()
-                                ? candidate->Version
-                                : L"0.0.0");
-
-                        if (!candidateVersion.has_value())
-                            continue;
-
-                        if (!expr.value().Satisfies(candidateVersion.value()))
-                            continue;
-                    }
-
-                    if (bestMatch == nullptr)
-                    {
-                        bestMatch = candidate;
-                    }
-                    else
-                    {
-                        auto bestVersion = semver::ParseVersion(
-                            !bestMatch->Version.empty()
-                                ? bestMatch->Version
-                                : L"0.0.0");
-
-                        auto candidateVersion = semver::ParseVersion(
-                            !candidate->Version.empty()
-                                ? candidate->Version
-                                : L"0.0.0");
-
-                        if (bestVersion.has_value() && candidateVersion.has_value())
-                        {
-                            if (candidateVersion.value() > bestVersion.value())
-                                bestMatch = candidate;
-                        }
-                    }
-                }
-
-                if (bestMatch == nullptr)
-                {
-                    diagnostics.ReportError(
-                        shard::SyntaxToken(),
-                        L"Library '" + GetLibraryDisplayName(&lib) +
-                        L"' requires '" + depName + L" " + versionExpr +
-                        L"' but no matching version was found.");
-
-                    return false;
-                }
-
-                resolved.push_back(LibraryDependency{ &lib, depName, versionExpr, bestMatch });
-            }
-        }
-
-        // Build dependency graph and run topological sort (Kahn's algorithm).
-        std::unordered_map<const ResolvedLibrary*, std::vector<const ResolvedLibrary*>> edges;
-        std::unordered_map<const ResolvedLibrary*, std::size_t> inDegree;
-
-        for (const auto& lib : libraries)
-            inDegree[&lib] = 0;
-
-        for (const auto& dep : resolved)
-        {
-            edges[dep.Target].push_back(dep.Source);
-            ++inDegree[dep.Source];
-        }
-
-        std::queue<const ResolvedLibrary*> queue;
-        for (const auto& lib : libraries)
-        {
-            if (inDegree[&lib] == 0)
-                queue.push(&lib);
-        }
-
-        std::vector<const ResolvedLibrary*> loadOrder;
-        loadOrder.reserve(libraries.size());
-
-        while (!queue.empty())
-        {
-            const ResolvedLibrary* current = queue.front();
-            queue.pop();
-            loadOrder.push_back(current);
-
-            auto it = edges.find(current);
-            if (it != edges.end())
-            {
-                for (const ResolvedLibrary* dependent : it->second)
-                {
-                    if (--inDegree[dependent] == 0)
-                        queue.push(dependent);
-                }
-            }
-        }
-
-        if (loadOrder.size() != libraries.size())
-        {
-            // Find a node involved in a cycle for the error message.
-            const ResolvedLibrary* cycleNode = nullptr;
-            for (const auto& lib : libraries)
-            {
-                if (inDegree[&lib] > 0)
-                {
-                    cycleNode = &lib;
-                    break;
-                }
-            }
-
-            std::wstring cycleNodeName = GetLibraryDisplayName(cycleNode);
-            diagnostics.ReportError(
-                shard::SyntaxToken(),
-                L"Circular library dependency detected" +
-                (cycleNodeName.empty() ? std::wstring() : L" involving '" + cycleNodeName + L"'") +
-                L".");
-
-            return false;
-        }
-
-        outLoadOrder = std::move(loadOrder);
-        outResolvedDependencies = std::move(resolved);
-        return true;
-    }
-}
-
-/*
-static void LinkExternSymbols(MemberDeclarationSyntax* member, LibraryHandle handle, SemanticModel& model, DiagnosticsContext& diagnostics)
-{
-	switch (member->Kind)
+	struct ResolvedLibrary
 	{
-		case SyntaxKind::ClassDeclaration:
+		std::filesystem::path path;
+		gmt::wstring name;
+		gmt::wstring description;
+		gmt::wstring version;
+		gmt::vector<std::pair<gmt::wstring, gmt::wstring>> dependencies;
+	};
+
+	struct LibraryDependency
+	{
+		const ResolvedLibrary* source = nullptr;
+		gmt::wstring name;
+		gmt::wstring versionExpression;
+		const ResolvedLibrary* target = nullptr;
+	};
+
+	gmt::wstring copy_or_empty(const wchar_t* value)
+	{
+		return value != nullptr ? gmt::wstring(value) : gmt::wstring();
+	}
+
+	// the image must stay loaded between the metadata pass and the entry point: unloading
+	// it would run the library's static initialisers a second time when it loads again
+	bool try_read_library_metadata(
+		const std::filesystem::path& path,
+		ResolvedLibrary& outLibrary,
+		gmt::vector<gmt::unique_ptr<gmt::SharedLibrary>>& keepAlive)
+	{
+		// the module is loaded by the constructor and throws when it cannot be
+		try
 		{
-			ClassDeclarationSyntax* classDecl = static_cast<ClassDeclarationSyntax*>(member);
-			for (const auto& child : classDecl->Members)
-				LinkExternSymbols(child.get(), handle, model, diagnostics);
-			
-			break;
+			gmt::unique_ptr<gmt::SharedLibrary> library = gmt::make_unique<gmt::SharedLibrary>(path);
+
+			GetMetadataFunction getMetadata = library->get_function<GetMetadataFunction>(SHARD_STRINGIFY(SHARDLIB_GETMETADATA_FUNCNAME));
+			if (getMetadata == nullptr)
+				return false;
+
+			ShardLibMetadata metadata;
+			getMetadata(metadata);
+
+			outLibrary.path = path;
+			outLibrary.name = copy_or_empty(metadata.Name);
+			outLibrary.description = copy_or_empty(metadata.Description);
+			outLibrary.version = copy_or_empty(metadata.Version);
+
+			if (metadata.Dependencies != nullptr)
+			{
+				for (std::size_t i = 0; i < metadata.DependenciesLength; ++i)
+				{
+					const ShardLibDependencyInfo& dep = metadata.Dependencies[i];
+					if (dep.Name == nullptr)
+						continue;
+
+					outLibrary.dependencies.emplace_back(copy_or_empty(dep.Name), copy_or_empty(dep.VersionExpression));
+				}
+			}
+
+			keepAlive.push_back(std::move(library));
+			return true;
 		}
-
-		case SyntaxKind::StructDeclaration:
+		catch (...)
 		{
-			StructDeclarationSyntax* structDecl = static_cast<StructDeclarationSyntax*>(member);
-			for (const auto& child : structDecl->Members)
-				LinkExternSymbols(child.get(), handle, model, diagnostics);
-
-			break;
-		}
-
-		case SyntaxKind::MethodDeclaration:
-		{
-			MethodDeclarationSyntax* method = static_cast<MethodDeclarationSyntax*>(member);
-			MethodSymbol* symbol = static_cast<MethodSymbol*>(model.Table->LookupSymbol(method).value_or(nullptr));
-
-			if (symbol == nullptr || !symbol->IsExtern || symbol->LinkSymbol.empty())
-				break;
-
-			std::string procName = WStringToUtf8(symbol->LinkSymbol);
-			void* proc = GetLibFunction(handle, procName.c_str());
-
-			if (proc != nullptr)
-			{
-				symbol->FunctionPointer = reinterpret_cast<MethodSymbolDelegate>(proc);
-			}
-			else
-			{
-				diagnostics.ReportError(method->IdentifierToken, L"Could not link extern method '" + symbol->FullName + L"' to symbol '" + symbol->LinkSymbol + L"'");
-			}
-
-			break;
-		}
-
-		case SyntaxKind::ConstructorDeclaration:
-		{
-			ConstructorDeclarationSyntax* ctor = static_cast<ConstructorDeclarationSyntax*>(member);
-			ConstructorSymbol* symbol = static_cast<ConstructorSymbol*>(model.Table->LookupSymbol(ctor).value_or(nullptr));
-			
-			if (symbol == nullptr || !symbol->IsExtern || symbol->LinkSymbol.empty())
-				break;
-
-			std::string procName = WStringToUtf8(symbol->LinkSymbol);
-			void* proc = GetLibFunction(handle, procName.c_str());
-			
-			if (proc != nullptr)
-			{
-				symbol->FunctionPointer = reinterpret_cast<MethodSymbolDelegate>(proc);
-			}
-			else
-			{
-				diagnostics.ReportError(ctor->IdentifierToken, L"Could not link extern constructor '" + symbol->FullName + L"' to symbol '" + symbol->LinkSymbol + L"'");
-			}
-			
-			break;
-		}
-
-		case SyntaxKind::PropertyDeclaration:
-		{
-			PropertyDeclarationSyntax* prop = static_cast<PropertyDeclarationSyntax*>(member);
-			PropertySymbol* propSymbol = static_cast<PropertySymbol*>(model.Table->LookupSymbol(prop).value_or(nullptr));
-			
-			if (propSymbol == nullptr)
-				break;
-
-			if (propSymbol->Getter != nullptr && propSymbol->Getter->IsExtern && !propSymbol->Getter->LinkSymbol.empty())
-			{
-				std::string procName = WStringToUtf8(propSymbol->Getter->LinkSymbol);
-				void* proc = GetLibFunction(handle, procName.c_str());
-				
-				if (proc != nullptr)
-				{
-					propSymbol->Getter->FunctionPointer = reinterpret_cast<MethodSymbolDelegate>(proc);
-				}
-				else
-				{
-					diagnostics.ReportError(prop->IdentifierToken, L"Could not link extern getter '" + propSymbol->Getter->FullName + L"' to symbol '" + propSymbol->Getter->LinkSymbol + L"'");
-				}
-			}
-
-			if (propSymbol->Setter != nullptr && propSymbol->Setter->IsExtern && !propSymbol->Setter->LinkSymbol.empty())
-			{
-				std::string procName = WStringToUtf8(propSymbol->Setter->LinkSymbol);
-				void* proc = GetLibFunction(handle, procName.c_str());
-
-				if (proc != nullptr)
-				{
-					propSymbol->Setter->FunctionPointer = reinterpret_cast<MethodSymbolDelegate>(proc);
-				}
-				else
-				{
-					diagnostics.ReportError(prop->IdentifierToken, L"Could not link extern setter '" + propSymbol->Setter->FullName + L"' to symbol '" + propSymbol->Setter->LinkSymbol + L"'");
-				}
-			}
-
-			break;
-		}
-
-		case SyntaxKind::IndexatorDeclaration:
-		{
-			IndexatorDeclarationSyntax* indexer = static_cast<IndexatorDeclarationSyntax*>(member);
-			IndexatorSymbol* idxSymbol = static_cast<IndexatorSymbol*>(model.Table->LookupSymbol(indexer).value_or(nullptr));
-
-			if (idxSymbol == nullptr)
-				break;
-
-			if (idxSymbol->Getter != nullptr && idxSymbol->Getter->IsExtern && !idxSymbol->Getter->LinkSymbol.empty())
-			{
-				std::string procName = WStringToUtf8(idxSymbol->Getter->LinkSymbol);
-				void* proc = GetLibFunction(handle, procName.c_str());
-
-				if (proc != nullptr)
-				{
-					idxSymbol->Getter->FunctionPointer = reinterpret_cast<MethodSymbolDelegate>(proc);
-				}
-				else
-				{
-					diagnostics.ReportError(indexer->IdentifierToken, L"Could not link extern indexer getter '" + idxSymbol->Getter->FullName + L"' to symbol '" + idxSymbol->Getter->LinkSymbol + L"'");
-				}
-			}
-
-			if (idxSymbol->Setter != nullptr && idxSymbol->Setter->IsExtern && !idxSymbol->Setter->LinkSymbol.empty())
-			{
-				std::string procName = WStringToUtf8(idxSymbol->Setter->LinkSymbol);
-				void* proc = GetLibFunction(handle, procName.c_str());
-
-				if (proc != nullptr)
-				{
-					idxSymbol->Setter->FunctionPointer = reinterpret_cast<MethodSymbolDelegate>(proc);
-				}
-				else
-				{
-					diagnostics.ReportError(indexer->IdentifierToken, L"Could not link extern indexer setter '" + idxSymbol->Setter->FullName + L"' to symbol '" + idxSymbol->Setter->LinkSymbol + L"'");
-				}
-			}
-
-			break;
+			return false;
 		}
 	}
-}
-*/
 
-CompilationContext::CompilationContext()
-	: Tree(), Model(Tree), Diagnostics(), Parser(Diagnostics), Semanter(Diagnostics), Layouter(Diagnostics)
+	gmt::wstring get_library_display_name(const ResolvedLibrary* lib)
+	{
+		if (lib == nullptr)
+			return L"<unknown>";
+
+		if (lib->name.empty())
+			return gmt::wstring(lib->path.wstring());
+
+		if (lib->version.empty())
+			return lib->name;
+
+		return gmt::wconcat(lib->name, L"@", lib->version);
+	}
+
+	bool resolve_library_dependencies(
+		const gmt::vector<ResolvedLibrary>& libraries,
+		DiagnosticsContext& diagnostics,
+		gmt::vector<const ResolvedLibrary*>& outLoadOrder)
+	{
+		// name -> libraries multimap, so multiple versions can coexist
+		gmt::unordered_multimap<gmt::wstring, const ResolvedLibrary*> librariesByName;
+		for (const ResolvedLibrary& lib : libraries)
+		{
+			if (!lib.name.empty())
+				librariesByName.emplace(lib.name, &lib);
+		}
+
+		gmt::vector<LibraryDependency> resolved;
+		resolved.reserve(libraries.size() * 2);
+
+		for (const ResolvedLibrary& lib : libraries)
+		{
+			for (const auto& dep : lib.dependencies)
+			{
+				const gmt::wstring& depName = dep.first;
+				gmt::wstring versionExpr = !dep.second.empty() ? dep.second : L"*";
+
+				auto range = librariesByName.equal_range(depName);
+				if (range.first == range.second)
+				{
+					diagnostics.report_error(
+						SyntaxToken(),
+						gmt::wconcat(L"Library '", get_library_display_name(&lib), L"' depends on '", depName, L"' which was not found"));
+
+					return false;
+				}
+
+				std::optional<semver::VersionExpression> expr;
+				if (versionExpr != L"*")
+				{
+					std::optional<semver::VersionExpression> parsed = semver::VersionExpression::parse(versionExpr);
+					if (!parsed.has_value())
+					{
+						diagnostics.report_error(
+							SyntaxToken(),
+							gmt::wconcat(L"Library '", get_library_display_name(&lib), L"' has invalid version expression '", versionExpr, L"' for dependency '", depName, L"'"));
+
+						return false;
+					}
+
+					expr = parsed.value();
+				}
+
+				const ResolvedLibrary* bestMatch = nullptr;
+				for (auto it = range.first; it != range.second; ++it)
+				{
+					const ResolvedLibrary* candidate = it->second;
+					if (expr.has_value())
+					{
+						const gmt::wstring& candidateText = !candidate->version.empty() ? candidate->version : L"0.0.0";
+						std::optional<semver::SemanticVersion> candidateVersion = semver::parse_version(candidateText);
+						if (!candidateVersion.has_value())
+							continue;
+
+						if (!expr.value().satisfies(candidateVersion.value()))
+							continue;
+					}
+
+					if (bestMatch == nullptr)
+					{
+						bestMatch = candidate;
+						continue;
+					}
+
+					const gmt::wstring& bestText = !bestMatch->version.empty() ? bestMatch->version : L"0.0.0";
+					const gmt::wstring& candidateText = !candidate->version.empty() ? candidate->version : L"0.0.0";
+					std::optional<semver::SemanticVersion> bestVersion = semver::parse_version(bestText);
+					std::optional<semver::SemanticVersion> candidateVersion = semver::parse_version(candidateText);
+
+					if (bestVersion.has_value() && candidateVersion.has_value() && candidateVersion.value() > bestVersion.value())
+						bestMatch = candidate;
+				}
+
+				if (bestMatch == nullptr)
+				{
+					diagnostics.report_error(
+						SyntaxToken(),
+						gmt::wconcat(L"Library '", get_library_display_name(&lib), L"' requires '", depName, L" ", versionExpr, L"' but no matching version was found"));
+
+					return false;
+				}
+
+				resolved.push_back(LibraryDependency{ &lib, depName, versionExpr, bestMatch });
+			}
+		}
+
+		// topological sort (Kahn's algorithm) over the resolved dependency graph
+		gmt::unordered_map<const ResolvedLibrary*, gmt::vector<const ResolvedLibrary*>> edges;
+		gmt::unordered_map<const ResolvedLibrary*, std::size_t> inDegree;
+
+		for (const ResolvedLibrary& lib : libraries)
+			inDegree[&lib] = 0;
+
+		for (const LibraryDependency& dep : resolved)
+		{
+			edges[dep.target].push_back(dep.source);
+			++inDegree[dep.source];
+		}
+
+		std::queue<const ResolvedLibrary*> queue;
+		for (const ResolvedLibrary& lib : libraries)
+		{
+			if (inDegree[&lib] == 0)
+				queue.push(&lib);
+		}
+
+		gmt::vector<const ResolvedLibrary*> loadOrder;
+		loadOrder.reserve(libraries.size());
+
+		while (!queue.empty())
+		{
+			const ResolvedLibrary* current = queue.front();
+			queue.pop();
+			loadOrder.push_back(current);
+
+			auto it = edges.find(current);
+			if (it == edges.end())
+				continue;
+
+			for (const ResolvedLibrary* dependent : it->second)
+			{
+				if (--inDegree[dependent] == 0)
+					queue.push(dependent);
+			}
+		}
+
+		if (loadOrder.size() != libraries.size())
+		{
+			const ResolvedLibrary* cycleNode = nullptr;
+			for (const ResolvedLibrary& lib : libraries)
+			{
+				if (inDegree[&lib] > 0)
+				{
+					cycleNode = &lib;
+					break;
+				}
+			}
+
+			gmt::wstring cycleNodeName = get_library_display_name(cycleNode);
+			diagnostics.report_error(
+				SyntaxToken(),
+				gmt::wconcat(L"Circular library dependency detected involving '", cycleNodeName, L"'"));
+
+			return false;
+		}
+
+		outLoadOrder = std::move(loadOrder);
+		return true;
+	}
+}
+
+CompilationContext::CompilationContext() :
+	m_state(gmt::make_shared<CompilationState>()),
+	m_libraries(m_state->m_libraries),
+	m_tree(m_state->m_tree),
+	m_diagnostics(m_state->m_diagnostics),
+	m_model(m_state->m_model),
+	m_pragmatic(m_state->m_pragmatic)
 {
-
 }
 
-CompilationContext::~CompilationContext()
+CompilationContext::~CompilationContext() = default;
+
+void CompilationContext::enrich_tree(SourceProvider& provider)
 {
-	// Libraries are unloaded automatically by the SharedLibrary destructors.
+	SourceParser parser(m_tree, m_diagnostics);
+	parser.FromSourceProvider(provider);
 }
 
-SyntaxTree& CompilationContext::GetSyntaxTree()
+void CompilationContext::parse_file(const std::filesystem::path path)
 {
-	return Tree;
+	FileReader reader(gmt::wstring(path.wstring()));
+	LexicalAnalyzer lexer(reader);
+	enrich_tree(lexer);
 }
 
-SemanticModel& CompilationContext::GetSemanticModel()
+void CompilationContext::parse_source(const gmt::wstring& name, const gmt::wstring& source)
 {
-	return Model;
+	StringStreamReader reader(name, source);
+	LexicalAnalyzer lexer(reader);
+	enrich_tree(lexer);
 }
 
-const SemanticModel& CompilationContext::GetSemanticModel() const
+void CompilationContext::add_lib(const std::filesystem::path& path)
 {
-	return Model;
+	add_lib(gmt::SharedLibrary(path));
 }
 
-DiagnosticsContext& CompilationContext::GetDiagnosticsContext()
-{
-	return Diagnostics;
-}
-
-SourceParser& CompilationContext::GetParser()
-{
-	return Parser;
-}
-
-SemanticAnalyzer& CompilationContext::GetSemanticAnalyzer()
-{
-	return Semanter;
-}
-
-LayoutGenerator& CompilationContext::GetLayoutGenerator()
-{
-	return Layouter;
-}
-
-void CompilationContext::AddLib(const std::filesystem::path& path)
-{
-	AddLib(utilities::SharedLibrary(path));
-}
-
-void CompilationContext::AddLib(const LibraryHandle& handle)
+void CompilationContext::add_lib(LibraryHandle handle)
 {
 	if (handle == nullptr)
 		throw std::runtime_error("library handle is null");
 
-	AddLib(utilities::SharedLibrary(handle));
+	add_lib(gmt::SharedLibrary(handle));
 }
 
-void CompilationContext::AddLib(utilities::SharedLibrary library)
+void CompilationContext::add_lib(gmt::SharedLibrary library)
 {
-	if (!library.IsLoaded())
+	if (!library.is_loaded())
 		throw std::runtime_error("library is not loaded");
 
-	EntryPointFunction entryPoint = library.GetFunction<EntryPointFunction>("ShardLib_EntryPoint");
-
+	EntryPointFunction entryPoint = library.get_function<EntryPointFunction>(SHARD_STRINGIFY(SHARDLIB_ENTRYPOINT_FUNCNAME));
 	if (entryPoint == nullptr)
 	{
-		std::filesystem::path path = library.GetPath();
+		const std::filesystem::path& path = library.get_path();
 		if (path.empty())
 			throw std::runtime_error("library \"<UNKNOWN>\" does not export ShardLib_EntryPoint");
 
-		throw std::runtime_error("library \"" + strings::WideToUtf8(path.wstring()) + "\" does not export ShardLib_EntryPoint");
+		throw std::runtime_error(("library \"" + gmt::wide_to_utf8(path.wstring()) + "\" does not export ShardLib_EntryPoint").c_str());
 	}
 
-	try
-	{
-		entryPoint(*this);
-
-		// Run cross-symbol checks (interface implementations, etc.) for
-		// symbols produced by the library entry point before marking them ready.
-		SemanticValidator validator(Model, Diagnostics);
-		validator.ValidateAllSymbols();
-
-		// Native-library symbols are fully constructed by the entry point and do
-		// not go through the source-based analyzer passes.
-		Model.Table->MarkJustCreatedSymbolsReady();
-
-		if (ReAnalyze)
-			Semanter.Analyze(Tree, Model);
-
-		/*
-		for (const auto& unit : PendingSources)
-		{
-			for (const auto& member : unit->Members)
-				LinkExternSymbols(member.get(), handle, Model, Diagnostics);
-		}
-		*/
-
-		PendingSources.clear();
-		Libraries.push_back(std::move(library));
-		ReAnalyze = false;
-	}
-	catch (const std::exception&)
-	{
-		throw;
-	}
+	// the entry point builds the library's symbols into the table and may
+	// inject source through parse_source; library symbols stay owned by this
+	// context's semantic model
+	entryPoint(*this);
+	m_libraries.push_back(std::move(library));
 }
 
-void CompilationContext::AddLibraries(const std::vector<std::filesystem::path>& paths)
+void CompilationContext::add_libraries(const gmt::vector<std::filesystem::path>& paths)
 {
-    std::vector<ResolvedLibrary> libraries;
-    libraries.reserve(paths.size());
+	gmt::vector<ResolvedLibrary> libraries;
+	libraries.reserve(paths.size());
 
-    for (const auto& path : paths)
-    {
-        ResolvedLibrary lib;
-        if (!TryReadLibraryMetadata(path, lib))
-            continue;
+	// every image stays loaded while the entry points run; the context takes its own
+	// reference in add_lib, so this only releases the metadata pass's reference
+	gmt::vector<gmt::unique_ptr<gmt::SharedLibrary>> keepAlive;
+	keepAlive.reserve(paths.size());
 
-        libraries.push_back(std::move(lib));
-    }
-
-    std::vector<const ResolvedLibrary*> loadOrder;
-    std::vector<LibraryDependency> resolvedDependencies;
-
-    if (!ResolveLibraryDependencies(libraries, Diagnostics, loadOrder, resolvedDependencies))
-        return;
-
-    // Deduplicate by (name, version) while preserving topological order.
-    std::set<std::pair<std::wstring, std::wstring>> loaded;
-    for (const ResolvedLibrary* lib : loadOrder)
-    {
-        std::wstring name = !lib->Name.empty() ? lib->Name : lib->Path.wstring();
-        std::wstring version = lib->Version;
-
-        auto key = std::make_pair(name, version);
-        if (loaded.find(key) != loaded.end())
-            continue;
-
-        loaded.insert(key);
-        AddLib(lib->Path);
-    }
-}
-
-void CompilationContext::ProvideSource(SourceTextProvider* source)
-{
-	try
+	for (const std::filesystem::path& path : paths)
 	{
-		std::size_t beforeEnrich = Tree.CompilationUnits.size();
-		LexicalAnalyzer lexer(source, false);
-		EnrichTree(lexer, CompilationUnitOrigin::DynamicLib);
-
-		std::size_t afterEnrich = Tree.CompilationUnits.size();
-		for (std::size_t i = beforeEnrich; i < afterEnrich; i++)
+		ResolvedLibrary lib;
+		if (!try_read_library_metadata(path, lib, keepAlive))
 		{
-			CompilationUnitSyntax* unit = Tree.CompilationUnits[i].get();
-			PendingSources.push_back(unit);
+			m_diagnostics.report_warning(SyntaxToken(), gmt::wconcat(L"Not a ShardScript library: '", path.wstring(), L"'"));
+			continue;
 		}
 
-		ReAnalyze = true;
+		libraries.push_back(std::move(lib));
 	}
-	catch (...)
-	{
 
-	}
-}
-
-void CompilationContext::EnrichTree(SourceProvider& sourceProvider, CompilationUnitOrigin origin)
-{
-	Parser.FromSourceProvider(Tree, sourceProvider);
-	Tree.CompilationUnits.back()->Origin = origin;
-	ReAnalyze = true;
-}
-
-void CompilationContext::AnalyzeTree()
-{
-	if (!ReAnalyze)
+	gmt::vector<const ResolvedLibrary*> loadOrder;
+	if (!resolve_library_dependencies(libraries, m_diagnostics, loadOrder))
 		return;
 
-	Semanter.Analyze(Tree, Model);
-	ReAnalyze = false;
+	// deduplicate by (name, version) while preserving topological order
+	gmt::set<std::pair<gmt::wstring, gmt::wstring>> loaded;
+	for (const ResolvedLibrary* lib : loadOrder)
+	{
+		gmt::wstring name = !lib->name.empty() ? lib->name : gmt::wstring(lib->path.wstring());
+		std::pair<gmt::wstring, gmt::wstring> key = std::make_pair(name, lib->version);
+		if (loaded.contains(key))
+			continue;
+
+		loaded.insert(key);
+		add_lib(lib->path);
+	}
 }
 
-std::unique_ptr<ApplicationDomain> CompilationContext::Compile()
+bool CompilationContext::analyze_tree()
 {
-	if (ReAnalyze)
-		AnalyzeTree();
+	SemanticAnalyzer semanticAnalyzer(m_diagnostics);
+	semanticAnalyzer.analyze(m_tree, m_model);
 
-	AsyncStateMachineLowering lowering(*this, Model, Tree, Diagnostics);
-	lowering.Prepare();
+	PragmaticAnalyzer pragmaticAnalyzer(m_diagnostics);
+	pragmaticAnalyzer.analyze(m_tree, m_model, m_pragmatic);
+	return !m_diagnostics.has_errors();
+}
 
-	Layouter.Generate(Model);
-	if (Diagnostics.AnyError)
-		throw diagnostics_exception("Model layout generation ended with errors.");
+bool CompilationContext::emit_program()
+{
+	m_image = gmt::make_unique<VirtualProgramImage>();
 
-	Model.Table->MarkAllSymbolsReady();
+	ByteCodeEmitter emitter(*m_image, m_model, m_pragmatic, m_diagnostics);
+	emitter.emit(m_tree);
+	return !m_diagnostics.has_errors();
+}
 
-	std::unique_ptr<ProgramVirtualImage> programPtr = std::make_unique<ProgramVirtualImage>();
-    programPtr->TypeShapes = Model.TypeShapes;
-    
-    ProgramVirtualImage& program = *programPtr;
-	lowering.Emit(program);
+gmt::unique_ptr<ApplicationDomain> CompilationContext::compile()
+{
+	if (m_image == nullptr)
+		throw std::logic_error("compile requires an emitted program image");
 
-	AbstractEmiter emiter(program, Model, Diagnostics);
-	if (!PopExpressionStatement)
-		emiter.SetPopExpressionStatement(false);
+	return gmt::make_unique<ApplicationDomain>(std::move(m_image), m_state);
+}
 
-	emiter.VisitSyntaxTree(Tree);
-	if (SetEntryPoint)
-		emiter.SetEntryPoint();
+SyntaxTree& CompilationContext::get_syntax_tree()
+{
+	return m_tree;
+}
 
-	if (Diagnostics.AnyError)
-		throw diagnostics_exception("Code Compilation ended with errors.");
+SemanticModel& CompilationContext::get_semantic_model()
+{
+	return m_model;
+}
 
-	return std::make_unique<ApplicationDomain>(std::move(programPtr));
+PragmaticModel& CompilationContext::get_pragmatic_model()
+{
+	return m_pragmatic;
+}
+
+DiagnosticsContext& CompilationContext::get_diagnostics()
+{
+	return m_diagnostics;
+}
+
+VirtualProgramImage& CompilationContext::get_program()
+{
+	return *m_image;
 }

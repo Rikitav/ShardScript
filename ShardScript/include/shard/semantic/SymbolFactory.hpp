@@ -1,154 +1,130 @@
 #pragma once
-#include <shard/ShardScriptAPI.hpp>
+#include <shard/Definitions.hpp>
 
-#include <shard/analysis/DiagnosticsContext.hpp>
+#include <shard/parsing/SyntaxToken.hpp>
+#include <shard/parsing/nodes/directives/NamespaceDirectiveSyntax.hpp>
+#include <shard/parsing/nodes/lists/ParametersListSyntax.hpp>
+#include <shard/parsing/nodes/loops/ForInStatementSyntax.hpp>
+#include <shard/parsing/nodes/members/AccessorDeclarationSyntax.hpp>
+#include <shard/parsing/nodes/members/ConstructorDeclarationSyntax.hpp>
+#include <shard/parsing/nodes/members/DelegateDeclarationSyntax.hpp>
+#include <shard/parsing/nodes/members/EnumDeclarationSyntax.hpp>
+#include <shard/parsing/nodes/members/FieldDeclarationSyntax.hpp>
+#include <shard/parsing/nodes/members/FunctionDeclarationSyntax.hpp>
+#include <shard/parsing/nodes/members/IndexatorDeclarationSyntax.hpp>
+#include <shard/parsing/nodes/members/InterfaceDeclarationSyntax.hpp>
+#include <shard/parsing/nodes/members/OperatorDeclarationSyntax.hpp>
+#include <shard/parsing/nodes/members/PropertyDeclarationSyntax.hpp>
+#include <shard/parsing/nodes/members/StructDeclarationSyntax.hpp>
+#include <shard/parsing/nodes/statements/VariableStatementSyntax.hpp>
+#include <shard/parsing/nodes/types/ArrayTypeSyntax.hpp>
+#include <shard/parsing/nodes/types/GenericTypeSyntax.hpp>
+#include <shard/parsing/nodes/types/NullableTypeSyntax.hpp>
+
 #include <shard/semantic/SymbolTable.hpp>
-
-#include <shard/parsing/nodes/MemberDeclarations/NamespaceDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/StructDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/ClassDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/InterfaceDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/DelegateDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/EnumDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/FieldDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/PropertyDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/AccessorDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/ConstructorDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/MethodDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/OperatorDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/IndexatorDeclarationSyntax.hpp>
-
-#include <shard/parsing/nodes/Types/ArrayTypeSyntax.hpp>
-#include <shard/parsing/nodes/Types/GenericTypeSyntax.hpp>
-#include <shard/parsing/nodes/Types/DelegateTypeSyntax.hpp>
-
-#include <shard/parsing/nodes/Statements/VariableStatementSyntax.hpp>
-
-#include <shard/parsing/nodes/Loops/ForEachStatementSyntax.hpp>
-#include <shard/parsing/nodes/Loops/ForInStatementSyntax.hpp>
-
-#include <shard/semantic/symbols/NamespaceSymbol.hpp>
-#include <shard/semantic/symbols/ClassSymbol.hpp>
-#include <shard/semantic/symbols/EnumSymbol.hpp>
-#include <shard/semantic/symbols/InterfaceSymbol.hpp>
-#include <shard/semantic/symbols/StructSymbol.hpp>
-#include <shard/semantic/symbols/MethodSymbol.hpp>
-#include <shard/semantic/symbols/OperatorSymbol.hpp>
+#include <shard/semantic/symbols/AccessorSymbol.hpp>
+#include <shard/semantic/symbols/ArrayTypeSymbol.hpp>
 #include <shard/semantic/symbols/ConstructorSymbol.hpp>
+#include <shard/semantic/symbols/DelegateTypeSymbol.hpp>
+#include <shard/semantic/symbols/EnumSymbol.hpp>
+#include <shard/semantic/symbols/FieldSymbol.hpp>
+#include <shard/semantic/symbols/GenericTypeSymbol.hpp>
+#include <shard/semantic/symbols/IndexatorSymbol.hpp>
+#include <shard/semantic/symbols/InterfaceSymbol.hpp>
+#include <shard/semantic/symbols/MemberSymbol.hpp>
+#include <shard/semantic/symbols/MethodSymbol.hpp>
+#include <shard/semantic/symbols/NamespaceSymbol.hpp>
+#include <shard/semantic/symbols/NullableTypeSymbol.hpp>
+#include <shard/semantic/symbols/OperatorSymbol.hpp>
+#include <shard/semantic/symbols/ParameterSymbol.hpp>
+#include <shard/semantic/symbols/PropertySymbol.hpp>
+#include <shard/semantic/symbols/StructSymbol.hpp>
 #include <shard/semantic/symbols/TypeParameterSymbol.hpp>
 #include <shard/semantic/symbols/VariableSymbol.hpp>
-#include <shard/semantic/symbols/ParameterSymbol.hpp>
-#include <shard/semantic/symbols/IndexatorSymbol.hpp>
-#include <shard/semantic/symbols/AccessorSymbol.hpp>
-#include <shard/semantic/symbols/GenericTypeSymbol.hpp>
 
-#include <shard/semantic/symbols/DelegateTypeSymbol.hpp>
-#include <shard/semantic/symbols/ArrayTypeSymbol.hpp>
+#include <gmt/Containers.hpp>
+#include <gmt/Ref.hpp>
+#include <span>
 
-#include <shard/semantic/SyntaxSymbol.hpp>
-
-#include <string>
+#include <cstdint>
+#include <string_view>
+#include <span>
 #include <vector>
-#include <memory>
 
 namespace shard
 {
 	class SHARD_API SymbolFactory
 	{
-		SymbolTable* Table;
+		SymbolTable* m_table;
 
-		void SetAccesibility(std::vector<SyntaxToken> modifiers, SymbolAccesibility& accesibility, SymbolLinking& linking);
-
-		std::wstring FormatFullName(SyntaxSymbol* symbol);
-		std::wstring FormatFullName(SyntaxSymbol* symbol, SyntaxSymbol* parent);
-		std::wstring FormatMethodSignature(MethodSymbol* method);
-		std::wstring FormatTypeName(TypeSymbol* type);
+		void apply_modifiers(std::span<const SyntaxToken> modifiers, MemberSymbol& symbol);
 
 	public:
 		SymbolFactory(SymbolTable* table)
-			: Table(table) { }
+			: m_table(table) { }
 
-		NamespaceSymbol* Namespace(NamespaceDeclarationSyntax* node);
-		NamespaceSymbol* Namespace(const std::wstring& name);
-		NamespaceSymbol* Namespace(const wchar_t* name);
-		StructSymbol* Struct(StructDeclarationSyntax* node);
-		StructSymbol* Struct(const std::wstring& name);
-		StructSymbol* Struct(const wchar_t* name);
-		ClassSymbol* Class(ClassDeclarationSyntax* node);
-		ClassSymbol* Class(const std::wstring& name);
-		ClassSymbol* Class(const wchar_t* name);
+		NamespaceSymbol* create_namespace(const NamespaceDirectiveSyntax* node);
+		NamespaceSymbol* create_namespace(std::wstring_view qualifiedName);
 
-		EnumSymbol* Enum(EnumDeclarationSyntax* node, bool isFlags = false);
-		EnumSymbol* Enum(const std::wstring& name, bool isFlags = false);
-		EnumSymbol* Enum(const wchar_t* name, bool isFlags = false);
+		StructSymbol* create_struct(const StructDeclarationSyntax* node, SyntaxSymbol* parent);
+		StructSymbol* create_struct(std::wstring_view name, SyntaxSymbol* parent);
 
-		InterfaceSymbol* Interface(InterfaceDeclarationSyntax* node);
-		InterfaceSymbol* Interface(const std::wstring& name, SymbolAccesibility accesibility = ACS_PUBLIC, SyntaxSymbol* parent = nullptr);
-		InterfaceSymbol* Interface(const wchar_t* name, SymbolAccesibility accesibility = ACS_PUBLIC, SyntaxSymbol* parent = nullptr);
+		InterfaceSymbol* create_interface(const InterfaceDeclarationSyntax* node, SyntaxSymbol* parent);
+		InterfaceSymbol* create_interface(std::wstring_view name, SyntaxSymbol* parent, SymbolAccesibility accesibility = ACS_PUBLIC);
 
-		FieldSymbol* Field(FieldDeclarationSyntax* node);
-		FieldSymbol* Field(const std::wstring& name, TypeSymbol* type, SymbolLinking linking = LINK_INSTANCE);
-		FieldSymbol* EnumField(const std::wstring& name, TypeSymbol* enumType, std::int64_t value);
-		FieldSymbol* BackingField(PropertySymbol* symbol);
+		EnumSymbol* create_enum(const EnumDeclarationSyntax* node, SyntaxSymbol* parent);
+		EnumSymbol* create_enum(std::wstring_view name, SyntaxSymbol* parent, bool isFlags = false);
 
-		PropertySymbol* Property(PropertyDeclarationSyntax* node);
-		PropertySymbol* Property(const std::wstring& name, TypeSymbol* returnType, SymbolLinking linking = LINK_INSTANCE);
+		FieldSymbol* create_field(const FieldDeclarationSyntax* node, SyntaxSymbol* parent);
+		FieldSymbol* create_field(std::wstring_view name, SyntaxSymbol* parent, StructSymbol* type = nullptr, SymbolLinking linking = LINK_INSTANCE);
+		FieldSymbol* create_enum_field(std::wstring_view name, SyntaxSymbol* parent, StructSymbol* enumType, std::int64_t value);
+		FieldSymbol* create_backing_field(PropertySymbol* property, SyntaxSymbol* parent);
 
-		MethodSymbol* Method(MethodDeclarationSyntax* node);
-		OperatorSymbol* Operator(OperatorDeclarationSyntax* node);
-		MethodSymbol* Method(const wchar_t* name, TypeSymbol* returnType, SymbolLinking linking = LINK_INSTANCE);
-		MethodSymbol* Method(const std::wstring& name, TypeSymbol* returnType, SymbolLinking linking = LINK_INSTANCE);
-		MethodSymbol* Method(SymbolAccesibility accessibility, SymbolLinking linking, TypeSymbol* returnType, const wchar_t* name, MethodSymbolDelegate function);
-		MethodSymbol* Method(SymbolAccesibility accessibility, SymbolLinking linking, TypeSymbol* returnType, const std::wstring& name, MethodSymbolDelegate function);
+		PropertySymbol* create_property(const PropertyDeclarationSyntax* node, SyntaxSymbol* parent);
+		PropertySymbol* create_property(std::wstring_view name, SyntaxSymbol* parent, StructSymbol* returnType = nullptr, SymbolLinking linking = LINK_INSTANCE);
 
-		OperatorSymbol* Operator(const std::wstring& name, TokenType opToken, TypeSymbol* returnType, MethodSymbolDelegate callback, const std::vector<TypeSymbol*>& paramTypes);
+		MethodSymbol* create_method(const FunctionDeclarationSyntax* node, SyntaxSymbol* parent);
+		MethodSymbol* create_method(std::wstring_view name, SyntaxSymbol* parent, StructSymbol* returnType = nullptr, SymbolLinking linking = LINK_INSTANCE);
 
-		MethodSymbol* CreateAnonymousMethod(const std::wstring& name, TypeSymbol* returnType);
-		MethodSymbol* CreateLambdaMethod(StatementsBlockSyntax* body);
+		OperatorSymbol* create_operator(const OperatorDeclarationSyntax* node, SyntaxSymbol* parent);
 
-		ConstructorSymbol* Constructor(ConstructorDeclarationSyntax* node);
-		ConstructorSymbol* Constructor(TypeSymbol* owner, SymbolAccesibility accessibility);
+		ConstructorSymbol* create_constructor(const ConstructorDeclarationSyntax* node, SyntaxSymbol* parent);
+		ConstructorSymbol* create_constructor(SyntaxSymbol* parent, SymbolAccesibility accesibility);
 
-		AccessorSymbol* Accessor(AccessorDeclarationSyntax* node, PropertySymbol* propertySymbol, bool setProperty = true);
-		AccessorSymbol* Accessor(const std::wstring& name, PropertySymbol* property, bool isGetter);
-		AccessorSymbol* Getter(PropertySymbol* property);
-		AccessorSymbol* Setter(PropertySymbol* property);
+		AccessorSymbol* create_accessor(const AccessorDeclarationSyntax* node, PropertySymbol* property);
+		AccessorSymbol* create_getter(PropertySymbol* property);
+		AccessorSymbol* create_setter(PropertySymbol* property);
 
-		IndexatorSymbol* Indexator(IndexatorDeclarationSyntax* node);
-		IndexatorSymbol* Indexator(const std::wstring& name, TypeSymbol* returnType);
-		IndexatorSymbol* Indexator(const std::wstring& name, TypeSymbol* returnType, std::vector<ParameterSymbol*>& parameters);
+		IndexatorSymbol* create_indexator(const IndexatorDeclarationSyntax* node, SyntaxSymbol* parent);
+		IndexatorSymbol* create_indexator(std::wstring_view name, SyntaxSymbol* parent, StructSymbol* returnType = nullptr);
+		IndexatorSymbol* create_indexator(std::wstring_view name, SyntaxSymbol* parent, StructSymbol* returnType, gmt::vector<ParameterSymbol*> parameters);
 
-		ParameterSymbol* Parameter(ParameterSyntax* node);
-		ParameterSymbol* Parameter(const std::wstring& name);
-		ParameterSymbol* Parameter(const std::wstring& name, TypeSymbol* type);
-		ParameterSymbol* Parameter(const std::wstring& name, TypeSymbol* type, bool isOptional);
+		ParameterSymbol* create_parameter(const ParameterSyntax* node, SyntaxSymbol* parent);
+		ParameterSymbol* create_parameter(std::wstring_view name, SyntaxSymbol* parent);
+		ParameterSymbol* create_parameter(std::wstring_view name, SyntaxSymbol* parent, StructSymbol* type);
+		ParameterSymbol* create_parameter(std::wstring_view name, SyntaxSymbol* parent, StructSymbol* type, EscapeContract escapeContract);
 
-		VariableSymbol* Variable(ForEachStatementSyntax* node);
-		VariableSymbol* Variable(ForInStatementSyntax* node);
-		VariableSymbol* Variable(VariableStatementSyntax* node);
-		VariableSymbol* Variable(const std::wstring& name);
-		VariableSymbol* Variable(const std::wstring& name, TypeSymbol* type);
-		VariableSymbol* Variable(const std::wstring& name, TypeSymbol* type, bool isConst);
+		VariableSymbol* create_variable(const VariableStatementSyntax* node, SyntaxSymbol* parent);
+		VariableSymbol* create_variable(const ForInStatementSyntax* node, SyntaxSymbol* parent);
+		VariableSymbol* create_variable(std::wstring_view name, SyntaxSymbol* parent);
+		VariableSymbol* create_variable(std::wstring_view name, SyntaxSymbol* parent, StructSymbol* type);
 
-		TypeParameterSymbol* TypeParameter(const std::wstring& name, TypeSymbol* parent);
-		TypeParameterSymbol* TypeParameter(const std::wstring& name, MethodSymbol* parent);
+		TypeParameterSymbol* create_type_parameter(std::wstring_view name, StructSymbol* parent);
+		TypeParameterSymbol* create_type_parameter(std::wstring_view name, MethodSymbol* parent);
 
-		DelegateTypeSymbol* Delegate(DelegateDeclarationSyntax* node);
-		DelegateTypeSymbol* Delegate(DelegateTypeSyntax* node);
-		DelegateTypeSymbol* Delegate(MethodSymbol* method);
-		DelegateTypeSymbol* Delegate(const std::wstring& name, TypeSymbol* returnType, std::vector<ParameterSymbol*>& parameters);
+		DelegateTypeSymbol* create_delegate(const DelegateDeclarationSyntax* node, SyntaxSymbol* parent);
+		DelegateTypeSymbol* create_delegate(MethodSymbol* method, SyntaxSymbol* parent);
+		DelegateTypeSymbol* create_delegate(std::wstring_view name, SyntaxSymbol* parent, StructSymbol* returnType, gmt::vector<ParameterSymbol*> parameters);
 
-		ArrayTypeSymbol* Array(ArrayTypeSyntax* node);
-		ArrayTypeSymbol* Array(TypeSymbol* underlayingType);
-		ArrayTypeSymbol* Array(TypeSymbol* underlayingType, std::size_t size);
-		ArrayTypeSymbol* Array(TypeSymbol* underlayingType, std::size_t size, int rank);
+		ArrayTypeSymbol* create_array_type(const ArrayTypeSyntax* node, StructSymbol* underlayingType);
+		ArrayTypeSymbol* create_array_type(StructSymbol* underlayingType);
+		ArrayTypeSymbol* create_array_type(StructSymbol* underlayingType, std::size_t size);
 
-		GenericTypeSymbol* GenericType(GenericTypeSyntax* node);
-		GenericTypeSymbol* GenericType(TypeSymbol* underlayingType);
-		GenericTypeSymbol* GenericType(TypeSymbol* underlayingType, std::unordered_map<std::wstring, TypeSymbol*> typeArguments);
-		GenericTypeSymbol* GenericType(TypeSymbol* underlayingType, std::vector<TypeParameterSymbol*> typeArguments);
-		GenericTypeSymbol* GenericType(TypeSymbol* underlayingType, std::vector<TypeSymbol*> typeArguments);
+		NullableTypeSymbol* create_nullable_type(const NullableTypeSyntax* node, StructSymbol* underlayingType);
+		NullableTypeSymbol* create_nullable_type(StructSymbol* underlayingType);
 
-		GenericTypeSymbol* EnumerableOf(TypeSymbol* elementType);
+		GenericTypeSymbol* create_generic_type(const GenericTypeSyntax* node, StructSymbol* underlayingType);
+		GenericTypeSymbol* create_generic_type(StructSymbol* underlayingType);
+		GenericTypeSymbol* create_generic_type(StructSymbol* underlayingType, std::span<StructSymbol* const> typeArguments);
 	};
 }

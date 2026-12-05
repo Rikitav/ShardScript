@@ -1,434 +1,630 @@
 #include <shard/runtime/ObjectInstance.hpp>
-#include <shard/runtime/CallStackFrame.hpp>
-#include <shard/runtime/RuntimeException.hpp>
-#include <shard/runtime/VirtualMachine.hpp>
-#include <shard/runtime/GarbageCollector.hpp>
 
-#include <shard/parsing/SyntaxKind.hpp>
+#include <shard/pragmatic/TypeShape.hpp>
+#include <shard/runtime/GarbageCollector.hpp>
+#include <shard/runtime/ObjectHeader.hpp>
 
 #include <shard/semantic/symbols/FieldSymbol.hpp>
-#include <shard/semantic/symbols/ArrayTypeSymbol.hpp>
-#include <shard/semantic/symbols/TypeSymbol.hpp>
+#include <shard/semantic/symbols/StructSymbol.hpp>
 
-#include <shard/semantic/SymbolTable.hpp>
+#include <gmt/Allocator.hpp>
 
-#include <cstring>
+#include <initializer_list>
 #include <stdexcept>
 #include <string>
-#include <cstdint>
 
 using namespace shard;
 
-const TypeSymbol* ObjectInstance::getInfo() const
+namespace
 {
-	return m_shape->BaseType;
+	using ValueKind = TypeShape::ValueKind;
+
+	constexpr std::uint32_t kind_bit(ValueKind kind)
+	{
+		return 1u << static_cast<unsigned>(kind);
+	}
+
+	constexpr std::uint32_t kinds_of(std::initializer_list<ValueKind> kinds)
+	{
+		std::uint32_t mask = 0;
+		for (ValueKind kind : kinds)
+			mask |= kind_bit(kind);
+
+		return mask;
+	}
+
+	constexpr std::size_t integral_width(ValueKind kind)
+	{
+		// bytes a value of this kind occupies, 0 when it is not integral; indexed by
+		// ValueKind so the hot accessors do not run a switch per read
+		std::size_t IntegralWidths[] =
+		{
+			0,								// Unknown
+			0,								// Void
+			0,								// Boolean
+			sizeof(std::uint8_t),			// Byte
+			sizeof(wchar_t),				// Char
+			sizeof(std::int64_t),			// Integer
+			sizeof(std::int64_t),			// NativeInteger
+			0,								// Float
+			0,								// String
+			sizeof(std::int64_t),			// Enum
+			0,								// Array
+			0,								// Reference
+		};
+
+		const std::size_t index = static_cast<std::size_t>(kind);
+		return index < (sizeof(IntegralWidths) / sizeof(IntegralWidths[0])) ? IntegralWidths[index] : 0;
+	}
+
+	constexpr std::uint32_t IntegralKinds = kinds_of({ ValueKind::Byte, ValueKind::Char, ValueKind::Integer, ValueKind::NativeInteger, ValueKind::Enum });
+
+	std::string narrow(std::wstring_view text)
+	{
+		std::string result;
+		result.reserve(text.size());
+		for (const wchar_t symbol : text)
+			result.push_back(symbol < 128 ? static_cast<char>(symbol) : '?');
+
+		return result;
+	}
+
+	std::string describe(const TypeShape* shape)
+	{
+		if (shape == nullptr || shape->get_base_type() == nullptr)
+			return "?";
+
+		return narrow(shape->get_base_type()->get_name());
+	}
 }
 
-const TypeShape* ObjectInstance::getShape() const
+ObjectInstance::ObjectInstance()
+	: m_shape(nullptr)
+	, m_memory(nullptr)
+{ }
+
+ObjectInstance::ObjectInstance(const TypeShape* shape, std::byte* memory, GarbageCollector* collector)
+	: m_shape(shape)
+	, m_memory(memory)
+	, m_collector(collector)
+{ }
+
+const TypeShape* ObjectInstance::get_concrete_shape() const
 {
-	return m_shape;
+	if ((m_memory == nullptr) || (m_shape == nullptr) || !m_shape->is_reference())
+		return m_shape;
+
+	return header_of(m_memory)->shape;
 }
 
-std::byte* ObjectInstance::getMemory() const
+std::uint32_t ObjectInstance::resolve_field_slot(FieldSymbol* field)
 {
-	return m_rawMemoryPtr;
-}
+	StructSymbol* owner = gmt::as<StructSymbol>(field->get_parent());
+	if (owner == nullptr)
+		return 0;
 
-std::size_t shard::ObjectInstance::getMemorySize() const
-{
-	return m_shape->Size;
-}
+	std::uint32_t ordinal = 0;
+	for (FieldSymbol* candidate : owner->fields)
+	{
+		if ((candidate == nullptr) || (candidate->get_return_type() == nullptr))
+			continue;
 
-std::int64_t ObjectInstance::getReferencesCounter() const
-{
-	if (GcHeader* header = getGcHeader(); header != nullptr)
-		return header->ReferencesCounter;
+		if (candidate->get_linking() == LINK_STATIC)
+			continue;
+
+		if (candidate == field)
+			return ordinal;
+
+		++ordinal;
+	}
 
 	return 0;
 }
 
-ObjectInstance ObjectInstance::GetField(std::uint32_t slot)
+ObjectInstance ObjectInstance::get_field(std::uint32_t slot) const
 {
 	if (m_shape == nullptr)
-		throw shard::runtime_exception(L"Cannot read field from an instance without a type shape");
+		throw std::runtime_error("field access has no type shape");
+	
+	if (m_memory == nullptr)
+		throw std::runtime_error("field access has no object storage");
 
-	if (IsNullInstance())
+	const TypeShape::SlotInfo& info = m_shape->get_slot(slot);
+
+	if (m_shape->is_native_layout())
 	{
-		std::wstring typeName = getInfo() != nullptr ? getInfo()->FullName : L"null";
-		throw shard::runtime_exception(L"Cannot read field on null instance of type : " + typeName);
-	}
-
-	if (slot >= m_shape->Slots.size())
-	{
-		std::wstring typeName = getInfo() != nullptr ? getInfo()->FullName : L"null";
-		throw shard::runtime_exception(L"Field slot index is out of range on : " + typeName);
-	}
-
-	TypeShape* fieldShape = m_shape->GetFieldShape(slot);
-	if (fieldShape == nullptr)
-	{
-		std::wstring typeName = getInfo() != nullptr ? getInfo()->FullName : L"null";
-		throw shard::runtime_exception(L"Cannot read instance from a field without a type shape");
-	}
-
-	std::size_t fieldOffset = m_shape->GetOffset(slot);
-	if (fieldShape->IsReferenceType())
-	{
-		std::byte* stored = nullptr;
-		ReadMemory(fieldOffset, sizeof(void*), &stored);
-		return ObjectInstance(fieldShape, stored);
-	}
-
-	std::byte* offset = OffsetMemory(fieldOffset, fieldShape->Size);
-	return ObjectInstance(fieldShape, offset);
-}
-
-ObjectInstance ObjectInstance::GetField(const FieldSymbol* field)
-{
-	return GetField(field->SlotIndex);
-}
-
-void ObjectInstance::SetField(std::uint32_t slot, ObjectInstance instance)
-{
-	if (m_shape == nullptr)
-		throw shard::runtime_exception(L"Cannot write field on an instance without a type shape");
-
-	if (IsNullInstance())
-	{
-		std::wstring typeName = getInfo() != nullptr ? getInfo()->FullName : L"null";
-		throw shard::runtime_exception(L"Cannot write field on null instance of type " + typeName);
-	}
-
-	if (slot >= m_shape->Slots.size())
-	{
-		std::wstring typeName = getInfo() != nullptr ? getInfo()->FullName : L"?";
-		throw shard::runtime_exception(L"Field slot index is out of range on " + typeName);
-	}
-
-	TypeShape* fieldShape = m_shape->GetFieldShape(slot);
-	if (fieldShape == nullptr)
-	{
-		std::wstring typeName = getInfo() != nullptr ? getInfo()->FullName : L"null";
-		throw shard::runtime_exception(L"Cannot write instance to a field without a type shape");
-	}
-
-	std::size_t fieldOffset = m_shape->GetOffset(slot);
-	if (fieldShape->IsReferenceType())
-	{
-		ObjectInstance oldValue = GetField(slot);
-		if (!oldValue.IsNullInstance())
-			oldValue.DecrementReference();
-
-		std::byte* stored = instance.getMemory();
-		if (!instance.IsNullInstance())
-			instance.IncrementReference();
-
-		WriteMemory(fieldOffset, sizeof(void*), &stored);
-	}
-	else
-	{
-		if (instance.IsNullInstance())
-			throw shard::runtime_exception(L"cannot write null value to ValueType field");
-
-		const TypeSymbol* instanceType = instance.getInfo();
-		const TypeSymbol* fieldBaseType = fieldShape->BaseType;
-
-		// Allow assigning a plain Integer value to an enum-typed field.
-		if (fieldBaseType != nullptr && fieldBaseType->Kind == SyntaxKind::EnumDeclaration && instanceType == TYPE_INT)
+		// a native-layout slot is the value itself; only a reference field stores a
+		// pointer that has to be dereferenced
+		if (info.fieldShape->is_reference())
 		{
-			WriteMemory(fieldOffset, fieldShape->Size, instance.getMemory());
-			return;
+			std::byte* fieldPointer = nullptr;
+			std::memcpy(&fieldPointer, m_memory + info.offset, sizeof(std::byte*));
+			return ObjectInstance(info.fieldShape, fieldPointer, m_collector);
 		}
 
-		WriteMemory(fieldOffset, fieldShape->Size, instance.getMemory());
-	}
-}
-
-void ObjectInstance::SetField(const FieldSymbol* field, ObjectInstance instance)
-{
-	SetField(field->SlotIndex, instance);
-}
-
-std::size_t ObjectInstance::GetArrayLength() const
-{
-	if (getInfo()->Kind != SyntaxKind::ArrayType)
-		throw shard::runtime_exception(L"Tried to get element from non array instance");
-
-	std::int64_t payloadLength;
-	std::memcpy(&payloadLength, getMemory(), sizeof(payloadLength));
-	return static_cast<std::size_t>(payloadLength);
-}
-
-ObjectInstance ObjectInstance::GetElement(std::size_t index, CallStackFrame* frame)
-{
-	if (IsNullInstance())
-		throw shard::runtime_exception(L"Cannot access array element on null instance");
-
-	if (getInfo()->Kind != SyntaxKind::ArrayType)
-		throw shard::runtime_exception(L"Tried to get element from non array instance");
-
-	const ArrayTypeSymbol* info = static_cast<const ArrayTypeSymbol*>(getInfo());
-	TypeSymbol* underlayingType = info->UnderlayingType;
-	TypeShape* underlayingTypeShape = nullptr;
-
-	if (index >= GetArrayLength())
-		throw shard::runtime_exception(L"Array index is out of range: index=" + std::to_wstring(index) + L" length=" + std::to_wstring(GetArrayLength()));
-
-	if (frame != nullptr)
-	{
-		underlayingType = frame->ResolveType(underlayingType);
-		underlayingTypeShape = frame->Host->GetGarbageCollector().ResolveShape(underlayingType, {});
+		return ObjectInstance(info.fieldShape, m_memory + info.offset, m_collector);
 	}
 
-	std::size_t memoryOffset = SymbolTable::Primitives::Array->MemoryBytesSize + underlayingType->GetInlineSize() * index;
-	if (underlayingType->IsReferenceType())
-	{
-		std::byte* stored = nullptr;
-		ReadMemory(memoryOffset, sizeof(void*), &stored);
-		return ObjectInstance(underlayingTypeShape, stored);
-	}
-
-	std::byte* offset = OffsetMemory(memoryOffset, underlayingType->GetInlineSize());
-	return ObjectInstance(underlayingTypeShape, offset);
+	std::byte* fieldPointer = nullptr;
+	std::memcpy(&fieldPointer, m_memory + info.offset, sizeof(std::byte*));
+	return ObjectInstance(info.fieldShape, fieldPointer, m_collector);
 }
 
-void ObjectInstance::SetElement(std::size_t index, ObjectInstance instance, CallStackFrame* frame)
+ObjectInstance ObjectInstance::get_field(FieldSymbol* field) const
 {
-	if (IsNullInstance())
-		throw shard::runtime_exception(L"Cannot access array element on null instance");
+	return get_field(resolve_field_slot(field));
+}
 
-	if (getInfo()->Kind != SyntaxKind::ArrayType)
-		throw shard::runtime_exception(L"Tried to set element in non array instance");
+void ObjectInstance::set_field(std::uint32_t slot, const ObjectInstance& value)
+{
+	const TypeShape::SlotInfo& info = m_shape->get_slot(slot);
+	std::byte* fieldAddress = m_memory + info.offset;
 
-	const ArrayTypeSymbol* info = static_cast<const ArrayTypeSymbol*>(getInfo());
-	TypeSymbol* type = info->UnderlayingType;
-
-	if (index >= GetArrayLength())
-		throw shard::runtime_exception(L"Array index is out of range: index=" + std::to_wstring(index) + L" length=" + std::to_wstring(GetArrayLength()));
-
-	if (frame != nullptr)
-		type = frame->ResolveType(type);
-
-	std::size_t memoryOffset = SymbolTable::Primitives::Array->MemoryBytesSize + type->GetInlineSize() * index;
-
-	if (type->IsReferenceType())
+	if (m_shape->is_native_layout())
 	{
-		ObjectInstance oldValue = GetElement(index, frame);
-		if (!oldValue.IsNullInstance())
-			oldValue.DecrementReference();
+		// the payload is a native C struct: references are pointers inline, scalars
+		// are the bytes themselves, and nothing here is reference counted
+		if (info.fieldShape->is_reference())
+		{
+			std::byte* pointer = value == nullptr ? nullptr : value.get_memory();
+			std::memcpy(fieldAddress, &pointer, sizeof(std::byte*));
+		}
+		else if (value != nullptr)
+		{
+			std::memcpy(fieldAddress, value.get_memory(), info.fieldShape->get_size());
+		}
 
-		std::byte* stored = instance.getMemory();
-		if (stored != nullptr)
-			instance.IncrementReference();
+		return;
+	}
 
-		WriteMemory(memoryOffset, sizeof(void*), &stored);
+	// a weak field observes its target: it is neither counted nor released, and the
+	// collector clears it when the target is reclaimed
+	if (info.isWeak)
+	{
+		if (m_collector != nullptr)
+			m_collector->store_weak_pointer(fieldAddress, value.get_memory());
+		else
+		{
+			std::byte* pointer = value.get_memory();
+			std::memcpy(fieldAddress, &pointer, sizeof(std::byte*));
+		}
+
+		return;
+	}
+
+	// a heap-resident object must be able to count what it holds: an instance that
+	// lost its collector on the way here (a re-wrap that did not use retype) would
+	// store the pointer silently uncounted, and the value it names could be freed
+	// while this object still points at it
+	if (m_collector == nullptr && info.fieldShape->is_reference() && !header_of(m_memory)->is_stack_pinned())
+		throw std::logic_error("field store into a heap object from an instance without a collector");
+
+	// fields of a heap object own the references they hold; a frame-resident
+	// object is kept alive by the frame scan instead, so its stores are uncounted
+	const bool counted = !header_of(m_memory)->is_stack_pinned();
+
+	auto store = [&](std::byte* pointer)
+	{
+		if (m_collector != nullptr)
+			m_collector->store_pointer(fieldAddress, pointer, counted);
+		else
+			std::memcpy(fieldAddress, &pointer, sizeof(std::byte*));
+	};
+
+	if (info.fieldShape->is_reference())
+	{
+		store(value.get_memory());
+		return;
+	}
+
+	if (value == nullptr)
+	{
+		store(nullptr);
+		return;
+	}
+
+	std::byte* fieldPointer = nullptr;
+	std::memcpy(&fieldPointer, fieldAddress, sizeof(std::byte*));
+	if (fieldPointer == nullptr)
+	{
+		if (m_collector == nullptr)
+			throw std::runtime_error("cannot allocate a value cell without a garbage collector");
+
+		ObjectInstance cell = m_collector->allocate_instance(info.fieldShape);
+		fieldPointer = cell.get_memory();
+		store(fieldPointer);
+	}
+
+	std::memcpy(fieldPointer, value.get_memory(), info.fieldShape->get_size());
+}
+
+void ObjectInstance::set_field(FieldSymbol* field, const ObjectInstance& value)
+{
+	set_field(resolve_field_slot(field), value);
+}
+
+void ObjectInstance::set_scalar_field(std::uint32_t slot, const ObjectInstance& value)
+{
+	// the cell is wired up on the first store and kept afterwards, so the byte
+	// copy never changes a pointer and no reference count moves
+	const TypeShape::SlotInfo& info = m_shape->get_slot(slot);
+	std::byte* fieldAddress = m_memory + info.offset;
+
+	if (m_shape->is_native_layout())
+	{
+		if (info.fieldShape->is_reference())
+			throw std::logic_error("scalar field store on a reference field");
+
+		if (value == nullptr)
+			throw std::logic_error("scalar field store of a null value");
+
+		std::memcpy(fieldAddress, value.get_memory(), info.fieldShape->get_size());
+		return;
+	}
+
+	if (info.fieldShape->is_reference())
+		throw std::logic_error("scalar field store on a reference field");
+
+	if (value == nullptr)
+		throw std::logic_error("scalar field store of a null value");
+
+	std::byte* fieldPointer = nullptr;
+	std::memcpy(&fieldPointer, fieldAddress, sizeof(std::byte*));
+	if (fieldPointer == nullptr)
+	{
+		if (m_collector == nullptr)
+			throw std::runtime_error("cannot allocate a value cell without a garbage collector");
+
+		ObjectInstance cell = m_collector->allocate_instance(info.fieldShape);
+		fieldPointer = cell.get_memory();
+		const bool counted = !header_of(m_memory)->is_stack_pinned();
+		m_collector->store_pointer(fieldAddress, fieldPointer, counted);
+	}
+
+	std::memcpy(fieldPointer, value.get_memory(), info.fieldShape->get_size());
+}
+
+void ObjectInstance::init_reference_field(std::uint32_t slot, const ObjectInstance& value)
+{
+	// the emitter proved this is the first store into a fresh object, so the
+	// fast path only counts the incoming reference
+	const TypeShape::SlotInfo& info = m_shape->get_slot(slot);
+	std::byte* fieldAddress = m_memory + info.offset;
+
+	if (m_shape->is_native_layout())
+	{
+		set_field(slot, value);
+		return;
+	}
+
+	if (info.isWeak)
+	{
+		set_field(slot, value);
+		return;
+	}
+
+	std::byte* previous = nullptr;
+	std::memcpy(&previous, fieldAddress, sizeof(std::byte*));
+	if (previous != nullptr)
+	{
+		set_field(slot, value);
+		return;
+	}
+
+	if (info.fieldShape->is_reference() && m_collector == nullptr && !header_of(m_memory)->is_stack_pinned())
+		throw std::logic_error("field store into a heap object from an instance without a collector");
+
+	if (!header_of(m_memory)->is_stack_pinned())
+	{
+		m_collector->store_pointer(fieldAddress, value.get_memory(), true);
 	}
 	else
 	{
-		if (instance.IsNullInstance())
-			throw shard::runtime_exception(L"cannot write null value to by-value type field");
-
-		WriteMemory(memoryOffset, type->MemoryBytesSize, instance.getMemory());
+		std::byte* pointer = value.get_memory();
+		std::memcpy(fieldAddress, &pointer, sizeof(std::byte*));
 	}
 }
 
-bool ObjectInstance::IsInBounds(std::size_t index)
+void ObjectInstance::require_kind(std::uint32_t allowedKinds, const char* accessor) const
 {
-	if (getInfo()->Kind != SyntaxKind::ArrayType)
-		throw shard::runtime_exception(L"Tried to get size of non array instance");
+	if (m_memory == nullptr)
+		throw std::logic_error(std::string("type error: ") + accessor + " on a null instance");
 
-	return index < GetArrayLength();
+	if (m_shape == nullptr)
+		throw std::logic_error(std::string("type error: ") + accessor + " without a type shape");
+
+	if ((allowedKinds & kind_bit(m_shape->get_value_kind())) != 0)
+		return;
+
+	throw std::logic_error(std::string("type error: ") + accessor + " on '" + describe(m_shape) + "'");
 }
 
-void ObjectInstance::IncrementReference() const
+void ObjectInstance::require_integral(std::size_t capacity, const char* accessor) const
 {
-	if (GcHeader* header = getGcHeader(); header != nullptr)
-		header->ReferencesCounter += 1;
+	require_kind(IntegralKinds, accessor);
+
+	const std::size_t width = integral_width(m_shape->get_value_kind());
+	if (width > capacity)
+		throw std::logic_error(std::string("type error: ") + accessor + " would narrow '" + describe(m_shape) + "' from " + std::to_string(width) + " to " + std::to_string(capacity) + " bytes");
 }
 
-void ObjectInstance::DecrementReference() const
+bool ObjectInstance::as_boolean() const
 {
-	if (GcHeader* header = getGcHeader(); header != nullptr)
+	require_kind(kind_bit(ValueKind::Boolean), "as_boolean()");
+
+	bool value;
+	std::memcpy(&value, m_memory, sizeof(bool));
+	return value;
+}
+
+std::int64_t ObjectInstance::as_integer() const
+{
+	require_integral(sizeof(std::int64_t), "as_integer()");
+
+	// lesser integrals hold 1-2 bytes: read exactly those and zero-extend
+	const std::size_t width = integral_width(m_shape->get_value_kind());
+	if (width < sizeof(std::int64_t))
 	{
-		if (header->ReferencesCounter > 0)
-			header->ReferencesCounter -= 1;
+		std::uint64_t narrowValue = 0;
+		std::memcpy(&narrowValue, m_memory, width);
+		return static_cast<std::int64_t>(narrowValue);
 	}
+
+	std::int64_t value;
+	std::memcpy(&value, m_memory, sizeof(std::int64_t));
+	return value;
 }
 
-bool ObjectInstance::IsNullInstance() const
+double ObjectInstance::as_float() const
 {
-	return m_rawMemoryPtr == nullptr;
+	require_kind(kind_bit(ValueKind::Float), "as_float()");
+
+	double value;
+	std::memcpy(&value, m_memory, sizeof(double));
+	return value;
 }
 
-std::byte* ObjectInstance::OffsetMemory(const std::size_t offset, const std::size_t size) const
+wchar_t ObjectInstance::as_char() const
 {
-	if (size == 0)
-		throw std::out_of_range("Cannot read 0 bytes");
+	require_integral(sizeof(wchar_t), "as_char()");
 
-	std::size_t instanceSize = m_shape != nullptr ? m_shape->Size : (getInfo() != nullptr ? getInfo()->MemoryBytesSize : 0);
-	if (getInfo() != nullptr && getInfo()->Kind == SyntaxKind::ArrayType)
+	wchar_t value;
+	std::memcpy(&value, m_memory, sizeof(wchar_t));
+	return value;
+}
+
+std::uintptr_t ObjectInstance::as_nint() const
+{
+	require_integral(sizeof(std::uintptr_t), "as_nint()");
+
+	std::uintptr_t value;
+	std::memcpy(&value, m_memory, sizeof(std::uintptr_t));
+	return value;
+}
+
+std::byte* ObjectInstance::as_pointer() const
+{
+	// a null reference legitimately yields a null pointer
+	if (m_memory == nullptr)
+		return nullptr;
+
+	require_kind(kinds_of({ ValueKind::Reference, ValueKind::String, ValueKind::Array, ValueKind::Integer, ValueKind::NativeInteger }), "as_pointer()");
+
+	if (m_shape->is_reference())
+		return m_memory;
+
+	std::byte* value;
+	std::memcpy(&value, m_memory, sizeof(std::byte*));
+	return value;
+}
+
+std::wstring_view ObjectInstance::as_string() const
+{
+	if (m_memory == nullptr)
+		return std::wstring_view();
+
+	require_kind(kind_bit(ValueKind::String), "as_string()");
+
+	const std::int64_t length = as_length();
+	if (length <= 0)
+		return std::wstring_view();
+
+	const wchar_t* data = reinterpret_cast<const wchar_t*>(m_memory + sizeof(std::int64_t));
+	return std::wstring_view(data, static_cast<std::size_t>(length));
+}
+
+std::int64_t ObjectInstance::as_length() const
+{
+	require_kind(kinds_of({ ValueKind::String, ValueKind::Array }), "as_length()");
+
+	std::int64_t length;
+	std::memcpy(&length, m_memory, sizeof(std::int64_t));
+	return length;
+}
+
+std::int64_t ObjectInstance::array_length() const
+{
+	if (m_memory == nullptr)
+		return 0;
+
+	return as_length();
+}
+
+std::byte* ObjectInstance::element_address(std::int64_t index) const
+{
+	return m_memory + sizeof(std::int64_t) + static_cast<std::size_t>(index) * sizeof(std::byte*);
+}
+
+const TypeShape* ObjectInstance::resolve_element_shape(const TypeShape* elementShape) const
+{
+	if (elementShape != nullptr)
+		return elementShape;
+
+	return m_shape != nullptr ? m_shape->get_element_shape() : nullptr;
+}
+
+ObjectInstance ObjectInstance::array_element(std::int64_t index, const TypeShape* elementShape) const
+{
+	if (m_memory == nullptr)
+		return ObjectInstance::null();
+
+	const TypeShape* shape = resolve_element_shape(elementShape);
+	if (shape == nullptr)
+		throw std::runtime_error("array element access without an element shape");
+
+	std::byte* pointer = nullptr;
+	std::memcpy(&pointer, element_address(index), sizeof(std::byte*));
+	return ObjectInstance(shape, pointer, m_collector);
+}
+
+void ObjectInstance::set_array_element(std::int64_t index, ObjectInstance value, const TypeShape* elementShape)
+{
+	if (m_memory == nullptr)
+		throw std::runtime_error("array element store on a null array");
+
+	const TypeShape* shape = resolve_element_shape(elementShape);
+	if (shape == nullptr)
+		throw std::runtime_error("array element store without an element shape");
+
+	GarbageCollector* owner = m_collector != nullptr ? m_collector : value.get_collector();
+	if (owner == nullptr)
+		throw std::runtime_error("array element store from an instance without a collector");
+
+	std::byte* address = element_address(index);
+	const bool counted = GarbageCollector::counts_field_references(m_memory);
+
+	if (shape->is_reference() || value == nullptr)
 	{
-		const ArrayTypeSymbol* arrayInfo = static_cast<const ArrayTypeSymbol*>(getInfo());
-		instanceSize = SymbolTable::Primitives::Array->MemoryBytesSize + arrayInfo->UnderlayingType->GetInlineSize() * GetArrayLength();
+		owner->store_pointer(address, value.get_memory(), counted);
+		return;
 	}
 
-	if (offset + size > instanceSize)
-		throw std::out_of_range("offset (" + std::to_string(offset) + ") + size (" + std::to_string(size) + ") is out of instance's memory range (" + std::to_string(instanceSize) + ").");
-
-	return reinterpret_cast<std::byte*>(getMemory()) + offset;
-}
-
-void ObjectInstance::ReadMemory(const std::size_t offset, const std::size_t size, void* dst) const
-{
-	if (!dst)
-		throw std::invalid_argument("Destination is nullptr");
-
-	if (size == 0)
-		throw std::out_of_range("Cannot read 0 bytes");
-
-	std::size_t instanceSize = m_shape != nullptr ? m_shape->Size : (getInfo() != nullptr ? getInfo()->MemoryBytesSize : 0);
-	if (getInfo() != nullptr && getInfo()->Kind == SyntaxKind::ArrayType)
+	std::byte* pointer = nullptr;
+	std::memcpy(&pointer, address, sizeof(std::byte*));
+	if (pointer == nullptr)
 	{
-		const ArrayTypeSymbol* arrayInfo = static_cast<const ArrayTypeSymbol*>(getInfo());
-		instanceSize = SymbolTable::Primitives::Array->MemoryBytesSize + arrayInfo->UnderlayingType->GetInlineSize() * GetArrayLength();
+		ObjectInstance cell = owner->allocate_instance(shape);
+		pointer = cell.get_memory();
+		owner->store_pointer(address, pointer, counted);
 	}
 
-	if (offset + size > instanceSize)
-		throw std::out_of_range("offset (" + std::to_string(offset) + ") + size (" + std::to_string(size) + ") is out of instance's memory range (" + std::to_string(instanceSize) + ").");
-
-	const char* memOffset = reinterpret_cast<const char*>(getMemory()) + offset;
-	std::memcpy(dst, memOffset, size);
+	std::memcpy(pointer, value.get_memory(), shape->get_size());
 }
 
-void ObjectInstance::WriteMemory(const std::size_t offset, const std::size_t size, const void* src) const
+void ObjectInstance::clear_array_element(std::int64_t index)
 {
-	if (!src)
-		throw std::invalid_argument("Source is nullptr");
+	if (m_memory == nullptr)
+		return;
 
-	if (size == 0)
-		throw std::out_of_range("Cannot read 0 bytes");
-
-	std::size_t instanceSize = m_shape != nullptr ? m_shape->Size : (getInfo() != nullptr ? getInfo()->MemoryBytesSize : 0);
-	if (getInfo() != nullptr && getInfo()->Kind == SyntaxKind::ArrayType)
+	std::byte* address = element_address(index);
+	if (m_collector != nullptr)
 	{
-		const ArrayTypeSymbol* arrayInfo = static_cast<const ArrayTypeSymbol*>(getInfo());
-		instanceSize = SymbolTable::Primitives::Array->MemoryBytesSize + arrayInfo->UnderlayingType->GetInlineSize() * GetArrayLength();
+		m_collector->store_pointer(address, nullptr, GarbageCollector::counts_field_references(m_memory));
+		return;
 	}
 
-	if (offset + size > instanceSize)
-		throw std::out_of_range("offset (" + std::to_string(offset) + ") + size (" + std::to_string(size) + ") is out of instance's memory range (" + std::to_string(instanceSize) + ").");
-
-	char* memOffset = reinterpret_cast<char*>(getMemory()) + offset;
-	std::memcpy(memOffset, src, size);
+	std::byte* pointer = nullptr;
+	std::memcpy(address, &pointer, sizeof(std::byte*));
 }
 
-void ObjectInstance::WriteBoolean(const bool& value) const
+std::uint8_t* ObjectInstance::byte_array_data() const
 {
-	if (getInfo() != TYPE_BOOL)
-		throw shard::runtime_exception(L"Cannot interpret instance as Boolean");
+	if (array_length() <= 0)
+		return nullptr;
 
-	std::size_t size = m_shape != nullptr ? m_shape->Size : (getInfo() != nullptr ? getInfo()->MemoryBytesSize : 0);
-	WriteMemory(0, size, &value);
+	return reinterpret_cast<std::uint8_t*>(array_element(0).get_memory());
 }
 
-void ObjectInstance::WriteInteger(const std::int64_t& value) const
+void ObjectInstance::write_boolean(bool value)
 {
-	if (getInfo() != TYPE_INT && getInfo()->Kind != SyntaxKind::EnumDeclaration)
-		throw shard::runtime_exception(L"Cannot interpret instance as Integer");
+	require_kind(kind_bit(ValueKind::Boolean), "write_boolean()");
 
-	std::size_t size = m_shape != nullptr ? m_shape->Size : (getInfo() != nullptr ? getInfo()->MemoryBytesSize : 0);
-	WriteMemory(0, size, &value);
+	std::memcpy(m_memory, &value, sizeof(bool));
 }
 
-void ObjectInstance::WriteDouble(const double& value) const
+void ObjectInstance::write_integer(std::int64_t value)
 {
-	if (getInfo() != TYPE_DOUBLE)
-		throw shard::runtime_exception(L"Cannot interpret instance as Double");
+	require_kind(kinds_of({ ValueKind::Integer, ValueKind::NativeInteger, ValueKind::Enum }), "write_integer()");
 
-	std::size_t size = m_shape != nullptr ? m_shape->Size : (getInfo() != nullptr ? getInfo()->MemoryBytesSize : 0);
-	WriteMemory(0, size, &value);
+	std::memcpy(m_memory, &value, sizeof(std::int64_t));
 }
 
-void ObjectInstance::WriteCharacter(const wchar_t& value) const
+void ObjectInstance::write_float(double value)
 {
-	if (getInfo() != TYPE_CHAR)
-		throw shard::runtime_exception(L"Cannot interpret instance as Character");
+	require_kind(kind_bit(ValueKind::Float), "write_double()");
 
-	std::size_t size = m_shape != nullptr ? m_shape->Size : (getInfo() != nullptr ? getInfo()->MemoryBytesSize : 0);
-	WriteMemory(0, size, &value);
+	std::memcpy(m_memory, &value, sizeof(double));
 }
 
-void ObjectInstance::WriteByte(const std::uint8_t& value) const
+void ObjectInstance::write_char(wchar_t value)
 {
-	if (getInfo() != TYPE_BYTE)
-		throw shard::runtime_exception(L"Cannot interpret instance as Byte");
+	require_kind(kind_bit(ValueKind::Char), "write_char()");
 
-	std::size_t size = m_shape != nullptr ? m_shape->Size : (getInfo() != nullptr ? getInfo()->MemoryBytesSize : 0);
-	WriteMemory(0, size, &value);
+	std::memcpy(m_memory, &value, sizeof(wchar_t));
 }
 
-bool& ObjectInstance::AsBoolean() const
+void ObjectInstance::write_pointer(std::byte* value)
 {
-	if (getInfo() != TYPE_BOOL)
-		throw shard::runtime_exception(L"Cannot interpret instance as Boolean");
+	require_kind(kinds_of({ ValueKind::Reference, ValueKind::String, ValueKind::Array, ValueKind::Integer, ValueKind::NativeInteger }), "write_pointer()");
 
-	return *reinterpret_cast<bool*>(getMemory());
+	std::memcpy(m_memory, &value, sizeof(std::byte*));
 }
 
-std::int64_t& ObjectInstance::AsInteger() const
+void ObjectInstance::write_length(std::int64_t value)
 {
-	if (getInfo() != TYPE_INT && getInfo()->Kind != SyntaxKind::EnumDeclaration)
-		throw shard::runtime_exception(L"Cannot interpret instance as Integer");
+	require_kind(kinds_of({ ValueKind::String, ValueKind::Array }), "write_length()");
 
-	return *reinterpret_cast<std::int64_t*>(getMemory());
+	std::memcpy(m_memory, &value, sizeof(std::int64_t));
 }
 
-double& ObjectInstance::AsDouble() const
+bool ObjectInstance::equals(const ObjectInstance& other) const
 {
-	if (getInfo() != TYPE_DOUBLE)
-		throw shard::runtime_exception(L"Cannot interpret instance as Double");
+	if (is_null() || other.is_null())
+		return is_null() && other.is_null();
 
-	return *reinterpret_cast<double*>(getMemory());
-}
+	const TypeShape* leftShape = get_shape();
+	const TypeShape* rightShape = other.get_shape();
+	if (leftShape == nullptr || rightShape == nullptr)
+		return get_memory() == other.get_memory();
 
-wchar_t& ObjectInstance::AsCharacter() const
-{
-	if (getInfo() != TYPE_CHAR)
-		throw shard::runtime_exception(L"Cannot interpret instance as Character");
+	StructSymbol* leftType = leftShape->get_base_type();
+	StructSymbol* rightType = rightShape->get_base_type();
 
-	return *reinterpret_cast<wchar_t*>(getMemory());
-}
+	if (leftType != rightType)
+	{
+		// a value of a narrower numeric type compares against the wider one
+		if (leftType != nullptr && rightType != nullptr)
+		{
+			if (leftType->get_name() == L"int" && rightType->get_name() == L"float")
+				return static_cast<double>(as_integer()) == other.as_float();
 
-std::uint8_t& ObjectInstance::AsByte() const
-{
-	if (getInfo() != TYPE_BYTE)
-		throw shard::runtime_exception(L"Cannot interpret instance as Byte");
+			if (leftType->get_name() == L"float" && rightType->get_name() == L"int")
+				return as_float() == static_cast<double>(other.as_integer());
+		}
 
-	return *reinterpret_cast<std::uint8_t*>(getMemory());
-}
+		return false;
+	}
 
-std::int64_t& ObjectInstance::AsStringLength() const
-{
-	if (getInfo() != TYPE_STRING)
-		throw shard::runtime_exception(L"Cannot interpret instance as String");
+	if (leftType == nullptr)
+		return get_memory() == other.get_memory();
 
-	StringLayout* string = reinterpret_cast<StringLayout*>(getMemory());
-	return string->Size;
-}
+	if (leftType->get_name() == L"int")
+		return as_integer() == other.as_integer();
 
-const wchar_t* ObjectInstance::AsString() const
-{
-	if (getInfo() != TYPE_STRING)
-		throw shard::runtime_exception(L"Cannot interpret instance as String");
+	if (leftType->get_name() == L"float")
+		return as_float() == other.as_float();
 
-	StringLayout* string = reinterpret_cast<StringLayout*>(getMemory());
-	return string->Data;
-}
+	if (leftType->get_name() == L"bool")
+		return as_boolean() == other.as_boolean();
 
-void* ObjectInstance::AsNint() const
-{
-	if (getInfo() != TYPE_NINT)
-		throw shard::runtime_exception(L"Cannot interpret instance as Nint");
+	if (leftType->get_name() == L"char")
+		return as_char() == other.as_char();
 
-	return *reinterpret_cast<void**>(getMemory());
+	if (leftType->get_name() == L"string")
+		return as_string() == other.as_string();
+
+	if (leftShape->is_reference())
+		return get_memory() == other.get_memory();
+
+	return std::memcmp(get_memory(), other.get_memory(), leftShape->get_size()) == 0;
 }

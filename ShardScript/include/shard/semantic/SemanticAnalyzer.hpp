@@ -1,22 +1,20 @@
 #pragma once
-#include <shard/ShardScriptAPI.hpp>
+#include <shard/Definitions.hpp>
 
-#include <shard/semantic/SemanticModel.hpp>
-#include <shard/analysis/DiagnosticsContext.hpp>
-#include <shard/parsing/SyntaxTree.hpp>
+#include <shard/parsing/Diagnostics.hpp>
 
 namespace shard
 {
+	class SemanticModel;
+	class SyntaxTree;
+
 	class SHARD_API SemanticAnalyzer
 	{
-		DiagnosticsContext& Diagnostics;
-		SemanticScope* TopScope;
+		DiagnosticsContext& m_diagnostics;
 
 	public:
 		SemanticAnalyzer(DiagnosticsContext& diagnostics);
-		~SemanticAnalyzer();
 
-		void AddSymbol(SyntaxSymbol* symbol);
-		void Analyze(SyntaxTree& syntaxTree, SemanticModel& semanticModel);
+		void analyze(SyntaxTree& tree, SemanticModel& model);
 	};
 }

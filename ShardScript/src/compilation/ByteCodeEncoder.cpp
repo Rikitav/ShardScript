@@ -1,511 +1,563 @@
 #include <shard/compilation/ByteCodeEncoder.hpp>
 #include <shard/compilation/OperationCode.hpp>
+#include <shard/compilation/VirtualProgramImage.hpp>
 
+#include <shard/semantic/SymbolTable.hpp>
 #include <shard/semantic/symbols/ArrayTypeSymbol.hpp>
+#include <shard/semantic/symbols/DelegateTypeSymbol.hpp>
 #include <shard/semantic/symbols/FieldSymbol.hpp>
 #include <shard/semantic/symbols/MethodSymbol.hpp>
-#include <shard/semantic/symbols/TypeSymbol.hpp>
-#include <shard/semantic/symbols/ConstructorSymbol.hpp>
-#include <shard/semantic/symbols/DelegateTypeSymbol.hpp>
+#include <shard/semantic/symbols/StructSymbol.hpp>
 
-#include <string>
-#include <stdexcept>
-#include <cstring>
 #include <algorithm>
-#include <string.h>
-#include <wchar.h>
-#include <cstddef>
-#include <cstdint>
+#include <cstring>
+#include <cwchar>
+#include <stdexcept>
+#include <string>
 #include <type_traits>
-#include <vector>
+
+#include <gmt/Allocator.hpp>
+#include <gmt/Containers.hpp>
 
 using namespace shard;
 
 namespace
 {
-    static void AppendDataS(std::vector<std::byte>& code, const wchar_t* string)
-    {
-        ByteCodeEncoder::AppendData(code, string, wcslen(string) * sizeof(wchar_t) + sizeof(wchar_t));
-    }
+	void append_data_string(gmt::vector<std::byte>& code, const wchar_t* string)
+	{
+		const std::size_t size = std::wcslen(string) * sizeof(wchar_t) + sizeof(wchar_t);
+		ByteCodeEncoder::append_data(code, string, size);
+	}
 
-    static void AppendDataS(std::vector<std::byte>& code, std::wstring& string)
-    {
-        ByteCodeEncoder::AppendData(code, string.data(), string.size() * sizeof(wchar_t) + sizeof(wchar_t));
-    }
+	template <typename T>
+	void append_data_value(gmt::vector<std::byte>& code, const T& value)
+	{
+		static_assert(std::is_trivially_copyable_v<T>, "Type must be trivially copyable");
+		ByteCodeEncoder::append_data(code, &value, sizeof(T));
+	}
 
-    template <typename T>
-    static void AppendDataT(std::vector<std::byte>& code, const T& value)
-    {
-        static_assert(std::is_trivially_copyable_v<T>, "Type must be trivially copyable");
-        ByteCodeEncoder::AppendData(code, &value, sizeof(T));
-    }
+	template <typename T>
+	void append_symbol_operand(gmt::vector<std::byte>& code, T* symbol)
+	{
+		// operands are raw symbol pointers; nullptr encodes as zero
+		const std::size_t operand = reinterpret_cast<std::size_t>(symbol);
+		append_data_value(code, operand);
+	}
+}
+
+ByteCodeEncoder::ByteCodeEncoder(VirtualProgramImage& image)
+	: m_image(image)
+{ }
+
+void ByteCodeEncoder::paste_data(gmt::vector<std::byte>& code, std::size_t at, const void* data, std::size_t size)
+{
+	if (at + size > code.size())
+		throw std::runtime_error("ByteCodeEncoder::paste_data: Out of bounds write!");
+
+	std::memcpy(code.data() + at, data, size);
+}
+
+void ByteCodeEncoder::append_data(gmt::vector<std::byte>& code, const void* data, std::size_t size)
+{
+	const std::size_t currentSize = code.size();
+	const std::size_t neededCapacity = currentSize + size;
+
+	if (neededCapacity > code.capacity())
+	{
+		const std::size_t newCapacity = (std::max)(neededCapacity, code.capacity() * 2);
+		code.reserve(newCapacity);
+	}
+
+	code.resize(neededCapacity);
+	std::memcpy(code.data() + currentSize, data, size);
+}
 
-    template <typename T>
-    static void PasteData(std::vector<std::byte>& code, std::size_t at, const T& value)
-    {
-        static_assert(std::is_trivially_copyable_v<T>, "Type must be trivially copyable");
-        ByteCodeEncoder::PasteData(code, at, &value, sizeof(T));
-    }
+void ByteCodeEncoder::emit_nop()
+{
+	append_data_value(m_image.get_text_section(), OpCode::NOP);
 }
 
-void ByteCodeEncoder::PasteData(std::vector<std::byte>& code, std::size_t at, const void* data, std::size_t size)
+void ByteCodeEncoder::emit_halt()
 {
-    if (at + size > code.size())
-        throw std::runtime_error("ByteCodeEncoder::PasteData: Out of bounds write!");
+	append_data_value(m_image.get_text_section(), OpCode::HALT);
+}
 
-    std::memcpy(code.data() + at, data, size);
+void ByteCodeEncoder::emit_pop()
+{
+	append_data_value(m_image.get_text_section(), OpCode::POP);
 }
 
-void ByteCodeEncoder::AppendData(std::vector<std::byte>& code, const void* data, std::size_t size)
+void ByteCodeEncoder::emit_load_const_null()
 {
-    std::size_t current_size = code.size();
-    std::size_t needed_capacity = current_size + size;
+	append_data_value(m_image.get_text_section(), OpCode::LOADCONST_NULL);
+}
 
-    if (needed_capacity > code.capacity())
-    {
-        std::size_t new_capacity = (std::max)(needed_capacity, code.capacity() * 2);
-        code.reserve(new_capacity);
-    }
+void ByteCodeEncoder::emit_load_const_bool(bool value)
+{
+	append_data_value(m_image.get_text_section(), OpCode::LOADCONST_BOOLEAN);
+	append_data_value(m_image.get_text_section(), value);
+}
 
-    code.resize(needed_capacity);
-    std::memcpy(code.data() + current_size, data, size);
+void ByteCodeEncoder::emit_load_const_int8(std::int8_t value)
+{
+	append_data_value(m_image.get_text_section(), OpCode::LOADCONST_INTEGER8);
+	append_data_value(m_image.get_text_section(), value);
 }
 
-void ByteCodeEncoder::EmitNop(std::vector<std::byte>& code)
+void ByteCodeEncoder::emit_load_const_int64(std::int64_t value)
 {
-    AppendDataT(code, OpCode::NOP);
+	append_data_value(m_image.get_text_section(), OpCode::LOADCONST_INTEGER64);
+	append_data_value(m_image.get_text_section(), value);
 }
 
-void ByteCodeEncoder::EmitHalt(std::vector<std::byte>& code)
+void ByteCodeEncoder::emit_load_const_native_int(std::intptr_t value)
 {
-    AppendDataT(code, OpCode::HALT);
+	append_data_value(m_image.get_text_section(), OpCode::LOADCONST_NATIVE_INTEGER);
+	append_data_value(m_image.get_text_section(), value);
 }
 
-void ByteCodeEncoder::EmitPop(std::vector<std::byte>& code)
+void ByteCodeEncoder::emit_load_const_float64(double value)
 {
-    AppendDataT(code, OpCode::POP);
+	append_data_value(m_image.get_text_section(), OpCode::LOADCONST_RATIONAL64);
+	append_data_value(m_image.get_text_section(), value);
 }
 
-void ByteCodeEncoder::EmitLoadConstNull(std::vector<std::byte>& code)
+void ByteCodeEncoder::emit_load_const_char16(wchar_t value)
 {
-    AppendDataT(code, OpCode::LOADCONST_NULL);
+	append_data_value(m_image.get_text_section(), OpCode::LOADCONST_CHAR);
+	append_data_value(m_image.get_text_section(), value);
 }
 
-void ByteCodeEncoder::EmitLoadConstBool(std::vector<std::byte>& code, bool value)
+void ByteCodeEncoder::emit_load_const_string(const wchar_t* value)
 {
-    AppendDataT(code, OpCode::LOADCONST_BOOLEAN);
-    AppendDataT(code, value);
+	const std::size_t length = std::wcslen(value);
+	const std::size_t dataOrigin = m_image.get_data_section().size();
+	append_data_string(m_image.get_data_section(), value);
+
+	// the literal table keeps the length, so the runtime never scans the
+	// data section with wcslen and can cache the interned instance per id
+	const std::uint32_t literal = m_image.add_string_literal(dataOrigin, length);
+
+	append_data_value(m_image.get_text_section(), OpCode::LOADCONST_STRING);
+	append_data_value(m_image.get_text_section(), literal);
 }
 
-void ByteCodeEncoder::EmitLoadConstInt8(std::vector<std::byte>& code, std::int8_t value)
+void ByteCodeEncoder::emit_default_value(StructSymbol* elementType, SymbolTable& table)
 {
-    AppendDataT(code, OpCode::LOADCONST_INTEGER8);
-    AppendDataT(code, value);
+	if (elementType == table.get_integer_primitive())
+	{
+		emit_load_const_int8(0);
+	}
+	else if (elementType == table.get_byte_primitive())
+	{
+		emit_load_const_int64(0);
+	}
+	else if (elementType == table.get_nint_primitive())
+	{
+		emit_load_const_native_int(0);
+	}
+	else if (elementType == table.get_char_primitive())
+	{
+		emit_load_const_char16(L'\0');
+	}
+	else if (elementType == table.get_boolean_primitive())
+	{
+		emit_load_const_bool(false);
+	}
+	else if (elementType == table.get_float_primitive())
+	{
+		emit_load_const_float64(0.0);
+	}
+	else
+	{
+		emit_load_const_null();
+	}
 }
 
-void ByteCodeEncoder::EmitLoadConstInt64(std::vector<std::byte>& code, std::int64_t value)
+void ByteCodeEncoder::emit_duplicate()
 {
-    AppendDataT(code, OpCode::LOADCONST_INTEGER64);
-    AppendDataT(code, value);
+	append_data_value(m_image.get_text_section(), OpCode::DUP);
 }
 
-void ByteCodeEncoder::EmitLoadConstNativeInt(std::vector<std::byte>& code, std::intptr_t value)
+void ByteCodeEncoder::emit_load_local(std::uint16_t index)
 {
-    AppendDataT(code, OpCode::LOADCONST_NATIVE_INTEGER);
-    AppendDataT(code, value);
+	append_data_value(m_image.get_text_section(), OpCode::LOAD_LOCAL);
+	append_data_value(m_image.get_text_section(), index);
 }
 
-void ByteCodeEncoder::EmitLoadConstDouble64(std::vector<std::byte>& code, double value)
+void ByteCodeEncoder::emit_store_local(std::uint16_t index)
 {
-    AppendDataT(code, OpCode::LOADCONST_RATIONAL64);
-    AppendDataT(code, value);
+	append_data_value(m_image.get_text_section(), OpCode::STORE_LOCAL);
+	append_data_value(m_image.get_text_section(), index);
 }
 
-void ByteCodeEncoder::EmitLoadConstChar16(std::vector<std::byte>& code, wchar_t value)
+void ByteCodeEncoder::emit_load_arg(std::uint16_t index)
 {
-    AppendDataT(code, OpCode::LOADCONST_CHAR);
-    AppendDataT(code, value);
+	append_data_value(m_image.get_text_section(), OpCode::LOAD_ARG);
+	append_data_value(m_image.get_text_section(), index);
 }
 
-void ByteCodeEncoder::EmitLoadConstString(std::vector<std::byte>& code, std::vector<std::byte>& data, const wchar_t* value)
+void ByteCodeEncoder::emit_store_arg(std::uint16_t index)
 {
-    std::size_t dataOrigin = data.size();
-    AppendDataS(data, value);
+	append_data_value(m_image.get_text_section(), OpCode::STORE_ARG);
+	append_data_value(m_image.get_text_section(), index);
+}
 
-    AppendDataT(code, OpCode::LOADCONST_STRING);
-    AppendDataT(code, dataOrigin);
+void ByteCodeEncoder::emit_load_slot_addr(std::uint16_t slot)
+{
+	append_data_value(m_image.get_text_section(), OpCode::LOAD_SLOT_ADDR);
+	append_data_value(m_image.get_text_section(), slot);
 }
 
-void ByteCodeEncoder::EmitDefaultValue(std::vector<std::byte>& code, TypeSymbol* elementType)
+void ByteCodeEncoder::emit_jump(std::size_t jump)
 {
-    if (elementType == SymbolTable::Primitives::Integer)
-    {
-        EmitLoadConstInt8(code, 0);
-    }
-    else if (elementType == SymbolTable::Primitives::Byte)
-    {
-        EmitLoadConstInt64(code, 0);
-    }
-    else if (elementType == SymbolTable::Primitives::NativeInteger)
-    {
-        EmitLoadConstNativeInt(code, 0);
-    }
-    else if (elementType == SymbolTable::Primitives::Char)
-    {
-        EmitLoadConstChar16(code, '\0');
-    }
-    else if (elementType == SymbolTable::Primitives::Boolean)
-    {
-        EmitLoadConstBool(code, false);
-    }
-    else if (elementType == SymbolTable::Primitives::Double)
-    {
-        EmitLoadConstDouble64(code, 0.0);
-    }
-    else
-    {
-        EmitLoadConstNull(code);
-    }
+	append_data_value(m_image.get_text_section(), OpCode::JUMP);
+	append_data_value(m_image.get_text_section(), jump);
 }
 
-void ByteCodeEncoder::EmitDuplicate(std::vector<std::byte>& code)
+void ByteCodeEncoder::emit_jump_true(std::size_t jump)
 {
-    AppendDataT(code, OpCode::DUP);
+	append_data_value(m_image.get_text_section(), OpCode::JUMP_TRUE);
+	append_data_value(m_image.get_text_section(), jump);
 }
 
-void ByteCodeEncoder::EmitLoadLocal(std::vector<std::byte>& code, std::uint16_t index)
+void ByteCodeEncoder::emit_jump_false(std::size_t jump)
 {
-    AppendDataT(code, OpCode::LOAD_LOCAL);
-    AppendDataT(code, index);
+	append_data_value(m_image.get_text_section(), OpCode::JUMP_FALSE);
+	append_data_value(m_image.get_text_section(), jump);
 }
 
-void ByteCodeEncoder::EmitStoreLocal(std::vector<std::byte>& code, std::uint16_t index)
+void ByteCodeEncoder::emit_branch_null(std::size_t jump)
 {
-    AppendDataT(code, OpCode::STORE_LOCAL);
-    AppendDataT(code, index);
+	append_data_value(m_image.get_text_section(), OpCode::JUMP_NULL);
+	append_data_value(m_image.get_text_section(), jump);
 }
 
-void ByteCodeEncoder::EmitLoadArg(std::vector<std::byte>& code, std::uint16_t index)
+void ByteCodeEncoder::emit_jump_table(const gmt::vector<std::size_t>& targets)
 {
-    AppendDataT(code, OpCode::LOAD_ARG);
-    AppendDataT(code, index);
+	append_data_value(m_image.get_text_section(), OpCode::JUMP_TABLE);
+	append_data_value(m_image.get_text_section(), static_cast<std::uint32_t>(targets.size()));
+	for (const std::size_t target : targets)
+		append_data_value(m_image.get_text_section(), target);
 }
 
-void ByteCodeEncoder::EmitStoreArg(std::vector<std::byte>& code, std::uint16_t index)
+void ByteCodeEncoder::emit_return()
 {
-    AppendDataT(code, OpCode::STORE_ARG);
-    AppendDataT(code, index);
+	append_data_value(m_image.get_text_section(), OpCode::RETURN);
 }
 
-void ByteCodeEncoder::EmitJump(std::vector<std::byte>& code, std::size_t jump)
+void ByteCodeEncoder::emit_throw()
 {
-    AppendDataT(code, OpCode::JUMP);
-    AppendDataT(code, jump);
+	append_data_value(m_image.get_text_section(), OpCode::THROW);
 }
 
-void ByteCodeEncoder::EmitJumpTrue(std::vector<std::byte>& code, std::size_t jump)
+void ByteCodeEncoder::emit_enter_try(std::size_t handlerOffset)
 {
-    AppendDataT(code, OpCode::JUMP_TRUE);
-    AppendDataT(code, jump);
+	append_data_value(m_image.get_text_section(), OpCode::ENTER_TRY);
+	append_data_value(m_image.get_text_section(), handlerOffset);
 }
 
-void ByteCodeEncoder::EmitJumpFalse(std::vector<std::byte>& code, std::size_t jump)
+void ByteCodeEncoder::emit_leave_try()
 {
-    AppendDataT(code, OpCode::JUMP_FALSE);
-    AppendDataT(code, jump);
+	append_data_value(m_image.get_text_section(), OpCode::LEAVE_TRY);
 }
 
-void ByteCodeEncoder::EmitBranchNull(std::vector<std::byte>& code, std::size_t jump)
+void ByteCodeEncoder::emit_rethrow()
 {
-    AppendDataT(code, OpCode::BR_NULL);
-    AppendDataT(code, jump);
+	append_data_value(m_image.get_text_section(), OpCode::RETHROW);
 }
 
-void ByteCodeEncoder::EmitJumpTable(std::vector<std::byte>& code, const std::vector<std::size_t>& targets)
+void ByteCodeEncoder::emit_end_catch()
 {
-    AppendDataT(code, OpCode::JUMP_TABLE);
-    AppendDataT(code, static_cast<std::uint32_t>(targets.size()));
-    for (std::size_t target : targets)
-        AppendDataT(code, target);
+	append_data_value(m_image.get_text_section(), OpCode::END_CATCH);
 }
 
-void ByteCodeEncoder::EmitReturn(std::vector<std::byte>& code)
+void ByteCodeEncoder::emit_load_current_exception()
 {
-    AppendDataT(code, OpCode::RETURN);
+	append_data_value(m_image.get_text_section(), OpCode::LOAD_CURRENT_EXCEPTION);
 }
 
-void shard::ByteCodeEncoder::EmitThrow(std::vector<std::byte>& code)
+void ByteCodeEncoder::emit_store_current_exception()
 {
-    AppendDataT(code, OpCode::THROW);
+	append_data_value(m_image.get_text_section(), OpCode::STORE_CURRENT_EXCEPTION);
 }
 
-void shard::ByteCodeEncoder::EmitEnterTry(std::vector<std::byte>& code, std::size_t handlerOffset)
+void ByteCodeEncoder::emit_defer(std::size_t target)
 {
-    AppendDataT(code, OpCode::ENTER_TRY);
-    AppendDataT(code, handlerOffset);
+	append_data_value(m_image.get_text_section(), OpCode::DEFER);
+	append_data_value(m_image.get_text_section(), target);
 }
 
-void shard::ByteCodeEncoder::EmitLeaveTry(std::vector<std::byte>& code)
+void ByteCodeEncoder::emit_defer_break()
 {
-    AppendDataT(code, OpCode::LEAVE_TRY);
+	append_data_value(m_image.get_text_section(), OpCode::DEFER_BREAK);
 }
 
-void shard::ByteCodeEncoder::EmitRethrow(std::vector<std::byte>& code)
+void ByteCodeEncoder::emit_defer_drain(std::size_t count)
 {
-    AppendDataT(code, OpCode::RETHROW);
+	append_data_value(m_image.get_text_section(), OpCode::DEFER_DRAIN);
+	append_data_value(m_image.get_text_section(), count);
 }
 
-void shard::ByteCodeEncoder::EmitEndCatch(std::vector<std::byte>& code)
+void ByteCodeEncoder::emit_math_add()
 {
-    AppendDataT(code, OpCode::END_CATCH);
+	append_data_value(m_image.get_text_section(), OpCode::MATH_ADDITION);
 }
 
-void shard::ByteCodeEncoder::EmitLoadCurrentException(std::vector<std::byte>& code)
+void ByteCodeEncoder::emit_math_sub()
 {
-    AppendDataT(code, OpCode::LOAD_CURRENT_EXCEPTION);
+	append_data_value(m_image.get_text_section(), OpCode::MATH_SUBTRACT);
 }
 
-void shard::ByteCodeEncoder::EmitStoreCurrentException(std::vector<std::byte>& code)
+void ByteCodeEncoder::emit_math_mult()
 {
-    AppendDataT(code, OpCode::STORE_CURRENT_EXCEPTION);
+	append_data_value(m_image.get_text_section(), OpCode::MATH_MULTIPLY);
 }
 
-void shard::ByteCodeEncoder::EmitDefer(std::vector<std::byte>& code, std::size_t target)
+void ByteCodeEncoder::emit_math_div()
 {
-    AppendDataT(code, OpCode::DEFER);
-    AppendDataT(code, target);
+	append_data_value(m_image.get_text_section(), OpCode::MATH_DIVISION);
 }
 
-void shard::ByteCodeEncoder::EmitDeferBreak(std::vector<std::byte>& code)
+void ByteCodeEncoder::emit_math_mod()
 {
-    AppendDataT(code, OpCode::DEFER_BREAK);
+	append_data_value(m_image.get_text_section(), OpCode::MATH_MODULO);
 }
 
-void shard::ByteCodeEncoder::EmitDeferDrain(std::vector<std::byte>& code, std::size_t count)
+void ByteCodeEncoder::emit_math_pow()
 {
-    AppendDataT(code, OpCode::DEFER_DRAIN);
-    AppendDataT(code, count);
+	append_data_value(m_image.get_text_section(), OpCode::MATH_POWER);
 }
 
-void ByteCodeEncoder::EmitMathAdd(std::vector<std::byte>& code)
+void ByteCodeEncoder::emit_math_negative()
 {
-    AppendDataT(code, OpCode::MATH_ADDITION);
+	append_data_value(m_image.get_text_section(), OpCode::MATH_NEGATIVE);
 }
 
-void ByteCodeEncoder::EmitMathSub(std::vector<std::byte>& code)
+void ByteCodeEncoder::emit_math_shl()
 {
-    AppendDataT(code, OpCode::MATH_SUBTRACT);
+	append_data_value(m_image.get_text_section(), OpCode::MATH_SHL);
 }
 
-void ByteCodeEncoder::EmitMathMult(std::vector<std::byte>& code)
+void ByteCodeEncoder::emit_math_shr()
 {
-    AppendDataT(code, OpCode::MATH_MULTIPLY);
+	append_data_value(m_image.get_text_section(), OpCode::MATH_SHR);
 }
 
-void ByteCodeEncoder::EmitMathDiv(std::vector<std::byte>& code)
+void ByteCodeEncoder::emit_math_or()
 {
-    AppendDataT(code, OpCode::MATH_DIVISION);
+	append_data_value(m_image.get_text_section(), OpCode::MATH_OR);
 }
 
-void ByteCodeEncoder::EmitMathMod(std::vector<std::byte>& code)
+void ByteCodeEncoder::emit_math_and()
 {
-    AppendDataT(code, OpCode::MATH_MODULO);
+	append_data_value(m_image.get_text_section(), OpCode::MATH_AND);
 }
 
-void ByteCodeEncoder::EmitMathPow(std::vector<std::byte>& code)
+void ByteCodeEncoder::emit_compare_equal()
 {
-    AppendDataT(code, OpCode::MATH_POWER);
+	append_data_value(m_image.get_text_section(), OpCode::COMPARE_EQUAL);
 }
 
-void ByteCodeEncoder::EmitMathNegative(std::vector<std::byte>& code)
+void ByteCodeEncoder::emit_compare_not_equal()
 {
-    AppendDataT(code, OpCode::MATH_NEGATIVE);
+	append_data_value(m_image.get_text_section(), OpCode::COMPARE_NOTEQUAL);
 }
 
-void ByteCodeEncoder::EmitMathShl(std::vector<std::byte>& code)
+void ByteCodeEncoder::emit_compare_greater()
 {
-    AppendDataT(code, OpCode::MATH_SHL);
+	append_data_value(m_image.get_text_section(), OpCode::COMPARE_GREATER);
 }
 
-void ByteCodeEncoder::EmitMathShr(std::vector<std::byte>& code)
+void ByteCodeEncoder::emit_compare_greater_or_equal()
 {
-    AppendDataT(code, OpCode::MATH_SHR);
+	append_data_value(m_image.get_text_section(), OpCode::COMPARE_GREATER_OR_EQUAL);
 }
 
-void ByteCodeEncoder::EmitCompareEqual(std::vector<std::byte>& code)
+void ByteCodeEncoder::emit_compare_less()
 {
-    AppendDataT(code, OpCode::COMPARE_EQUAL);
+	append_data_value(m_image.get_text_section(), OpCode::COMPARE_LESS);
 }
 
-void ByteCodeEncoder::EmitCompareNotEqual(std::vector<std::byte>& code)
+void ByteCodeEncoder::emit_compare_less_or_equal()
 {
-    AppendDataT(code, OpCode::COMPARE_NOTEQUAL);
+	append_data_value(m_image.get_text_section(), OpCode::COMPARE_LESS_OR_EQUAL);
 }
 
-void ByteCodeEncoder::EmitCompareGreater(std::vector<std::byte>& code)
+void ByteCodeEncoder::emit_logical_not()
 {
-    AppendDataT(code, OpCode::COMPARE_GREATER);
+	append_data_value(m_image.get_text_section(), OpCode::LOGICAL_NOT);
 }
 
-void ByteCodeEncoder::EmitCompareGreaterOrEqual(std::vector<std::byte>& code)
+void ByteCodeEncoder::emit_logical_or()
 {
-    AppendDataT(code, OpCode::COMPARE_GREATER_OR_EQUAL);
+	append_data_value(m_image.get_text_section(), OpCode::LOGICAL_OR);
 }
 
-void ByteCodeEncoder::EmitCompareLess(std::vector<std::byte>& code)
+void ByteCodeEncoder::emit_logical_and()
 {
-    AppendDataT(code, OpCode::COMPARE_LESS);
+	append_data_value(m_image.get_text_section(), OpCode::LOGICAL_AND);
 }
 
-void ByteCodeEncoder::EmitCompareLessOrEqual(std::vector<std::byte>& code)
+void ByteCodeEncoder::emit_alloc_heap(StructSymbol* type)
 {
-    AppendDataT(code, OpCode::COMPARE_LESS_OR_EQUAL);
+	append_data_value(m_image.get_text_section(), OpCode::ALLOC_HEAP);
+	append_symbol_operand(m_image.get_text_section(), type);
 }
 
-void ByteCodeEncoder::EmitLogicalNot(std::vector<std::byte>& code)
+void ByteCodeEncoder::emit_new_delegate(DelegateTypeSymbol* type, MethodSymbol* method)
 {
-    AppendDataT(code, OpCode::LOGICAL_NOT);
+	append_data_value(m_image.get_text_section(), OpCode::NEWDELEGATE);
+	append_symbol_operand(m_image.get_text_section(), type);
+	append_symbol_operand(m_image.get_text_section(), method);
 }
 
-void ByteCodeEncoder::EmitLogicalOr(std::vector<std::byte>& code)
+void ByteCodeEncoder::emit_load_field(std::uint32_t slot)
 {
-    AppendDataT(code, OpCode::LOGICAL_OR);
+	append_data_value(m_image.get_text_section(), OpCode::LOADFIELD);
+	append_data_value(m_image.get_text_section(), slot);
 }
 
-void ByteCodeEncoder::EmitLogicalAnd(std::vector<std::byte>& code)
+void ByteCodeEncoder::emit_store_field(std::uint32_t slot, FieldStoreKind kind)
 {
-    AppendDataT(code, OpCode::LOGICAL_AND);
+	OpCode opcode = OpCode::STOREFIELD;
+	switch (kind)
+	{
+		case FieldStoreKind::Scalar: opcode = OpCode::SET_FIELD_SCALAR; break;
+		case FieldStoreKind::InitializeReference: opcode = OpCode::INIT_FIELD_PTR; break;
+		case FieldStoreKind::ClearReference: opcode = OpCode::SET_FIELD_NULL; break;
+		case FieldStoreKind::Reference: opcode = OpCode::SET_FIELD_PTR; break;
+		default: break;
+	}
+
+	append_data_value(m_image.get_text_section(), opcode);
+	append_data_value(m_image.get_text_section(), slot);
 }
 
-void ByteCodeEncoder::EmitLoadTypeArgument(std::vector<std::byte>& code, std::uint16_t index, TypeSymbol* type)
+void ByteCodeEncoder::emit_new_array(ArrayTypeSymbol* type)
 {
-    AppendDataT(code, OpCode::LOAD_TYPEARGUMENT);
-    AppendDataT(code, index);
-    AppendData(code, &type, sizeof(type));
+	append_data_value(m_image.get_text_section(), OpCode::NEWARRAY);
+	append_symbol_operand(m_image.get_text_section(), type);
 }
 
-void ByteCodeEncoder::EmitNewObject(std::vector<std::byte>& code, TypeSymbol* type, ConstructorSymbol* ctor)
+void ByteCodeEncoder::emit_new_array_dynamic(ArrayTypeSymbol* type)
 {
-    AppendDataT(code, OpCode::NEWOBJECT);
-    AppendData(code, &type, sizeof(type));
-    AppendData(code, &ctor, sizeof(ctor));
+	append_data_value(m_image.get_text_section(), OpCode::NEWARRAY_DYNAMIC);
+	append_symbol_operand(m_image.get_text_section(), type);
 }
 
-void ByteCodeEncoder::EmitNewDelegate(std::vector<std::byte>& code, DelegateTypeSymbol* type)
+void ByteCodeEncoder::emit_create_range(StructSymbol* type)
 {
-    AppendDataT(code, OpCode::NEWDELEGATE);
-    AppendData(code, &type, sizeof(type));
+	append_data_value(m_image.get_text_section(), OpCode::CREATERANGE);
+	append_symbol_operand(m_image.get_text_section(), type);
 }
 
-void ByteCodeEncoder::EmitLoadField(std::vector<std::byte>& code, std::uint32_t slot)
+void ByteCodeEncoder::emit_load_array_element()
 {
-    AppendDataT(code, OpCode::LOADFIELD);
-    AppendDataT(code, slot);
+	append_data_value(m_image.get_text_section(), OpCode::LOADARRAYELEMENT);
 }
 
-void ByteCodeEncoder::EmitStoreField(std::vector<std::byte>& code, std::uint32_t slot)
+void ByteCodeEncoder::emit_store_array_element()
 {
-    AppendDataT(code, OpCode::STOREFIELD);
-    AppendDataT(code, slot);
+	append_data_value(m_image.get_text_section(), OpCode::STOREARRAYELEMENT);
 }
 
-void ByteCodeEncoder::EmitNewArray(std::vector<std::byte>& code, ArrayTypeSymbol* type)
+void ByteCodeEncoder::emit_array_length()
 {
-    AppendDataT(code, OpCode::NEWARRAY);
-    AppendData(code, &type, sizeof(type));
+	append_data_value(m_image.get_text_section(), OpCode::ARRAYLENGTH);
 }
 
-void ByteCodeEncoder::EmitNewArrayDynamic(std::vector<std::byte>& code, ArrayTypeSymbol* type)
+void ByteCodeEncoder::emit_load_static_field(FieldSymbol* field)
 {
-    AppendDataT(code, OpCode::NEWARRAY_DYNAMIC);
-    AppendData(code, &type, sizeof(type));
+	append_data_value(m_image.get_text_section(), OpCode::LOADSTATICFIELD);
+	append_symbol_operand(m_image.get_text_section(), field);
 }
 
-void ByteCodeEncoder::EmitCreateRange(std::vector<std::byte>& code, ArrayTypeSymbol* type)
+void ByteCodeEncoder::emit_store_static_field(FieldSymbol* field)
 {
-    AppendDataT(code, OpCode::CREATERANGE);
-    AppendData(code, &type, sizeof(type));
+	append_data_value(m_image.get_text_section(), OpCode::STORESTATICFIELD);
+	append_symbol_operand(m_image.get_text_section(), field);
 }
 
-void ByteCodeEncoder::EmitLoadArrayElement(std::vector<std::byte>& code)
+void ByteCodeEncoder::emit_is_not_null()
 {
-    AppendDataT(code, OpCode::LOADARRAYELEMENT);
+	append_data_value(m_image.get_text_section(), OpCode::IS_NOT_NULL);
 }
 
-void ByteCodeEncoder::EmitStoreArrayElement(std::vector<std::byte>& code)
+void ByteCodeEncoder::emit_assert_nonnull()
 {
-    AppendDataT(code, OpCode::STOREARRAYELEMENT);
+	append_data_value(m_image.get_text_section(), OpCode::ASSERT_NONNULL);
 }
 
-void ByteCodeEncoder::EmitArrayLength(std::vector<std::byte>& code)
+void ByteCodeEncoder::emit_load_enum_field(FieldSymbol* field)
 {
-    AppendDataT(code, OpCode::ARRAYLENGTH);
+	append_data_value(m_image.get_text_section(), OpCode::LOADENUMFIELD);
+	append_symbol_operand(m_image.get_text_section(), field);
 }
 
-void ByteCodeEncoder::EmitLoadStaticField(std::vector<std::byte>& code, FieldSymbol* type)
+void ByteCodeEncoder::emit_load_type_argument(std::uint16_t index, StructSymbol* type)
 {
-    AppendDataT(code, OpCode::LOADSTATICFIELD);
-    AppendData(code, &type, sizeof(type));
+	append_data_value(m_image.get_text_section(), OpCode::LOAD_TYPEARGUMENT);
+	append_data_value(m_image.get_text_section(), index);
+	append_symbol_operand(m_image.get_text_section(), type);
 }
 
-void ByteCodeEncoder::EmitStoreStaticField(std::vector<std::byte>& code, FieldSymbol* type)
+void ByteCodeEncoder::emit_call_method_symbol(MethodSymbol* method, std::uint32_t interfaceSlot, std::uint16_t returnSlot)
 {
-    AppendDataT(code, OpCode::STORESTATICFIELD);
-    AppendData(code, &type, sizeof(type));
+	append_data_value(m_image.get_text_section(), OpCode::CALLMETHODSYMBOL);
+	append_symbol_operand(m_image.get_text_section(), method);
+	append_data_value(m_image.get_text_section(), interfaceSlot);
+	append_data_value(m_image.get_text_section(), returnSlot);
 }
 
-void ByteCodeEncoder::EmitLoadEnumField(std::vector<std::byte>& code, FieldSymbol* type)
+void ByteCodeEncoder::emit_call_method_into(MethodSymbol* method, std::uint16_t slot)
 {
-    AppendDataT(code, OpCode::LOADENUMFIELD);
-    AppendData(code, &type, sizeof(type));
+	append_data_value(m_image.get_text_section(), OpCode::CALL_METHOD_INTO);
+	append_symbol_operand(m_image.get_text_section(), method);
+	append_data_value(m_image.get_text_section(), slot);
 }
 
-void ByteCodeEncoder::EmitCallMethodSymbol(std::vector<std::byte>& code, MethodSymbol* method)
+void ByteCodeEncoder::emit_finalize()
 {
-    AppendDataT(code, OpCode::CALLMETHODSYMBOL);
-    AppendData(code, &method, sizeof(method));
+	append_data_value(m_image.get_text_section(), OpCode::FINALIZE);
 }
 
-void ByteCodeEncoder::EmitCallDelegate(std::vector<std::byte>& code, DelegateTypeSymbol* type)
+void ByteCodeEncoder::emit_return_placed()
 {
-    AppendDataT(code, OpCode::CALLDELEGATE);
-    AppendData(code, &type, sizeof(type));
+	append_data_value(m_image.get_text_section(), OpCode::RETURN_PLACED);
 }
 
-void ByteCodeEncoder::EmitCallInterface(std::vector<std::byte>& code, MethodSymbol* interfaceMethod)
+void ByteCodeEncoder::emit_await()
 {
-    AppendDataT(code, OpCode::CALLINTERFACE);
-    AppendData(code, &interfaceMethod, sizeof(interfaceMethod));
+	append_data_value(m_image.get_text_section(), OpCode::AWAIT);
 }
 
-void ByteCodeEncoder::EmitIsInstance(std::vector<std::byte>& code, TypeSymbol* type)
+void ByteCodeEncoder::emit_call_delegate(DelegateTypeSymbol* type)
 {
-    AppendDataT(code, OpCode::ISINSTANCE);
-    AppendData(code, &type, sizeof(type));
+	append_data_value(m_image.get_text_section(), OpCode::CALLDELEGATE);
+	append_symbol_operand(m_image.get_text_section(), type);
 }
 
-void ByteCodeEncoder::EmitCastAs(std::vector<std::byte>& code, TypeSymbol* type)
+void ByteCodeEncoder::emit_is_instance(StructSymbol* type)
 {
-    AppendDataT(code, OpCode::CAST_AS);
-    AppendData(code, &type, sizeof(type));
+	append_data_value(m_image.get_text_section(), OpCode::ISINSTANCE);
+	append_symbol_operand(m_image.get_text_section(), type);
 }
 
-void ByteCodeEncoder::EmitCast(std::vector<std::byte>& code, TypeSymbol* type)
+void ByteCodeEncoder::emit_cast_as(StructSymbol* type)
 {
-    AppendDataT(code, OpCode::CAST);
-    AppendData(code, &type, sizeof(type));
+	append_data_value(m_image.get_text_section(), OpCode::CAST_AS);
+	append_symbol_operand(m_image.get_text_section(), type);
 }
 
-void ByteCodeEncoder::EmitCastPrimitive(std::vector<std::byte>& code, TypeSymbol* type)
+void ByteCodeEncoder::emit_cast(StructSymbol* type)
 {
-    AppendDataT(code, OpCode::CASTPRIMITIVE);
-    AppendData(code, &type, sizeof(type));
+	append_data_value(m_image.get_text_section(), OpCode::CAST);
+	append_symbol_operand(m_image.get_text_section(), type);
 }
 
-/*
-void ByteCodeEncoder::EmitCallFunction(std::vector<std::byte>& code, MethodSymbolDelegate* func)
+void ByteCodeEncoder::emit_cast_primitive(StructSymbol* type)
 {
-    AppendDataT(code, OpCode::CALLFUNCTION);
-    AppendData(code, &func, sizeof(func));
+	append_data_value(m_image.get_text_section(), OpCode::CASTPRIMITIVE);
+	append_symbol_operand(m_image.get_text_section(), type);
 }
-*/

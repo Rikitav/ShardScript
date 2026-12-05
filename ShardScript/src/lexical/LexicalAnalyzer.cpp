@@ -1,167 +1,381 @@
 #include <shard/parsing/SyntaxToken.hpp>
-#include <shard/lexical/TokenType.hpp>
+#include <shard/parsing/TokenType.hpp>
+#include <shard/parsing/TextLocation.hpp>
 
-#include <shard/analysis/TextLocation.hpp>
 #include <shard/lexical/LexicalAnalyzer.hpp>
 
-#include <cctype>
-#include <cwctype>
+#include <gmt/Containers.hpp>
+#include <gmt/Interner.hpp>
+
+#include <iterator>
 #include <string>
 #include <stdexcept>
+#include <string_view>
+#include <unordered_map>
 
 using namespace shard;
 
-bool LexicalAnalyzer::Advance(wchar_t& ch)
+namespace
 {
-	if (!SourceText->ReadNext(ch))
+	struct CodePointRange
+	{
+		wchar_t first;
+		wchar_t last;
+	};
+
+	// scripts a source file may be written in; iswalnum cannot answer this under
+	// the C locale, and the answer must not depend on the host's locale setup
+	constexpr CodePointRange IdentifierRanges[] =
+	{
+		{ 0x00AA, 0x00AA }, // ordinal indicators and micro sign
+		{ 0x00B5, 0x00B5 },
+		{ 0x00BA, 0x00BA },
+		{ 0x00C0, 0x00D6 }, // latin-1 letters
+		{ 0x00D8, 0x00F6 },
+		{ 0x00F8, 0x02AF }, // latin extended, ipa
+		{ 0x0300, 0x036F }, // combining marks
+		{ 0x0370, 0x03FF }, // greek
+		{ 0x0400, 0x052F }, // cyrillic
+		{ 0x0530, 0x058F }, // armenian
+		{ 0x0590, 0x05FF }, // hebrew
+		{ 0x0600, 0x06FF }, // arabic
+		{ 0x0900, 0x0DFF }, // indic
+		{ 0x0E00, 0x0EFF }, // thai, lao
+		{ 0x1E00, 0x1FFF }, // latin extended additional, greek extended
+		{ 0x3040, 0x30FF }, // kana
+		{ 0x3400, 0x4DBF }, // cjk extension a
+		{ 0x4E00, 0x9FFF }, // cjk unified
+		{ 0xA000, 0xA4CF }, // yi
+		{ 0xAC00, 0xD7AF }, // hangul syllables
+		{ 0xF900, 0xFAFF }, // cjk compatibility
+	};
+
+	// ASCII is the overwhelmingly common case; only fall back to the Unicode
+	// ranges for non-ASCII code points
+	bool is_space_character(wchar_t ch)
+	{
+		if (ch == L' ' || (ch >= L'\t' && ch <= L'\r'))
+			return true;
+
+		switch (ch)
+		{
+			case 0x00A0: // no-break space
+			case 0x1680:
+			case 0x2028:
+			case 0x2029:
+			case 0x202F:
+			case 0x205F:
+			case 0x3000:
+				return true;
+
+			default:
+				break;
+		}
+
+		return ch >= 0x2000 && ch <= 0x200A;
+	}
+
+	bool is_word_character(wchar_t ch)
+	{
+		if ((ch >= L'a' && ch <= L'z') || (ch >= L'A' && ch <= L'Z') ||
+			(ch >= L'0' && ch <= L'9') || ch == L'_')
+			return true;
+
+		if (ch < 0x80)
+			return false;
+
+		for (const CodePointRange& range : IdentifierRanges)
+		{
+			if (ch >= range.first && ch <= range.last)
+				return true;
+		}
+
+		return false;
+	}
+
+	struct KeywordEntry
+	{
+		std::wstring_view text;
+		TokenType type;
+	};
+
+	// every word token the lexer classifies, in one table; classification
+	// used to run up to eight sequential scans over separate literal lists
+	constexpr KeywordEntry KeywordTable[] =
+	{
+		{ L"true", TokenType::BooleanLiteral },
+		{ L"false", TokenType::BooleanLiteral },
+		{ L"null", TokenType::NullLiteral },
+		{ L"nil", TokenType::NullLiteral },
+
+		{ L"using", TokenType::UsingKeyword },
+		{ L"namespace", TokenType::NamespaceKeyword },
+
+		{ L"method", TokenType::MethodKeyword },
+		{ L"class", TokenType::ClassKeyword },
+		{ L"struct", TokenType::StructKeyword },
+		{ L"interface", TokenType::InterfaceKeyword },
+		{ L"enum", TokenType::EnumKeyword },
+
+		{ L"public", TokenType::PublicKeyword },
+		{ L"private", TokenType::PrivateKeyword },
+		{ L"protected", TokenType::ProtectedKeyword },
+		{ L"internal", TokenType::InternalKeyword },
+		{ L"static", TokenType::StaticKeyword },
+		{ L"async", TokenType::AsyncKeyword },
+		{ L"weak", TokenType::WeakKeyword },
+
+		{ L"and", TokenType::AndOperator },
+		{ L"or", TokenType::OrOperator },
+		{ L"not", TokenType::NotOperator },
+
+		{ L"void", TokenType::VoidKeyword },
+		{ L"var", TokenType::VarKeyword },
+		{ L"bool", TokenType::BooleanKeyword },
+		{ L"string", TokenType::StringKeyword },
+		{ L"float", TokenType::FloatKeyword },
+		{ L"int", TokenType::IntegerKeyword },
+		{ L"char", TokenType::CharKeyword },
+		{ L"byte", TokenType::ByteKeyword },
+		{ L"nint", TokenType::NativeIntegerKeyword },
+		{ L"lambda", TokenType::LambdaKeyword },
+		{ L"delegate", TokenType::DelegateKeyword },
+		{ L"flags", TokenType::FlagsKeyword },
+
+		{ L"if", TokenType::IfKeyword },
+		{ L"unless", TokenType::UnlessKeyword },
+		{ L"else", TokenType::ElseKeyword },
+		{ L"switch", TokenType::SwitchKeyword },
+		{ L"case", TokenType::CaseKeyword },
+		{ L"default", TokenType::DefaultKeyword },
+
+		{ L"return", TokenType::ReturnKeyword },
+		{ L"continue", TokenType::ContinueKeyword },
+		{ L"break", TokenType::BreakKeyword },
+		{ L"throw", TokenType::ThrowKeyword },
+		{ L"try", TokenType::TryKeyword },
+		{ L"catch", TokenType::CatchKeyword },
+		{ L"await", TokenType::AwaitKeyword },
+
+		{ L"for", TokenType::ForKeyword },
+		{ L"while", TokenType::WhileKeyword },
+		{ L"until", TokenType::UntilKeyword },
+		{ L"do", TokenType::DoKeyword },
+		{ L"foreach", TokenType::ForeachKeyword },
+		{ L"in", TokenType::InKeyword },
+
+		{ L"new", TokenType::NewKeyword },
+		{ L"drop", TokenType::DropKeyword },
+		{ L"get", TokenType::GetKeyword },
+		{ L"set", TokenType::SetKeyword },
+		{ L"this", TokenType::ThisKeyword },
+		{ L"self", TokenType::SelfKeyword },
+		{ L"field", TokenType::FieldKeyword },
+		{ L"indexer", TokenType::IndexerKeyword },
+		{ L"defer", TokenType::DeferKeyword },
+		{ L"where", TokenType::WhereKeyword },
+		{ L"const", TokenType::ConstKeyword },
+		{ L"func", TokenType::FunctionKeyword },
+		{ L"init", TokenType::InitKeyword },
+		{ L"operator", TokenType::OperatorKeyword },
+		{ L"value", TokenType::ValueKeyword },
+		{ L"is", TokenType::IsOperator },
+		{ L"as", TokenType::AsOperator },
+	};
+
+	// a word may only fall back to an identifier when it is spelled like one:
+	// letters, digits and underscores, not starting with a digit
+	bool is_identifier_text(std::wstring_view word)
+	{
+		if (word.empty() || (word.front() >= L'0' && word.front() <= L'9'))
+			return false;
+
+		for (const wchar_t ch : word)
+		{
+			if (!is_word_character(ch))
+				return false;
+		}
+
+		return true;
+	}
+
+	TokenType classify_word(std::wstring_view word)
+	{
+		static const std::unordered_map<std::wstring_view, TokenType> table = []
+		{
+			std::unordered_map<std::wstring_view, TokenType> entries;
+			entries.reserve(std::size(KeywordTable));
+
+			for (const KeywordEntry& entry : KeywordTable)
+				entries.emplace(entry.text, entry.type);
+			return entries;
+		}();
+
+		const auto choice = table.find(word);
+		if (choice != table.end())
+			return choice->second;
+
+		// otherwise '#' or '$$' would become identifiers and only surface much
+		// later as unresolved names
+		return is_identifier_text(word) ? TokenType::Identifier : TokenType::Unknown;
+	}
+}
+
+bool LexicalAnalyzer::advance(wchar_t& ch)
+{
+	if (!m_sourceText->read_next(ch))
 		return false;
 
 	if (ch == L'\n')
 	{
-		Line += 1;
-		Offset = 0;
+		m_line += 1;
+		m_offset = 0;
 	}
 	else if (ch != L'\0')
 	{
-		Offset += 1;
+		m_offset += 1;
 	}
 
 	return true;
 }
 
-LexicalAnalyzer::LexicalAnalyzer(SourceTextProvider& sourceText) : SourceText(&sourceText), Line(1), Offset(0), Symbol(-1), PeekSymbol(-1)
+LexicalAnalyzer::LexicalAnalyzer(SourceTextProvider& sourceText) :
+	m_ownsSourceTextProvider(false),
+	m_sourceText(&sourceText)
 {
-	ownsSourceTextProvider = false;
+	m_fileName = gmt::resolve(gmt::intern(m_sourceText->get_name()));
 }
 
-shard::LexicalAnalyzer::LexicalAnalyzer(SourceTextProvider* sourceText, bool ownsProvider) : SourceText(sourceText), Line(1), Offset(0), Symbol(-1), PeekSymbol(-1), ownsSourceTextProvider(ownsProvider)
+LexicalAnalyzer::LexicalAnalyzer(SourceTextProvider* sourceText, bool ownsProvider) :
+	m_ownsSourceTextProvider(ownsProvider),
+	m_sourceText(sourceText)
 {
-
+	m_fileName = gmt::resolve(gmt::intern(m_sourceText->get_name()));
 }
 
 LexicalAnalyzer::~LexicalAnalyzer()
 {
-	ReadBuffer.clear();
+	m_readBuffer.clear();
 
-	if (ownsSourceTextProvider)
-		delete SourceText;
+	if (m_ownsSourceTextProvider)
+		delete m_sourceText;
 }
 
-SyntaxToken LexicalAnalyzer::Current()
+SyntaxToken LexicalAnalyzer::current()
 {
-	if (ReadBuffer.empty())
+	if (m_readBuffer.empty())
 	{
-		return Consume();
+		return consume();
 	}
 
-	return SyntaxToken(ReadBuffer.front());
+	return SyntaxToken(m_readBuffer.front());
 }
 
-SyntaxToken LexicalAnalyzer::Consume()
+SyntaxToken LexicalAnalyzer::consume()
 {
-	switch (ReadBuffer.size())
+	switch (m_readBuffer.size())
 	{
 		case 0: // no tokens
 			break;
 
 		case 1: // consume the single buffered token
 		{
-			SyntaxToken token = ReadBuffer.front();
-			ReadBuffer.pop_front();
-			return SyntaxToken(token);
+			SyntaxToken token = m_readBuffer.front();
+			m_readBuffer.pop_front();
+			return token;
 		}
 
 		default: // read peeks
 		{
-			SyntaxToken token = ReadBuffer.front();
-			ReadBuffer.pop_front();
-			return SyntaxToken(token);
+			SyntaxToken token = m_readBuffer.front();
+			m_readBuffer.pop_front();
+			return token;
 		}
 	}
 
-	SyntaxToken consumeBuffer = SyntaxToken();
-	if (!ReadNextToken(consumeBuffer))
+	SyntaxToken consumeBuffer{};
+	if (!read_next_token(consumeBuffer))
 	{
 		consumeBuffer = SyntaxToken(TokenType::EndOfFile, L"", TextLocation());
-		ReadBuffer.push_back(consumeBuffer);
+		m_readBuffer.push_back(consumeBuffer);
 		return consumeBuffer;
 	}
 	else
 	{
-		ReadBuffer.push_back(consumeBuffer);
+		m_readBuffer.push_back(consumeBuffer);
 		return consumeBuffer;
 	}
 }
 
-SyntaxToken LexicalAnalyzer::Peek(int index)
+SyntaxToken LexicalAnalyzer::peek(int index)
 {
 	index += 1;
-	int bufferSize = static_cast<int>(ReadBuffer.size());
+	int bufferSize = static_cast<int>(m_readBuffer.size());
 
 	if ((index + 1) > bufferSize)
 	{
 		int extendFor = index - bufferSize + 1;
 		for (int i = 0; i < extendFor; i++)
 		{
-			SyntaxToken peekToken = SyntaxToken();
-			if (ReadNextToken(peekToken))
+			SyntaxToken peekToken{};
+			if (read_next_token(peekToken))
 			{
-				ReadBuffer.push_back(peekToken);
+				m_readBuffer.push_back(peekToken);
 				continue;
 			}
 
 			peekToken = SyntaxToken(TokenType::EndOfFile, L"", TextLocation());
-			ReadBuffer.push_back(peekToken);
-			return SyntaxToken(peekToken);
+			m_readBuffer.push_back(peekToken);
+			return peekToken;
 		}
 	}
 
-	if (index < 0 || index >= static_cast<int>(ReadBuffer.size()))
+	if (index < 0 || index >= static_cast<int>(m_readBuffer.size()))
 		return SyntaxToken(TokenType::EndOfFile, L"", TextLocation());
 
-	return SyntaxToken(ReadBuffer.at(index));
+	return m_readBuffer.at(index);
 }
 
-void LexicalAnalyzer::PutBackToken(SyntaxToken token)
+void LexicalAnalyzer::put_back(SyntaxToken token)
 {
-	ReadBuffer.push_front(token);
+	m_readBuffer.push_front(token);
 }
 
-bool LexicalAnalyzer::CanConsume()
+bool LexicalAnalyzer::can_consume()
 {
-	return Current().Type != TokenType::EndOfFile;
+	return current().get_type() != TokenType::EndOfFile;
 }
 
-bool LexicalAnalyzer::CanPeek()
+bool LexicalAnalyzer::can_peek()
 {
-	return Peek(0).Type != TokenType::EndOfFile;
+	return peek(0).get_type() != TokenType::EndOfFile;
 }
 
-bool LexicalAnalyzer::ReadNextToken(SyntaxToken& token)
+bool LexicalAnalyzer::read_next_token(SyntaxToken& token)
 {
-	std::wstring word = L"";
+	gmt::wstring word = L"";
 	TokenType type = TokenType::Unknown;
 
-	if (!ReadNextWord(word, type))
+	if (!read_next_word(word, type))
 		return false;
 
-	token = SyntaxToken(type, word, GetLocation(word));
+	token = SyntaxToken(type, gmt::intern(word), get_current_location(word));
 	return true;
 }
 
-bool LexicalAnalyzer::ReadNextReal()
+bool LexicalAnalyzer::read_next_real()
 {
-	if (HasPutbackSymbol)
+	if (m_hasPutbackSymbol)
 	{
-		Symbol = PutbackSymbol;
-		HasPutbackSymbol = false;
-		Offset += 1;
+		m_symbol = m_putbackSymbol;
+		m_hasPutbackSymbol = false;
+		m_offset += 1;
 		return true;
 	}
 
-	while (Advance(Symbol))
+	while (advance(m_symbol))
 	{
-		switch (Symbol)
+		switch (m_symbol)
 		{
 			// encoding BOM marks
 			case 0xEFBB:
@@ -178,10 +392,10 @@ bool LexicalAnalyzer::ReadNextReal()
 
 			case L'\0':
 			{
-				if (!SourceText->PeekNext(PeekSymbol))
+				if (!m_sourceText->peek_next(m_peekSymbol))
 					return false;
 
-				if (PeekSymbol == L'\0')
+				if (m_peekSymbol == L'\0')
 					return false; // EOF
 
 				continue;
@@ -189,7 +403,7 @@ bool LexicalAnalyzer::ReadNextReal()
 
 			default:
 			{
-				if (!std::iswspace(static_cast<wint_t>(Symbol)))
+				if (!is_space_character(m_symbol))
 					return true;
 
 				continue;
@@ -201,66 +415,67 @@ bool LexicalAnalyzer::ReadNextReal()
 	return false;
 }
 
-bool LexicalAnalyzer::ReadNextWhileAlpha(std::wstring& word)
+bool LexicalAnalyzer::read_while_alpha(gmt::wstring& word)
 {
-	word += Symbol;
-	while (SourceText->PeekNext(PeekSymbol))
+	word += m_symbol;
+	while (m_sourceText->peek_next(m_peekSymbol))
 	{
-		if (!std::iswalnum(static_cast<wint_t>(PeekSymbol)) && PeekSymbol != '_')
+		if (!is_word_character(m_peekSymbol))
 			break;
 
-		Advance(Symbol);
-		word += Symbol;
+		advance(m_symbol);
+		word += m_symbol;
 	}
 
 	return true;
 }
 
-TextLocation LexicalAnalyzer::GetLocation(std::wstring& word)
+TextLocation LexicalAnalyzer::get_current_location(gmt::wstring& word)
 {
-	int length = static_cast<int>(word.length());
-	int startOffset = Offset - length + 1;
+	int length = static_cast<int>(word.size());
+	int startOffset = m_offset - length + 1;
+
 	if (startOffset < 1)
 		startOffset = 1;
 
-	return TextLocation(SourceText->GetName(), Line, startOffset, length);
+	return TextLocation(m_fileName, m_line, startOffset, length);
 }
 
-bool LexicalAnalyzer::ReadNextWord(std::wstring& word, TokenType& type)
+bool LexicalAnalyzer::read_next_word(gmt::wstring& word, TokenType& type)
 {
 	type = TokenType::Unknown;
 	word = L"";
 
 	// Reading next non whitespace character
-	if (!ReadNextReal())
+	if (!read_next_real())
 	{
 		type = TokenType::EndOfFile;
 		return false;
 	}
 
-	if (IsPunctuation(word, type))
+	if (is_punctuation(word, type))
 		return true;
 
-	if (IsOperator(word, type))
+	if (is_operator(word, type))
 	{
 		// Handling comment
 		if (type == TokenType::Trivia)
 		{
-			while (Advance(PeekSymbol))
+			while (advance(m_peekSymbol))
 			{
-				switch (PeekSymbol)
+				switch (m_peekSymbol)
 				{
 					case L'\n':
 					{
-						return ReadNextWord(word, type);
+						return read_next_word(word, type);
 					}
 
 					case L'\0':
 					{
-						if (!SourceText->PeekNext(PeekSymbol))
+						if (!m_sourceText->peek_next(m_peekSymbol))
 							return false;
 
-						if (PeekSymbol == L'\0')
+						if (m_peekSymbol == L'\0')
 							return false; // EOF
 
 						continue;
@@ -279,56 +494,32 @@ bool LexicalAnalyzer::ReadNextWord(std::wstring& word, TokenType& type)
 
 	bool wasClosed = false;
 	bool dontEcran = false;
-	if (IsStringLiteral(type, dontEcran))
-		return ReadStringLiteral(word, dontEcran, wasClosed);
+	if (is_string_literal(type, dontEcran))
+		return read_string_literal(word, dontEcran, wasClosed);
 
-	if (IsCharLiteral(type, dontEcran))
-		return ReadCharLiteral(word, dontEcran, wasClosed);
+	if (is_char_literal(type, dontEcran))
+		return read_char_literal(word, dontEcran, wasClosed);
 
-	if (IsNumberLiteral(type))
-		return ReadNumberLiteral(word, type);
+	if (is_number_literal(type))
+		return read_number_literal(word, type);
 
 	// Reading next non whitespace word
-	if (!ReadNextWhileAlpha(word))
+	if (!read_while_alpha(word))
 		return false;
 
-	if (IsBooleanLiteral(word, type))
-		return true;
-
-	if (IsNullLiteral(word, type))
-		return true;
-
-	if (IsDirectiveDecl(word, type))
-		return true;
-
-	if (IsTypeDecl(word, type))
-		return true;
-
-	if (IsModifier(word, type))
-		return true;
-
-	if (IsWordOperator(word, type))
-		return true;
-
-	if (IsType(word, type))
-		return true;
-
-	if (IsKeyword(word, type))
-		return true;
-
-	type = TokenType::Identifier;
+	type = classify_word(word);
 	return true;
 }
 
-bool LexicalAnalyzer::ReadCharLiteral(std::wstring& word, bool notEcran, bool& wasClosed)
+bool LexicalAnalyzer::read_char_literal(gmt::wstring& word, [[maybe_unused]] bool notEcran, bool& wasClosed)
 {
 	bool ecran = false;
 
-	while (Advance(Symbol))
+	while (advance(m_symbol))
 	{
 		if (ecran)
 		{
-			switch (Symbol)
+			switch (m_symbol)
 			{
 				case L'\'': word += L'\''; break;
 				case L'\\': word += L'\\'; break;
@@ -336,19 +527,19 @@ bool LexicalAnalyzer::ReadCharLiteral(std::wstring& word, bool notEcran, bool& w
 				case L't':  word += L'\t'; break;
 				case L'r':  word += L'\r'; break;
 				case L'0':  word += L'\0'; break;
-				default:    word += Symbol; break;
+				default:    word += m_symbol; break;
 			}
 
 			ecran = false;
 			continue;
 		}
 
-		switch (Symbol)
+		switch (m_symbol)
 		{
 			case L'\'':
 			{
 				wasClosed = true;
-				SourceText->PeekNext(PeekSymbol);
+				m_sourceText->peek_next(m_peekSymbol);
 				return true;
 			}
 
@@ -360,7 +551,7 @@ bool LexicalAnalyzer::ReadCharLiteral(std::wstring& word, bool notEcran, bool& w
 
 			default:
 			{
-				word += Symbol;
+				word += m_symbol;
 				continue;
 			}
 		}
@@ -369,25 +560,25 @@ bool LexicalAnalyzer::ReadCharLiteral(std::wstring& word, bool notEcran, bool& w
 	return false;
 }
 
-bool LexicalAnalyzer::ReadStringLiteral(std::wstring& word, bool dontEcran, bool& wasClosed)
+bool LexicalAnalyzer::read_string_literal(gmt::wstring& word, bool dontEcran, bool& wasClosed)
 {
 	bool ecran = false;
-	while (Advance(Symbol))
+	while (advance(m_symbol))
 	{
-		switch (Symbol)
+		switch (m_symbol)
 		{
 			case L'\\':
 			{
 				if (dontEcran)
 				{
-					word += Symbol;
+					word += m_symbol;
 					break;
 				}
 
 				if (ecran)
 				{
-					Symbol = L'\\';
-					word += Symbol;
+					m_symbol = L'\\';
+					word += m_symbol;
 					ecran = false;
 					break;
 				}
@@ -401,20 +592,20 @@ bool LexicalAnalyzer::ReadStringLiteral(std::wstring& word, bool dontEcran, bool
 				if (dontEcran)
 				{
 					wasClosed = true;
-					SourceText->PeekNext(PeekSymbol);
+					m_sourceText->peek_next(m_peekSymbol);
 					return true;
 				}
 
 				if (ecran)
 				{
-					Symbol = L'"';
-					word += Symbol;
+					m_symbol = L'"';
+					word += m_symbol;
 					ecran = false;
 					continue;
 				}
 
 				wasClosed = true;
-				SourceText->PeekNext(PeekSymbol);
+				m_sourceText->peek_next(m_peekSymbol);
 				return true;
 			}
 
@@ -422,17 +613,17 @@ bool LexicalAnalyzer::ReadStringLiteral(std::wstring& word, bool dontEcran, bool
 			{
 				if (ecran)
 				{
-					Symbol = L'\n';
+					m_symbol = L'\n';
 					ecran = false;
 				}
 
-				word += Symbol;
+				word += m_symbol;
 				break;
 			}
 
 			default:
 			{
-				word += Symbol;
+				word += m_symbol;
 				continue;
 			}
 		}
@@ -495,67 +686,68 @@ static bool IsBasePrefixLetter(wchar_t symbol)
 	}
 }
 
-bool LexicalAnalyzer::ReadNumberLiteral(std::wstring& word, TokenType& type)
+bool LexicalAnalyzer::read_number_literal(gmt::wstring& word, TokenType& type)
 {
-	if (IsNumberSymbol(Symbol))
-		word += Symbol;
+	if (IsNumberSymbol(m_symbol))
+		word += m_symbol;
 
 	// Consume a base prefix immediately after a standalone 0, e.g. 0x, 0b, 0d.
-	if (word == L"0" && SourceText->PeekNext(PeekSymbol) && IsBasePrefixLetter(PeekSymbol))
+	if (word == L"0" && m_sourceText->peek_next(m_peekSymbol) && IsBasePrefixLetter(m_peekSymbol))
 	{
-		Advance(PeekSymbol);
-		word += PeekSymbol;
+		advance(m_peekSymbol);
+		word += m_peekSymbol;
 	}
 
 	bool foundDelimeter = false;
-	while (SourceText->PeekNext(PeekSymbol))
+	while (m_sourceText->peek_next(m_peekSymbol))
 	{
-		if (PeekSymbol == '`')
+		if (m_peekSymbol == '`')
 		{
-			if (!Advance(PeekSymbol))
+			if (!advance(m_peekSymbol))
 				break;
 
-			if (!SourceText->PeekNext(PeekSymbol))
+			if (!m_sourceText->peek_next(m_peekSymbol))
 				break;
 
-			if (IsNumberSymbol(PeekSymbol))
+			if (IsNumberSymbol(m_peekSymbol))
 				continue;
 		}
 
-		if (PeekSymbol == '.')
+		if (m_peekSymbol == '.')
 		{
 			if (foundDelimeter)
 				break;
 
 			// Tentatively consume the dot so we can inspect the following character.
-			if (!Advance(PeekSymbol))
+			if (!advance(m_peekSymbol))
 				break;
 
 			wchar_t afterDot;
-			if (!SourceText->PeekNext(afterDot) || !IsNumberSymbol(afterDot))
+			if (!m_sourceText->peek_next(afterDot) || afterDot < L'0' || afterDot > L'9')
 			{
-				// The dot does not start a fractional part (e.g. range operator ".."),
-				// so put it back for the next token.
-				HasPutbackSymbol = true;
-				PutbackSymbol = L'.';
-				Offset -= 1;
+				// The dot does not start a fractional part (a range operator
+				// '..' or member access '11.ToString'), so put it back for
+				// the next token.
+				m_hasPutbackSymbol = true;
+				m_putbackSymbol = L'.';
+				m_offset -= 1;
 				break;
 			}
 
-			Advance(PeekSymbol);
+			advance(m_peekSymbol);
 
 			foundDelimeter = true;
-			type = TokenType::DoubleLiteral;
+			type = TokenType::FloatLiteral;
 
 			word += '.';
 			word += afterDot;
 			continue;
 		}
 
-		if (IsNumberSymbol(PeekSymbol))
+		if (IsNumberSymbol(m_peekSymbol))
 		{
-			word += PeekSymbol;
-			Advance(PeekSymbol);
+			word += m_peekSymbol;
+			advance(m_peekSymbol);
 			continue;
 		}
 
@@ -566,9 +758,9 @@ bool LexicalAnalyzer::ReadNumberLiteral(std::wstring& word, TokenType& type)
 	return word.size() > 0;
 }
 
-bool LexicalAnalyzer::IsPunctuation(std::wstring& word, TokenType& type)
+bool LexicalAnalyzer::is_punctuation(gmt::wstring& word, TokenType& type)
 {
-	switch (Symbol)
+	switch (m_symbol)
 	{
 		case '{':
 		{
@@ -614,14 +806,14 @@ bool LexicalAnalyzer::IsPunctuation(std::wstring& word, TokenType& type)
 
 		case '.':
 		{
-			if (SourceText->PeekNext(PeekSymbol))
+			if (m_sourceText->peek_next(m_peekSymbol))
 			{
-				if (PeekSymbol == '.')
+				if (m_peekSymbol == '.')
 				{
-					Advance(PeekSymbol);
-					if (SourceText->PeekNext(PeekSymbol) && PeekSymbol == '&')
+					advance(m_peekSymbol);
+					if (m_sourceText->peek_next(m_peekSymbol) && m_peekSymbol == '&')
 					{
-						Advance(PeekSymbol);
+						advance(m_peekSymbol);
 						type = TokenType::RangeInclusiveOperator;
 						word = L"..&";
 						return true;
@@ -647,16 +839,25 @@ bool LexicalAnalyzer::IsPunctuation(std::wstring& word, TokenType& type)
 
 		case ':':
 		{
-			if (SourceText->PeekNext(PeekSymbol))
+			if (m_sourceText->peek_next(m_peekSymbol))
 			{
-				if (PeekSymbol == '=')
+				if (m_peekSymbol == '=')
 				{
-					Advance(PeekSymbol);
+					advance(m_peekSymbol);
 					type = TokenType::DeclareAssignOperator;
 					word = L":=";
 					return true;
 				}
+
+				if (m_peekSymbol == ':')
+				{
+					advance(m_peekSymbol);
+					type = TokenType::NamespaceQualifier;
+					word = L"::";
+					return true;
+				}
 			}
+
 			type = TokenType::Colon;
 			word = L":";
 			return true;
@@ -671,11 +872,11 @@ bool LexicalAnalyzer::IsPunctuation(std::wstring& word, TokenType& type)
 
 		case '?':
 		{
-			if (SourceText->PeekNext(PeekSymbol))
+			if (m_sourceText->peek_next(m_peekSymbol))
 			{
-				if (PeekSymbol == '?')
+				if (m_peekSymbol == '?')
 				{
-					Advance(PeekSymbol);
+					advance(m_peekSymbol);
 					type = TokenType::NullCoalescingOperator;
 					word = L"??";
 					return true;
@@ -701,48 +902,24 @@ bool LexicalAnalyzer::IsPunctuation(std::wstring& word, TokenType& type)
 	}
 }
 
-bool LexicalAnalyzer::IsWordOperator(std::wstring& word, TokenType& type)
+bool LexicalAnalyzer::is_operator(gmt::wstring& word, TokenType& type)
 {
-	// Just because my friend asked this
-	if (word == L"and")
-	{
-		type = TokenType::AndOperator;
-		return true;
-	}
-	else if (word == L"or")
-	{
-		type = TokenType::OrOperator;
-		return true;
-	}
-	else if (word == L"not")
-	{
-		type = TokenType::NotOperator;
-		return true;
-	}
-	else
-	{
-		return false;
-	}
-}
-
-bool LexicalAnalyzer::IsOperator(std::wstring& word, TokenType& type)
-{
-	switch (Symbol)
+	switch (m_symbol)
 	{
 		case '=':
 		{
-			if (SourceText->PeekNext(PeekSymbol))
+			if (m_sourceText->peek_next(m_peekSymbol))
 			{
-				if (PeekSymbol == '=')
+				if (m_peekSymbol == '=')
 				{
-					Advance(PeekSymbol);
+					advance(m_peekSymbol);
 					type = TokenType::EqualsOperator;
 					word = L"==";
 					return true;
 				}
-				else if (PeekSymbol == '>')
+				else if (m_peekSymbol == '>')
 				{
-					Advance(PeekSymbol);
+					advance(m_peekSymbol);
 					type = TokenType::LambdaOperator;
 					word = L"=>";
 					return true;
@@ -756,11 +933,11 @@ bool LexicalAnalyzer::IsOperator(std::wstring& word, TokenType& type)
 
 		case '!':
 		{
-			if (SourceText->PeekNext(PeekSymbol))
+			if (m_sourceText->peek_next(m_peekSymbol))
 			{
-				if (PeekSymbol == '=')
+				if (m_peekSymbol == '=')
 				{
-					Advance(PeekSymbol);
+					advance(m_peekSymbol);
 					type = TokenType::NotEqualsOperator;
 					word = L"!=";
 					return true;
@@ -774,18 +951,18 @@ bool LexicalAnalyzer::IsOperator(std::wstring& word, TokenType& type)
 
 		case '>':
 		{
-			if (SourceText->PeekNext(PeekSymbol))
+			if (m_sourceText->peek_next(m_peekSymbol))
 			{
-				if (PeekSymbol == '=')
+				if (m_peekSymbol == '=')
 				{
-					Advance(PeekSymbol);
+					advance(m_peekSymbol);
 					type = TokenType::GreaterOrEqualsOperator;
 					word = L">=";
 					return true;
 				}
-				else if (PeekSymbol == '>')
+				else if (m_peekSymbol == '>')
 				{
-					Advance(PeekSymbol);
+					advance(m_peekSymbol);
 					type = TokenType::RightShiftOperator;
 					word = L">>";
 					return true;
@@ -799,18 +976,18 @@ bool LexicalAnalyzer::IsOperator(std::wstring& word, TokenType& type)
 
 		case '<':
 		{
-			if (SourceText->PeekNext(PeekSymbol))
+			if (m_sourceText->peek_next(m_peekSymbol))
 			{
-				if (PeekSymbol == '=')
+				if (m_peekSymbol == '=')
 				{
-					Advance(PeekSymbol);
+					advance(m_peekSymbol);
 					type = TokenType::LessOrEqualsOperator;
 					word = L"<=";
 					return true;
 				}
-				else if (PeekSymbol == '<')
+				else if (m_peekSymbol == '<')
 				{
-					Advance(PeekSymbol);
+					advance(m_peekSymbol);
 					type = TokenType::LeftShiftOperator;
 					word = L"<<";
 					return true;
@@ -824,18 +1001,18 @@ bool LexicalAnalyzer::IsOperator(std::wstring& word, TokenType& type)
 
 		case '+':
 		{
-			if (SourceText->PeekNext(PeekSymbol))
+			if (m_sourceText->peek_next(m_peekSymbol))
 			{
-				if (PeekSymbol == '=')
+				if (m_peekSymbol == '=')
 				{
-					Advance(PeekSymbol);
+					advance(m_peekSymbol);
 					type = TokenType::AddAssignOperator;
 					word = L"+=";
 					return true;
 				}
-				else if (PeekSymbol == '+')
+				else if (m_peekSymbol == '+')
 				{
-					Advance(PeekSymbol);
+					advance(m_peekSymbol);
 					type = TokenType::IncrementOperator;
 					word = L"++";
 					return true;
@@ -849,25 +1026,25 @@ bool LexicalAnalyzer::IsOperator(std::wstring& word, TokenType& type)
 
 		case '-':
 		{
-			if (SourceText->PeekNext(PeekSymbol))
+			if (m_sourceText->peek_next(m_peekSymbol))
 			{
-				if (PeekSymbol == '=')
+				if (m_peekSymbol == '=')
 				{
-					Advance(PeekSymbol);
+					advance(m_peekSymbol);
 					type = TokenType::SubAssignOperator;
 					word = L"-=";
 					return true;
 				}
-				else if (PeekSymbol == '-')
+				else if (m_peekSymbol == '-')
 				{
-					Advance(PeekSymbol);
+					advance(m_peekSymbol);
 					type = TokenType::DecrementOperator;
 					word = L"--";
 					return true;
 				}
-				else if (PeekSymbol == '>')
+				else if (m_peekSymbol == '>')
 				{
-					Advance(PeekSymbol);
+					advance(m_peekSymbol);
 					type = TokenType::ArrowOperator;
 					word = L"->";
 					return true;
@@ -881,11 +1058,11 @@ bool LexicalAnalyzer::IsOperator(std::wstring& word, TokenType& type)
 
 		case '*':
 		{
-			if (SourceText->PeekNext(PeekSymbol))
+			if (m_sourceText->peek_next(m_peekSymbol))
 			{
-				if (PeekSymbol == '=')
+				if (m_peekSymbol == '=')
 				{
-					Advance(PeekSymbol);
+					advance(m_peekSymbol);
 					type = TokenType::MultAssignOperator;
 					word = L"*=";
 					return true;
@@ -899,18 +1076,18 @@ bool LexicalAnalyzer::IsOperator(std::wstring& word, TokenType& type)
 
 		case '/':
 		{
-			if (SourceText->PeekNext(PeekSymbol))
+			if (m_sourceText->peek_next(m_peekSymbol))
 			{
-				if (PeekSymbol == '=')
+				if (m_peekSymbol == '=')
 				{
-					Advance(PeekSymbol);
+					advance(m_peekSymbol);
 					type = TokenType::DivAssignOperator;
 					word = L"/=";
 					return true;
 				}
-				else if (PeekSymbol == '/')
+				else if (m_peekSymbol == '/')
 				{
-					Advance(PeekSymbol);
+					advance(m_peekSymbol);
 					type = TokenType::Trivia;
 					word = L"//";
 					return true;
@@ -924,11 +1101,11 @@ bool LexicalAnalyzer::IsOperator(std::wstring& word, TokenType& type)
 
 		case '%':
 		{
-			if (SourceText->PeekNext(PeekSymbol))
+			if (m_sourceText->peek_next(m_peekSymbol))
 			{
-				if (PeekSymbol == '=')
+				if (m_peekSymbol == '=')
 				{
-					Advance(PeekSymbol);
+					advance(m_peekSymbol);
 					type = TokenType::ModAssignOperator;
 					word = L"%=";
 					return true;
@@ -942,11 +1119,11 @@ bool LexicalAnalyzer::IsOperator(std::wstring& word, TokenType& type)
 
 		case '^':
 		{
-			if (SourceText->PeekNext(PeekSymbol))
+			if (m_sourceText->peek_next(m_peekSymbol))
 			{
-				if (PeekSymbol == '=')
+				if (m_peekSymbol == '=')
 				{
-					Advance(PeekSymbol);
+					advance(m_peekSymbol);
 					type = TokenType::PowAssignOperator;
 					word = L"^=";
 					return true;
@@ -960,51 +1137,55 @@ bool LexicalAnalyzer::IsOperator(std::wstring& word, TokenType& type)
 
 		case '&':
 		{
-			if (SourceText->PeekNext(PeekSymbol))
+			/*
+			if (m_sourceText->peek_next(m_peekSymbol))
 			{
-				if (PeekSymbol == '=')
+				if (m_peekSymbol == '=')
 				{
-					Advance(PeekSymbol);
+					advance(m_peekSymbol);
 					type = TokenType::AndAssignOperator;
 					word = L"&=";
 					return true;
 				}
-				else if (PeekSymbol == '&')
+				else if (m_peekSymbol == '&')
 				{
-					Advance(PeekSymbol);
+					advance(m_peekSymbol);
 					type = TokenType::AndOperator;
 					word = L"&&";
 					return true;
 				}
 			}
+			*/
 
 			word = L"&";
-			type = TokenType::AndOperator;
+			type = TokenType::AmpersandOperator;
 			return true;
 		}
 
 		case '|':
 		{
-			if (SourceText->PeekNext(PeekSymbol))
+			/*
+			if (m_sourceText->peek_next(m_peekSymbol))
 			{
-				if (PeekSymbol == '=')
+				if (m_peekSymbol == '=')
 				{
-					Advance(PeekSymbol);
+					advance(m_peekSymbol);
 					type = TokenType::OrAssignOperator;
 					word = L"|=";
 					return true;
 				}
-				else if (PeekSymbol == '|')
+				else if (m_peekSymbol == '|')
 				{
-					Advance(PeekSymbol);
+					advance(m_peekSymbol);
 					type = TokenType::OrOperator;
 					word = L"||";
 					return true;
 				}
 			}
+			*/
 
 			word = L"|";
-			type = TokenType::OrOperator;
+			type = TokenType::PipeOperator;
 			return true;
 		}
 
@@ -1015,45 +1196,9 @@ bool LexicalAnalyzer::IsOperator(std::wstring& word, TokenType& type)
 	}
 }
 
-bool LexicalAnalyzer::IsNullLiteral(std::wstring& word, TokenType& type)
+bool LexicalAnalyzer::is_number_literal(TokenType& type) const
 {
-	if (word == L"null")
-	{
-		type = TokenType::NullLiteral;
-		return true;
-	}
-	else if (word == L"nil")
-	{
-		type = TokenType::NullLiteral;
-		return true;
-	}
-	else
-	{
-		return false;
-	}
-}
-
-bool LexicalAnalyzer::IsBooleanLiteral(std::wstring& word, TokenType& type)
-{
-	if (word == L"true")
-	{
-		type = TokenType::BooleanLiteral;
-		return true;
-	}
-	else if (word == L"false")
-	{
-		type = TokenType::BooleanLiteral;
-		return true;
-	}
-	else
-	{
-		return false;
-	}
-}
-
-bool LexicalAnalyzer::IsNumberLiteral(TokenType& type) const
-{
-	if (Symbol >= L'0' && Symbol <= L'9')
+	if (m_symbol >= L'0' && m_symbol <= L'9')
 	{
 		type = TokenType::NumberLiteral;
 		return true;
@@ -1064,9 +1209,9 @@ bool LexicalAnalyzer::IsNumberLiteral(TokenType& type) const
 	}
 }
 
-bool LexicalAnalyzer::IsCharLiteral(TokenType& type, bool& dontEcran)
+bool LexicalAnalyzer::is_char_literal(TokenType& type, [[maybe_unused]] bool& dontEcran)
 {
-	switch (Symbol)
+	switch (m_symbol)
 	{
 		case L'\'':
 		{
@@ -1079,21 +1224,21 @@ bool LexicalAnalyzer::IsCharLiteral(TokenType& type, bool& dontEcran)
 	}
 }
 
-bool LexicalAnalyzer::IsStringLiteral(TokenType& type, bool& dontEcran)
+bool LexicalAnalyzer::is_string_literal(TokenType& type, bool& dontEcran)
 {
-	switch (Symbol)
+	switch (m_symbol)
 	{
 		case L'@':
 		{
-			if (!SourceText->PeekNext(PeekSymbol))
+			if (!m_sourceText->peek_next(m_peekSymbol))
 				return false;
 
-			if (PeekSymbol != '"')
+			if (m_peekSymbol != '"')
 				return false;
 
-			Advance(PeekSymbol);
+			advance(m_peekSymbol);
 			dontEcran = true;
-			return IsStringLiteral(type, dontEcran);
+			return is_string_literal(type, dontEcran);
 		}
 
 		case L'"':
@@ -1104,381 +1249,5 @@ bool LexicalAnalyzer::IsStringLiteral(TokenType& type, bool& dontEcran)
 
 		default:
 			return false;
-	}
-}
-
-bool LexicalAnalyzer::IsModifier(std::wstring& word, TokenType& type)
-{
-	if (word == L"public")
-	{
-		type = TokenType::PublicKeyword;
-		return true;
-	}
-	else if (word == L"private")
-	{
-		type = TokenType::PrivateKeyword;
-		return true;
-	}
-	else if (word == L"protected")
-	{
-		type = TokenType::ProtectedKeyword;
-		return true;
-	}
-	else if (word == L"internal")
-	{
-		type = TokenType::InternalKeyword;
-		return true;
-	}
-	else if (word == L"static")
-	{
-		type = TokenType::StaticKeyword;
-		return true;
-	}
-	else if (word == L"async")
-	{
-		type = TokenType::AsyncKeyword;
-		return true;
-	}
-	else if (word == L"extern")
-	{
-		type = TokenType::ExternKeyword;
-		return true;
-	}
-	else if (word == L"export")
-	{
-		type = TokenType::ExportKeyword;
-		return true;
-	}
-	else
-	{
-		return false;
-	}
-}
-
-bool LexicalAnalyzer::IsDirectiveDecl(std::wstring& word, TokenType& type)
-{
-	if (word == L"using")
-	{
-		type = TokenType::UsingKeyword;
-		return true;
-	}
-	else
-	{
-		return false;
-	}
-}
-
-bool LexicalAnalyzer::IsTypeDecl(std::wstring& word, TokenType& type)
-{
-	if (word == L"method")
-	{
-		type = TokenType::MethodKeyword;
-		return true;
-	}
-	else if (word == L"class")
-	{
-		type = TokenType::ClassKeyword;
-		return true;
-	}
-	else if (word == L"struct")
-	{
-		type = TokenType::StructKeyword;
-		return true;
-	}
-	else if (word == L"interface")
-	{
-		type = TokenType::InterfaceKeyword;
-		return true;
-	}
-	else if (word == L"enum")
-	{
-		type = TokenType::EnumKeyword;
-		return true;
-	}
-	else if (word == L"namespace")
-	{
-		type = TokenType::NamespaceKeyword;
-		return true;
-	}
-	else
-	{
-		return false;
-	}
-}
-
-bool LexicalAnalyzer::IsType(std::wstring& word, TokenType& type)
-{
-	if (word == L"void")
-	{
-		type = TokenType::VoidKeyword;
-		return true;
-	}
-	else if (word == L"var")
-	{
-		type = TokenType::VarKeyword;
-		return true;
-	}
-	else if (word == L"bool")
-	{
-		type = TokenType::BooleanKeyword;
-		return true;
-	}
-	else if (word == L"string")
-	{
-		type = TokenType::StringKeyword;
-		return true;
-	}
-	else if (word == L"double")
-	{
-		type = TokenType::DoubleKeyword;
-		return true;
-	}
-	else if (word == L"int")
-	{
-		type = TokenType::IntegerKeyword;
-		return true;
-	}
-	else if (word == L"char")
-	{
-		type = TokenType::CharKeyword;
-		return true;
-	}
-	else if (word == L"byte")
-	{
-		type = TokenType::ByteKeyword;
-		return true;
-	}
-	else if (word == L"nint")
-	{
-		type = TokenType::NativeIntegerKeyword;
-		return true;
-	}
-	else if (word == L"lambda")
-	{
-		type = TokenType::LambdaKeyword;
-		return true;
-	}
-	else if (word == L"delegate")
-	{
-		type = TokenType::DelegateKeyword;
-		return true;
-	}
-	else
-	{
-		return false;
-	}
-}
-
-bool LexicalAnalyzer::IsKeyword(std::wstring& word, TokenType& type)
-{
-	if (IsConditionalKeyword(word, type))
-		return true;
-
-	if (IsFunctionalKeyword(word, type))
-		return true;
-
-	if (IsLoopKeyword(word, type))
-		return true;
-
-	if (word == L"new")
-	{
-		type = TokenType::NewKeyword;
-		return true;
-	}
-	else if (word == L"get")
-	{
-		type = TokenType::GetKeyword;
-		return true;
-	}
-	else if (word == L"set")
-	{
-		type = TokenType::SetKeyword;
-		return true;
-	}
-	else if (word == L"field")
-	{
-		type = TokenType::FieldKeyword;
-		return true;
-	}
-	else if (word == L"indexer")
-	{
-		type = TokenType::IndexerKeyword;
-		return true;
-	}
-	else if (word == L"try")
-	{
-		type = TokenType::TryKeyword;
-		return true;
-	}
-	else if (word == L"catch")
-	{
-		type = TokenType::CatchKeyword;
-		return true;
-	}
-	else if (word == L"defer")
-	{
-		type = TokenType::DeferKeyword;
-		return true;
-	}
-	else if (word == L"where")
-	{
-		type = TokenType::WhereKeyword;
-		return true;
-	}
-	else if (word == L"const")
-	{
-		type = TokenType::ConstKeyword;
-		return true;
-	}
-	else if (word == L"func")
-	{
-		type = TokenType::FunctionKeyword;
-		return true;
-	}
-	else if (word == L"init")
-	{
-		type = TokenType::InitKeyword;
-		return true;
-	}
-	else if (word == L"operator")
-	{
-		type = TokenType::OperatorKeyword;
-		return true;
-	}
-	else if (word == L"value")
-	{
-		type = TokenType::ValueKeyword;
-		return true;
-	}
-	else if (word == L"is")
-	{
-		type = TokenType::IsOperator;
-		return true;
-	}
-	else if (word == L"as")
-	{
-		type = TokenType::AsOperator;
-		return true;
-	}
-
-	return false;
-}
-
-bool LexicalAnalyzer::IsConditionalKeyword(std::wstring& word, TokenType& type)
-{
-	if (word == L"if")
-	{
-		type = TokenType::IfKeyword;
-		return true;
-	}
-	else if (word == L"unless")
-	{
-		type = TokenType::UnlessKeyword;
-		return true;
-	}
-	else if (word == L"else")
-	{
-		type = TokenType::ElseKeyword;
-		return true;
-	}
-	else if (word == L"switch")
-	{
-		type = TokenType::SwitchKeyword;
-		return true;
-	}
-	else if (word == L"case")
-	{
-		type = TokenType::CaseKeyword;
-		return true;
-	}
-	else if (word == L"default")
-	{
-		type = TokenType::DefaultKeyword;
-		return true;
-	}
-	else
-	{
-		return false;
-	}
-}
-
-bool LexicalAnalyzer::IsLoopKeyword(std::wstring& word, TokenType& type)
-{
-	if (word == L"for")
-	{
-		type = TokenType::ForKeyword;
-		return true;
-	}
-	else if (word == L"while")
-	{
-		type = TokenType::WhileKeyword;
-		return true;
-	}
-	else if (word == L"until")
-	{
-		type = TokenType::UntilKeyword;
-		return true;
-	}
-	else if (word == L"do")
-	{
-		type = TokenType::DoKeyword;
-		return true;
-	}
-	else if (word == L"foreach")
-	{
-		type = TokenType::ForeachKeyword;
-		return true;
-	}
-	else if (word == L"in")
-	{
-		type = TokenType::InKeyword;
-		return true;
-	}
-	else
-	{
-		return false;
-	}
-}
-
-bool LexicalAnalyzer::IsFunctionalKeyword(std::wstring& word, TokenType& type)
-{
-	if (word == L"return")
-	{
-		type = TokenType::ReturnKeyword;
-		return true;
-	}
-	else if (word == L"continue")
-	{
-		type = TokenType::ContinueKeyword;
-		return true;
-	}
-	else if (word == L"break")
-	{
-		type = TokenType::BreakKeyword;
-		return true;
-	}
-	else if (word == L"throw")
-	{
-		type = TokenType::ThrowKeyword;
-		return true;
-	}
-	else if (word == L"try")
-	{
-		type = TokenType::TryKeyword;
-		return true;
-	}
-	else if (word == L"catch")
-	{
-		type = TokenType::CatchKeyword;
-		return true;
-	}
-	else if (word == L"await")
-	{
-		type = TokenType::AwaitKeyword;
-		return true;
-	}
-	else
-	{
-		return false;
 	}
 }

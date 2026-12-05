@@ -1,40 +1,17 @@
 #include <shard/semantic/SymbolTable.hpp>
 
-#include <shard/semantic/symbols/StructSymbol.hpp>
-#include <shard/semantic/symbols/ClassSymbol.hpp>
-
 using namespace shard;
 
-namespace
+void SymbolTable::resolve_primitives()
 {
-	template<typename T>
-	static inline void make_primitive(TypeSymbol*& symbol, const wchar_t* name, const size_t memoryBytesSize)
-	{
-		symbol = new T(name);
-		symbol->MemoryBytesSize = memoryBytesSize;
-		symbol->LayoutingState = TypeLayoutingState::Visited;
-		symbol->AnalysisState = SymbolAnalysisState::Ready;
-	}
-}
-
-void SymbolTable::ResolvePrimitives(SymbolTable* globalTable)
-{
-	// ============================================================================
-	// Matters
-	// ============================================================================
-	make_primitive<StructSymbol>(SymbolTable::Primitives::Void, L"Void", 0);
-	make_primitive<StructSymbol>(SymbolTable::Primitives::Any, L"Any", 0);
-	make_primitive<StructSymbol>(SymbolTable::Primitives::Null, L"Null", 0);
-	make_primitive<StructSymbol>(SymbolTable::Primitives::NativeInteger, L"IntPtr", sizeof(void*));
-
-	// ============================================================================
-	// Primitives
-	// ============================================================================
-	make_primitive<StructSymbol>(SymbolTable::Primitives::Boolean, L"Boolean", sizeof(bool));
-	make_primitive<StructSymbol>(SymbolTable::Primitives::Integer, L"Integer", sizeof(std::int64_t));
-	make_primitive<StructSymbol>(SymbolTable::Primitives::Double, L"Double", sizeof(double));
-	make_primitive<StructSymbol>(SymbolTable::Primitives::Char, L"Char", sizeof(wchar_t));
-	make_primitive<StructSymbol>(SymbolTable::Primitives::Byte, L"Byte", sizeof(std::uint8_t));
-	make_primitive<ClassSymbol>(SymbolTable::Primitives::String, L"String", sizeof(StringLayout));
-	make_primitive<ClassSymbol>(SymbolTable::Primitives::Array, L"Array", sizeof(std::int64_t));
+	m_void = m_arena.emplace_obj<StructSymbol>(L"void", SyntaxKind::StructDeclaration, m_rootNamespace);
+	m_boolean = m_arena.emplace_obj<StructSymbol>(L"bool", SyntaxKind::StructDeclaration, m_rootNamespace);
+	m_integer = m_arena.emplace_obj<StructSymbol>(L"int", SyntaxKind::StructDeclaration, m_rootNamespace);
+	m_float = m_arena.emplace_obj<StructSymbol>(L"float", SyntaxKind::StructDeclaration, m_rootNamespace);
+	m_char = m_arena.emplace_obj<StructSymbol>(L"char", SyntaxKind::StructDeclaration, m_rootNamespace);
+	m_string = m_arena.emplace_obj<StructSymbol>(L"string", SyntaxKind::StructDeclaration, m_rootNamespace);
+	m_array = m_arena.emplace_obj<StructSymbol>(L"Array", SyntaxKind::StructDeclaration, m_rootNamespace);
+	m_nativeInteger = m_arena.emplace_obj<StructSymbol>(L"nint", SyntaxKind::StructDeclaration, m_rootNamespace);
+	m_byte = m_arena.emplace_obj<StructSymbol>(L"byte", SyntaxKind::StructDeclaration, m_rootNamespace);
+	m_null = m_arena.emplace_obj<StructSymbol>(L"null", SyntaxKind::StructDeclaration, m_rootNamespace);
 }

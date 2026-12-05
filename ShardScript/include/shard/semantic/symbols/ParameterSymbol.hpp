@@ -1,39 +1,43 @@
 #pragma once
-#include <shard/ShardScriptAPI.hpp>
-
-#include <shard/semantic/symbols/TypeSymbol.hpp>
-#include <shard/parsing/nodes/ExpressionSyntax.hpp>
+#include <shard/Definitions.hpp>
 
 #include <shard/parsing/SyntaxKind.hpp>
+#include <shard/ReferenceContract.hpp>
 #include <shard/semantic/SyntaxSymbol.hpp>
 
-#include <string>
-#include <cstdint>
-#include <memory>
+#include <gmt/Arena.hpp>
+#include <gmt/Interner.hpp>
+#include <gmt/Ref.hpp>
+
+#include <string_view>
 
 namespace shard
 {
+	class StructSymbol;
+	class ExpressionSyntax;
+
 	class SHARD_API ParameterSymbol : public SyntaxSymbol
 	{
-    public:
-        ExpressionSyntax* DefaultValueExpression = nullptr;
-        TypeSymbol* Type = nullptr;
+		StructSymbol* m_type = nullptr;
+		EscapeContract m_escapeContract = EscapeContract::GLOBAL;
 
-        std::uint16_t SlotIndex = 0;
-        bool IsOptional = false;
+	public:
+		ParameterSymbol(std::wstring_view name, SyntaxSymbol* parent);
+		ParameterSymbol(gmt::StringReference name, SyntaxSymbol* parent);
+		ParameterSymbol(gmt::StringReference name, SyntaxSymbol* parent, EscapeContract escapeContract);
+		virtual ~ParameterSymbol() = default;
 
-        inline ParameterSymbol(const std::wstring& name) : SyntaxSymbol(name, SyntaxKind::Parameter)
-        {
-            Accesibility = SymbolAccesibility::Public;
-        }
+		ParameterSymbol(const ParameterSymbol& other) = delete;
+		ParameterSymbol& operator=(const ParameterSymbol& other) = delete;
 
-        inline ParameterSymbol(const std::wstring& name, TypeSymbol* type) : SyntaxSymbol(name, SyntaxKind::Parameter), Type(type)
-        {
-            Accesibility = SymbolAccesibility::Public;
-        }
+		ParameterSymbol(ParameterSymbol&& other) = delete;
+		ParameterSymbol& operator=(ParameterSymbol&& other) = delete;
 
-        inline ParameterSymbol(const ParameterSymbol& other) = delete;
+		StructSymbol* get_type() const;
+		void set_type(StructSymbol* type);
 
-        inline virtual ~ParameterSymbol() = default;
+		EscapeContract get_escape_contract() const;
+		void set_escape_contract(EscapeContract escapeContract);
+
 	};
 }

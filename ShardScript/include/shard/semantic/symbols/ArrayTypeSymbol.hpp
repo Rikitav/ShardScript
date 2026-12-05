@@ -1,45 +1,34 @@
 #pragma once
-#include <shard/ShardScriptAPI.hpp>
-
-#include <shard/semantic/symbols/TypeSymbol.hpp>
-#include <shard/semantic/symbols/FieldSymbol.hpp>
-#include <shard/semantic/symbols/MethodSymbol.hpp>
-#include <shard/semantic/symbols/PropertySymbol.hpp>
-#include <shard/semantic/symbols/IndexatorSymbol.hpp>
+#include <shard/Definitions.hpp>
 
 #include <shard/parsing/SyntaxKind.hpp>
+#include <shard/semantic/symbols/StructSymbol.hpp>
 
-#include <shard/semantic/SymbolTable.hpp>
+#include <gmt/Arena.hpp>
+#include <gmt/Ref.hpp>
 
-#include <string>
-#include <vector>
+#include <cstddef>
 
 namespace shard
 {
-	class SHARD_API ArrayTypeSymbol : public TypeSymbol
+	class SHARD_API ArrayTypeSymbol final : public StructSymbol
 	{
+		StructSymbol* m_underlayingType = nullptr;
+		std::size_t m_length = 0;
+
 	public:
-		TypeSymbol* UnderlayingType = nullptr;
-		std::size_t Length = 0;
+		ArrayTypeSymbol(StructSymbol* underlaying_type, SyntaxSymbol* parent);
+		virtual ~ArrayTypeSymbol() = default;
 
-		inline ArrayTypeSymbol(TypeSymbol* underlayingType) : TypeSymbol(L"Array", SyntaxKind::ArrayType), UnderlayingType(underlayingType)
-		{
-			MemoryBytesSize = shard::SymbolTable::Primitives::Array->MemoryBytesSize;
-			Inlining = TypeInlining::ByReference;
-		}
+		ArrayTypeSymbol(const ArrayTypeSymbol& other) = delete;
+		ArrayTypeSymbol& operator=(const ArrayTypeSymbol& other) = delete;
 
-		inline ArrayTypeSymbol(const ArrayTypeSymbol& other) = delete;
+		ArrayTypeSymbol(ArrayTypeSymbol&& other) = delete;
+		ArrayTypeSymbol& operator=(ArrayTypeSymbol&& other) = delete;
 
-		inline virtual ~ArrayTypeSymbol()
-		{
+		StructSymbol* get_underlaying_type() const;
 
-		}
-
-		ConstructorSymbol* FindConstructor(const std::vector<TypeSymbol*>& parameterTypes) override;
-		MethodSymbol* FindMethod(std::wstring& name, const std::vector<TypeSymbol*>& parameterTypes) override;
-		MethodSymbol* FindInterfaceImplementation(const MethodSymbol* interfaceMethod) override;
-		IndexatorSymbol* FindIndexator(const std::vector<TypeSymbol*>& parameterTypes) override;
-		FieldSymbol* FindField(std::wstring& name) override;
-		PropertySymbol* FindProperty(std::wstring& name) override;
+		std::size_t get_length() const;
+		void set_length(std::size_t length);
 	};
 }

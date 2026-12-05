@@ -1,139 +1,144 @@
 #include <shard/runtime/EventLoop.hpp>
 
-#include <shard/runtime/GarbageCollector.hpp>
-#include <shard/runtime/VirtualMachine.hpp>
+#include <gmt/Allocator.hpp>
+#include <gmt/Containers.hpp>
 
 #include <uv.h>
 
+#include <algorithm>
+
 using namespace shard;
 
-EventLoop::EventLoop()
+namespace
 {
-    uv_loop_init(&m_loop);
+	struct TimerRequest
+	{
+		uv_timer_t handle{};
+		EventLoop::TimerCallback callback = nullptr;
+		EventLoop::TimerCallback cancel = nullptr;
+		void* context = nullptr;
+		bool cancelled = false;
+		bool fired = false;
+	};
+}
+
+namespace shard
+{
+	struct EventLoopImpl
+	{
+		uv_loop_t loop{};
+		gmt::vector<TimerRequest*> timers;
+	};
+}
+
+namespace
+{
+	void remove_timer(EventLoopImpl* owner, TimerRequest* request)
+	{
+		auto choice = std::find(owner->timers.begin(), owner->timers.end(), request);
+		if (choice != owner->timers.end())
+			owner->timers.erase(choice);
+	}
+
+	void timer_close_cb(uv_handle_t* handle)
+	{
+		auto* request = static_cast<TimerRequest*>(handle->data);
+		auto* owner = static_cast<EventLoopImpl*>(handle->loop->data);
+		remove_timer(owner, request);
+
+		if (request->cancelled && !request->fired && request->cancel != nullptr)
+			request->cancel(request->context);
+
+		gmt::mem_free(request);
+	}
+
+	void timer_cb(uv_timer_t* handle)
+	{
+		auto* request = static_cast<TimerRequest*>(handle->data);
+
+		// the handle is closed before the callback returns; completion only
+		// queues work, so the loop never re-enters the VM here. Removing the
+		// request from the live list first keeps the loop teardown from
+		// cancelling a context the callback is about to release.
+		request->fired = true;
+		auto* owner = static_cast<EventLoopImpl*>(handle->loop->data);
+		remove_timer(owner, request);
+
+		uv_timer_stop(handle);
+		uv_close(reinterpret_cast<uv_handle_t*>(handle), &timer_close_cb);
+
+		if (!request->cancelled)
+			request->callback(request->context);
+	}
+}
+
+EventLoop::EventLoop()
+	: m_impl(static_cast<EventLoopImpl*>(gmt::mem_alloc(sizeof(EventLoopImpl))))
+{
+	new (m_impl) EventLoopImpl();
+	uv_loop_init(&m_impl->loop);
+	m_impl->loop.data = m_impl;
 }
 
 EventLoop::~EventLoop()
 {
-    // Release any remaining rooted tasks before tearing down the loop.
-    for (ObjectInstance task : m_rootedTasks)
-    {
-        if (!task.IsNullInstance())
-            task.DecrementReference();
-    }
+	for (TimerRequest* request : m_impl->timers)
+	{
+		request->cancelled = true;
+		uv_timer_stop(&request->handle);
 
-    m_rootedTasks.clear();
-    uv_loop_close(&m_loop);
+		if (!uv_is_closing(reinterpret_cast<uv_handle_t*>(&request->handle)))
+			uv_close(reinterpret_cast<uv_handle_t*>(&request->handle), &timer_close_cb);
+	}
+
+	uv_walk(&m_impl->loop, [](uv_handle_t* handle, void*)
+	{
+		if (!uv_is_closing(handle))
+			uv_close(handle, nullptr);
+	}, nullptr);
+
+	// drain close callbacks and outstanding requests before releasing the loop
+	uv_run(&m_impl->loop, UV_RUN_DEFAULT);
+	uv_loop_close(&m_impl->loop);
+
+	m_impl->~EventLoopImpl();
+	gmt::mem_free(m_impl);
+	m_impl = nullptr;
 }
 
-uv_loop_t* EventLoop::GetLoop() noexcept
+bool EventLoop::run_once(bool block)
 {
-    return &m_loop;
+	const uv_run_mode mode = block ? UV_RUN_ONCE : UV_RUN_NOWAIT;
+	return uv_run(&m_impl->loop, mode) != 0;
 }
 
-void EventLoop::Run()
+bool EventLoop::is_alive() const
 {
-    uv_run(&m_loop, UV_RUN_DEFAULT);
+	return uv_loop_alive(&m_impl->loop) != 0;
 }
 
-void EventLoop::RunOnce()
+void EventLoop::stop()
 {
-    uv_run(&m_loop, UV_RUN_ONCE);
+	uv_stop(&m_impl->loop);
 }
 
-void EventLoop::Stop()
+void* EventLoop::get_native_loop() const
 {
-    uv_stop(&m_loop);
+	return &m_impl->loop;
 }
 
-bool EventLoop::IsAlive() const
+void EventLoop::schedule_timer(std::uint64_t milliseconds, TimerCallback callback, void* context, TimerCallback cancel)
 {
-    return uv_loop_alive(&m_loop) != 0;
-}
+	auto* request = static_cast<TimerRequest*>(gmt::mem_alloc(sizeof(TimerRequest)));
+	new (request) TimerRequest();
 
-void EventLoop::RootTask(ObjectInstance task)
-{
-    if (task.IsNullInstance())
-        return;
+	request->callback = callback;
+	request->cancel = cancel;
+	request->context = context;
+	request->handle.data = request;
 
-    task.IncrementReference();
-    m_rootedTasks.push_back(task);
-}
+	uv_timer_init(&m_impl->loop, &request->handle);
+	m_impl->timers.push_back(request);
 
-void EventLoop::UnrootTask(ObjectInstance task)
-{
-    if (task.IsNullInstance())
-        return;
-
-    auto it = std::find(m_rootedTasks.begin(), m_rootedTasks.end(), task);
-    if (it == m_rootedTasks.end())
-        return;
-
-    m_rootedTasks.erase(it);
-    task.DecrementReference();
-}
-
-bool EventLoop::IsEmptyOrAllTasksCompleted() const
-{
-    if (!m_rootedTasks.empty())
-        return false;
-
-    return uv_loop_alive(&m_loop) == 0;
-}
-
-void shard::ResumeContinuation(ObjectInstance task, FieldSymbol* continuationField, MethodSymbol* moveNextMethod, ApplicationDomain& domain)
-{
-    ObjectInstance continuationValue = task.GetField(continuationField->SlotIndex);
-    if (continuationValue.IsNullInstance())
-        return;
-
-    if (moveNextMethod == nullptr)
-        return;
-
-    ObjectInstance continuation = continuationValue;
-
-    MethodSymbol* implementation = const_cast<TypeSymbol*>(continuation.getInfo())->FindInterfaceImplementation(moveNextMethod);
-    if (implementation == nullptr)
-        return;
-
-    // Root the continuation before we clear it from the task's field.
-    continuation.IncrementReference();
-    task.SetField(continuationField->SlotIndex, ObjectInstance());
-
-    // We are invoked from a libuv callback that has no proper VM calling frame.
-    VirtualMachine& vm = domain.GetVirtualMachine();
-    CallStackFrame* rootFrame = vm.PushFrame(implementation);
-    rootFrame->PushStack(continuation);
-
-    try
-    {
-        // The no-argument overload pops arguments from the previous frame into the new frame, then executes the method.
-        vm.InvokeMethod(implementation);
-    }
-    catch (...)
-    {
-        // InvokeMethod does not clean up on exception. Pop any frames it may have left behind, then pop our synthetic root, and rethrow.
-        while (vm.CurrentFrame() != rootFrame && vm.CurrentFrame() != nullptr)
-            vm.PopFrame();
-
-        vm.PopFrame();
-        continuation.DecrementReference();
-        throw;
-    }
-
-    vm.PopFrame(); // synthetic root
-    continuation.DecrementReference();
-}
-
-AsyncState shard::GetTaskState(ObjectInstance task, FieldSymbol* stateField)
-{
-    ObjectInstance stateValue = task.GetField(stateField->SlotIndex);
-    if (stateValue.IsNullInstance())
-        return AsyncState::PENDING;
-
-    return static_cast<AsyncState>(stateValue.AsInteger());
-}
-
-void shard::SetTaskState(ObjectInstance task, FieldSymbol* stateField, AsyncState state, GarbageCollector& gc)
-{
-    task.SetField(stateField->SlotIndex, gc.FromInteger(static_cast<std::int64_t>(state)));
+	uv_timer_start(&request->handle, &timer_cb, milliseconds, 0);
 }

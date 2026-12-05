@@ -1,41 +1,49 @@
 #pragma once
-#include <shard/ShardScriptAPI.hpp>
+#include <shard/Definitions.hpp>
 
 #include <shard/parsing/SyntaxKind.hpp>
-#include <shard/semantic/SyntaxSymbol.hpp>
-
-#include <shard/semantic/symbols/TypeSymbol.hpp>
-#include <shard/semantic/symbols/AccessorSymbol.hpp>
-#include <shard/semantic/symbols/FieldSymbol.hpp>
 #include <shard/semantic/symbols/MemberSymbol.hpp>
 
-#include <shard/parsing/nodes/ExpressionSyntax.hpp>
+#include <gmt/Arena.hpp>
+#include <gmt/Ref.hpp>
 
-#include <string>
-#include <memory>
+#include <string_view>
 
 namespace shard
 {
-    class SHARD_API PropertySymbol : public MemberSymbol
-    {
-    public:
-        FieldSymbol* BackingField = nullptr;
-        TypeSymbol* ReturnType = nullptr;
-        AccessorSymbol* Getter = nullptr;
-        AccessorSymbol* Setter = nullptr;
-        
-        ExpressionSyntax* DefaultValueExpression = nullptr;
+	class StructSymbol;
+	class FieldSymbol;
+	class AccessorSymbol;
+	class ExpressionSyntax;
 
-        inline PropertySymbol(const std::wstring& name)
-            : MemberSymbol(name, SyntaxKind::PropertyDeclaration) { }
+	class SHARD_API PropertySymbol : public MemberSymbol
+	{
+		FieldSymbol* m_backingField = nullptr;
+		StructSymbol* m_returnType = nullptr;
+		AccessorSymbol* m_getter = nullptr;
+		AccessorSymbol* m_setter = nullptr;
 
-        inline PropertySymbol(const std::wstring& name, const SyntaxKind kind)
-            : MemberSymbol(name, kind) { }
+	public:
+		PropertySymbol(std::wstring_view name, const SyntaxKind kind, SyntaxSymbol* parent);
+		PropertySymbol(gmt::StringReference name, const SyntaxKind kind, SyntaxSymbol* parent);
+		virtual ~PropertySymbol() = default;
 
-        inline PropertySymbol(const PropertySymbol& other) = delete;
+		PropertySymbol(const PropertySymbol& other) = delete;
+		PropertySymbol& operator=(const PropertySymbol& other) = delete;
 
-        inline virtual ~PropertySymbol() = default;
+		PropertySymbol(PropertySymbol&& other) = delete;
+		PropertySymbol& operator=(PropertySymbol&& other) = delete;
 
-        void OnSymbolDeclared(SyntaxSymbol* symbol) override;
-    };
+		FieldSymbol* get_backing_field() const;
+		void set_backing_field(FieldSymbol* backing_field);
+
+		StructSymbol* get_return_type() const;
+		void set_return_type(StructSymbol* return_type);
+
+		AccessorSymbol* get_getter() const;
+		void set_getter(AccessorSymbol* getter);
+
+		AccessorSymbol* get_setter() const;
+		void set_setter(AccessorSymbol* setter);
+	};
 }

@@ -1,37 +1,62 @@
-#include <algorithm>
+#include <clocale>
 #include <cstring>
+#include <filesystem>
 #include <iostream>
 #include <memory>
 #include <optional>
 #include <string>
-#include <stdexcept>
-#include <exception>
-#include <clocale>
-#include <csignal>
-#include <cstdlib>
-#include <filesystem>
-#include <ios>
 #include <vector>
 
-#include <ShardScript.hpp>
-#include <InteractiveConsole.hpp>
-#include <utilities/Console.hpp>
-#include <utilities/Diagnostics.hpp>
-#include <utilities/Exceptions.hpp>
-#include <utilities/Strings.hpp>
+#include <shard/ApplicationDomain.hpp>
+#include <shard/CompilationContext.hpp>
+#include <shard/Definitions.hpp>
+
+#include <shard/compilation/ProgramDisassembler.hpp>
+#include <shard/compilation/VirtualProgramImage.hpp>
+
+#include <shard/parsing/Diagnostics.hpp>
+
+#include <shard/runtime/VirtualMachine.hpp>
+
+#include <gmt/Containers.hpp>
+#include <gmt/Strings.hpp>
+
+#include "StandardLibrary.hpp"
 
 #include "utilities/flag.h"
-#include "utilities/whereami.h"
 #include "utilities/glob.h"
+#include "utilities/whereami.h"
+
+#if defined(_WIN32)
+#include <windows.h>
+#endif
 
 using namespace shard;
-namespace fs = std::filesystem;
+using namespace shard::interpreter;
 
 namespace
 {
-	static std::optional<std::vector<std::string>> GetFilesToCompile(Flag_Context* flagCtx)
+	void enable_console_colors()
 	{
-		std::vector<std::string> filesToCompile;
+#if defined(_WIN32)
+		const HANDLE handles[] = { GetStdHandle(STD_OUTPUT_HANDLE), GetStdHandle(STD_ERROR_HANDLE) };
+		for (const HANDLE handle : handles)
+		{
+			if (handle == INVALID_HANDLE_VALUE || handle == nullptr)
+				continue;
+
+			DWORD mode = 0;
+			if (!GetConsoleMode(handle, &mode))
+				continue;
+
+			SetConsoleMode(handle, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
+		}
+#endif
+	}
+
+	std::optional<gmt::vector<gmt::string>> get_files_to_compile(Flag_Context* flagCtx)
+	{
+		gmt::vector<gmt::string> filesToCompile;
 
 		int restCount = flag_c_rest_argc(flagCtx);
 		char** restArgs = flag_c_rest_argv(flagCtx);
@@ -59,15 +84,17 @@ namespace
 		return filesToCompile;
 	}
 
-	static void LoadLibrariesFromDirectoryPath(CompilationContext* compiler, const fs::path& path)
+	void collect_libraries_from_directory(const std::filesystem::path& path, gmt::vector<std::filesystem::path>& libraryPaths)
 	{
-		std::vector<fs::path> libraryPaths;
-		for (const auto& entry : fs::directory_iterator(path))
+		if (!std::filesystem::exists(path))
+			return;
+
+		for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator(path))
 		{
 			if (!entry.is_regular_file())
 				continue;
 
-			const auto extension = entry.path().extension();
+			const std::filesystem::path extension = entry.path().extension();
 #if defined(_WIN32)
 			if (extension != ".dll")
 #else
@@ -77,231 +104,208 @@ namespace
 
 			libraryPaths.push_back(entry.path());
 		}
+	}
 
-		compiler->AddLibraries(libraryPaths);
+	// Prints pending diagnostics; returns false when errors were reported.
+	// Warnings are flushed and forgotten, so later phases only print fresh ones.
+	bool flush_diagnostics(DiagnosticsContext& diagnostics)
+	{
+		if (!diagnostics.has_errors() && !diagnostics.has_warns())
+			return true;
+
+		diagnostics.write_diagnostics_pretty(std::wcout);
+		if (diagnostics.has_errors())
+			return false;
+
+		diagnostics.reset();
+		return true;
+	}
+
+	void print_help(Flag_Context* flagCtx)
+	{
+		gmt::string filename = whereami::executable_name();
+
+		std::cout << std::endl;
+		std::cout << "ShardScript interpreter v" << SHARDSCRIPT_VERSION << std::endl;
+		std::cout << std::endl;
+		std::cout << "Usage: " << filename << " [OPTIONS] <files...> [--] [ARGS]\n" << std::endl;
+		std::cout << "OPTIONS:" << std::endl;
+
+		flag_c_print_options(flagCtx, stdout);
 	}
 }
 
 int main(int argc, char* argv[])
 {
-	CompilationContext compiler;
-	Flag_Context* flagCtx = static_cast<Flag_Context*>(flag_c_new(nullptr));
-
-	bool Arg_UseInteractive = false;
-	bool Arg_ShowHelp = false;
-	bool Arg_ExcludeStd = false;
-	bool Arg_ShowDecompile = false;
-	bool Arg_LintOnly = false;
-	Flag_List_Mut Args_Libraries{};
+	setlocale(LC_ALL, "");
+	enable_console_colors();
 
 	char** argvInterpreter = argv;
 	int argcInterpreter = argc;
-
-	char** argvScripts = nullptr;
-	int argcScrips = 0;
+	int argcScripts = 0;
 
 	for (int i = 1; i < argc; ++i)
 	{
 		if (std::strcmp(argv[i], "--") == 0)
 		{
-			argvScripts = argvInterpreter + i + 1;
-			argcScrips = argc - i - 1;
-			argcInterpreter = argc - argcScrips - 1;
+			argcScripts = argc - i - 1;
+			argcInterpreter = argc - argcScripts - 1;
 			break;
 		}
 	}
 
+	Flag_Context* flagCtx = static_cast<Flag_Context*>(flag_c_new(nullptr));
+
+	bool argShowHelp = false;
+	bool argShowDecompile = false;
+	bool argLintOnly = false;
+	bool argExcludeStd = false;
+	bool argStats = false;
+	bool argGcStress = false;
+	Flag_List_Mut argsLibraries{};
+
+	flag_c_bool_var(flagCtx, &argShowHelp, "help", false, "Show this help screen");
+	flag_c_set_short_name_by_name(flagCtx, "help", "h");
+
+	flag_c_bool_var(flagCtx, &argShowDecompile, "decompiled", false, "Instead of running program, print its bytecode");
+	flag_c_set_short_name_by_name(flagCtx, "decompiled", "d");
+
+	flag_c_bool_var(flagCtx, &argStats, "stats", false, "Print memory subsystem counters after the program finishes");
+
+	flag_c_bool_var(flagCtx, &argGcStress, "gc-stress", false, "Reconcile before every allocation, to expose a native that holds a fresh object across an allocating call");
+
+	flag_c_bool_var(flagCtx, &argLintOnly, "lint", false, "Check source files for errors without running them");
+
+	flag_c_bool_var(flagCtx, &argExcludeStd, "no-std", false, "Prevent loading standard libraries from the system directory");
+	flag_c_bool_var(flagCtx, &argExcludeStd, "exclude-std", false, "Prevent loading standard libraries from the system directory");
+
+	flag_c_list_mut_var(flagCtx, &argsLibraries, "library", "Load a native ShardScript library (can be repeated)");
+	flag_c_set_short_name_by_name(flagCtx, "library", "l");
+
+	if (!flag_c_parse(flagCtx, argcInterpreter, argvInterpreter))
+	{
+		flag_c_print_error(flagCtx, stderr);
+		flag_c_free(flagCtx);
+		return 1;
+	}
+
+	if (argShowHelp)
+	{
+		print_help(flagCtx);
+		flag_c_free(flagCtx);
+		return 0;
+	}
+
+	std::optional<gmt::vector<gmt::string>> filesToCompileOpt = get_files_to_compile(flagCtx);
+	flag_c_free(flagCtx);
+
+	if (!filesToCompileOpt.has_value())
+		return 1;
+
+	const gmt::vector<gmt::string> filesToCompile = std::move(filesToCompileOpt.value());
+	const bool hasFiles = !filesToCompile.empty();
+
 	try
 	{
-		setlocale(LC_ALL, "");
-		console::EnableColors();
-
-		flag_c_bool_var(flagCtx, &Arg_ShowHelp, "help", false, "Show this help screen");
-		flag_c_set_short_name_by_name(flagCtx, "help", "h");
-
-		flag_c_bool_var(flagCtx, &Arg_UseInteractive, "interactive", false, "Run REPL console");
-		flag_c_set_short_name_by_name(flagCtx, "interactive", "i");
-
-		flag_c_bool_var(flagCtx, &Arg_UseInteractive, "repl", false, "Run REPL console");
-		flag_c_set_short_name_by_name(flagCtx, "repl", "r");
-
-		flag_c_bool_var(flagCtx, &Arg_ShowDecompile, "decompiled", false, "Instead of running program, decompile its entry point and print bytecode");
-		flag_c_set_short_name_by_name(flagCtx, "decompiled", "d");
-
-		flag_c_bool_var(flagCtx, &Arg_LintOnly, "lint", false, "Check source files for errors without running them");
-
-		flag_c_bool_var(flagCtx, &Arg_ExcludeStd, "no-std", false, "Prevent loading standard library from STD directory");
-		flag_c_bool_var(flagCtx, &Arg_ExcludeStd, "exclude-std", false, "Prevent loading standard library from STD directory");
-
-		flag_c_list_mut_var(flagCtx, &Args_Libraries, "library", "Load a native library (can be repeated)");
-		flag_c_set_short_name_by_name(flagCtx, "library", "l");
-
-		if (!flag_c_parse(flagCtx, argcInterpreter, argv))
+		if (!hasFiles)
 		{
-			flag_c_print_error(flagCtx, stderr);
-			flag_c_free(flagCtx);
-			return 1;
-		}
-
-		if (Arg_ShowHelp)
-		{
-			std::string filename = whereami::executable_name();
-
-			std::cout << std::endl;
-			std::cout << "ShardLang interpreter v" << SHARDSCRIPT_VERSION << std::endl;
-			std::cout << std::endl;
-			std::cout << "Usage: ./" << filename << " [OPTIONS] [--] [ARGS]\n" << std::endl;
-			std::cout << "OPTIONS:" << std::endl;
-
-			flag_c_print_options(flagCtx, stdout);
-			flag_c_free(flagCtx);
+			std::cout << "Nothing to do. Run with --help to see usage." << std::endl;
 			return 0;
 		}
 
-		std::optional<std::vector<std::string>> filesToCompileOpt = GetFilesToCompile(flagCtx);
-		flag_c_free(flagCtx);
-		flagCtx = nullptr;
+		CompilationContext context;
+		DiagnosticsContext& diagnostics = context.get_diagnostics();
 
-		if (!filesToCompileOpt.has_value())
-			return 1;
+		gmt::vector<std::filesystem::path> libraryPaths;
 
-		std::vector<std::string> FilesToCompile = filesToCompileOpt.value();
+		if (!argExcludeStd)
+			collect_libraries_from_directory(std::filesystem::path(whereami::executable_dir()) / "system", libraryPaths);
 
-		const bool hasFiles = !FilesToCompile.empty();
-		const bool RunProgram = hasFiles && !Arg_LintOnly && !Arg_ShowDecompile && !Arg_UseInteractive && !Arg_ShowHelp;
-		const bool RunInteractive = Arg_UseInteractive || (!RunProgram && !Arg_ShowHelp && !Arg_ShowDecompile && !Arg_LintOnly && !hasFiles);
-
-		DiagnosticsContext& diagnostics = compiler.GetDiagnosticsContext();
-		compiler.SetEntryPoint = RunProgram || Arg_ShowDecompile;
-
-		fs::path workingDirectory = fs::current_path();
-		if (!fs::exists(workingDirectory))
+		for (std::size_t i = 0; i < argsLibraries.count; ++i)
 		{
-			std::wcout << L"Could not resolve current working directory!" << std::endl;
-			return 1;
-		}
-
-		if (!Arg_ExcludeStd)
-		{
-			fs::path currentDirectory = fs::path(whereami::executable_dir()) / "system";
-			LoadLibrariesFromDirectoryPath(&compiler, currentDirectory);
-		}
-
-		for (size_t i = 0; i < Args_Libraries.count; ++i)
-		{
-			compiler.AddLib(fs::path(Args_Libraries.items[i]));
-		}
-
-		for (const std::string& file : FilesToCompile)
-		{
-			FileReader reader(file);
-			LexicalAnalyzer lexer(reader);
-			compiler.EnrichTree(lexer, CompilationUnitOrigin::SourceFile);
-		}
-
-		auto printWarnings = [&diagnostics]()
-		{
-			for (const Diagnostic& diag : diagnostics.Diagnostics)
+			const std::filesystem::path libraryPath(argsLibraries.items[i]);
+			if (!std::filesystem::exists(libraryPath))
 			{
-				if (diag.Severity == DiagnosticSeverity::Warning)
-					diagnostics::Print(std::wcout, diag);
-			}
-		};
-
-		if (Arg_LintOnly)
-		{
-			compiler.AnalyzeTree();
-			if (diagnostics.AnyError)
-				throw diagnostics_exception("Lint ended with errors.");
-
-			printWarnings();
-			return 0;
-		}
-
-		std::unique_ptr<ApplicationDomain> domain = compiler.Compile();
-		if (diagnostics.AnyError)
-			throw diagnostics_exception("Compilation ended with errors.");
-
-		printWarnings();
-
-		if (domain != nullptr && argcScrips != 0)
-		{
-			std::vector<std::wstring> wideScriptArguments;
-			wideScriptArguments.reserve(argcScrips);
-
-			for (int i = 0; i < argcScrips; i++)
-				wideScriptArguments.push_back(strings::Utf8ToWide(argvScripts[i]));
-
-			domain->SetScriptArguments(std::move(wideScriptArguments));
-		}
-
-		if (RunInteractive)
-		{
-			compiler.SetPopExpressionStatement(false);
-			InteractiveConsole repl(&compiler, domain.get());
-			repl.Run();
-			return 0;
-		}
-
-		if (Arg_ShowDecompile)
-		{
-			ProgramDisassembler disassembler;
-			disassembler.Disassemble(std::wcout, compiler);
-			return 0;
-		}
-
-		if (RunProgram)
-		{
-			VirtualMachine& virtualMachine = domain->GetVirtualMachine();
-			SymbolTable* symbolTable = compiler.GetSemanticModel().Table.get();
-			virtualMachine.Run();
-			ConsoleHelper::Write(L"\n");
-
-			ObjectInstance unhandledException = virtualMachine.GetUnhandledException();
-			if (!unhandledException.IsNullInstance())
-			{
-				exceptions::PrintUnhandled(
-					std::wcerr,
-					unhandledException,
-					virtualMachine.GetUnhandledExceptionMessage(),
-					virtualMachine.GetUnhandledExceptionStackTrace(),
-					symbolTable);
-
+				std::cerr << "Library not found: " << argsLibraries.items[i] << std::endl;
 				return 1;
 			}
 
+			libraryPaths.push_back(libraryPath);
+		}
+
+		context.add_libraries(libraryPaths);
+
+		if (!flush_diagnostics(diagnostics))
+			return 1;
+
+		for (const gmt::string& file : filesToCompile)
+			context.parse_file(gmt::utf8_to_wide(file));
+
+		if (!flush_diagnostics(diagnostics))
+			return 1;
+
+		register_standard_library(context.get_semantic_model());
+
+		context.analyze_tree();
+		if (!flush_diagnostics(diagnostics))
+			return 1;
+
+		if (argLintOnly)
+			return 0;
+
+		context.emit_program();
+		if (!flush_diagnostics(diagnostics))
+			return 1;
+
+		if (argcScripts != 0 && !argShowDecompile)
+			std::wcout << L"warning: script arguments are not supported yet and will be ignored" << std::endl;
+
+		gmt::unique_ptr<ApplicationDomain> domain = context.compile();
+		if (argShowDecompile)
+		{
+			ProgramDisassembler disassembler(*domain);
+			disassembler.disassemble(std::wcout);
 			return 0;
 		}
 
-		std::cout << "Nothing to do." << std::endl;
-		return 0;
-	}
-	catch (const diagnostics_exception& err)
-	{
-		DiagnosticsContext& diagnostics = compiler.GetDiagnosticsContext();
-		if (diagnostics.AnyError)
+		VirtualMachine& machine = domain->get_virtual_machine();
+
+		if (argGcStress)
+			machine.get_collector().set_stress_mode(true);
+
+		machine.run();
+
+		if (argStats)
 		{
-			diagnostics::Print(std::wcout, diagnostics);
+			GarbageCollector& collector = machine.get_collector();
+			std::wcerr << L"[stats] allocations=" << collector.get_total_allocations()
+				<< L" allocated_bytes=" << collector.get_total_allocated_bytes()
+				<< L" collections=" << collector.get_total_collections()
+				<< L" instances=" << collector.get_instance_count()
+				<< L" mapped_bytes=" << collector.get_mapped_bytes() << std::endl;
+
+			collector.collect();
+
+			std::wcerr << L"[stats] after collect instances=" << collector.get_instance_count()
+				<< L" collections=" << collector.get_total_collections() << std::endl;
+		}
+
+		if (machine.get_has_unhandled_exception())
+		{
+			std::cerr << "Unhandled exception: " << gmt::wide_to_utf8(machine.get_unhandled_message()) << std::endl;
 			return 1;
 		}
-	}
-	catch (const std::runtime_error& err)
-	{
-		exceptions::PrintCritical(std::wcerr, err.what());
+
+		return 0;
 	}
 	catch (const std::exception& err)
 	{
-		exceptions::PrintCritical(std::wcerr, err.what());
+		std::cerr << "critical error: " << err.what() << std::endl;
 		return 3;
 	}
 	catch (...)
 	{
-		exceptions::PrintCritical(std::wcerr, "unknown exception");
+		std::cerr << "critical error: unknown exception" << std::endl;
 		return 3;
 	}
-
-	if (flagCtx != nullptr)
-		flag_c_free(flagCtx);
-
-	return 0;
 }

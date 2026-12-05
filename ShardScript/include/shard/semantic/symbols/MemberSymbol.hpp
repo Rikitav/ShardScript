@@ -1,28 +1,53 @@
 #pragma once
-#include <shard/ShardScriptAPI.hpp>
+#include <shard/Definitions.hpp>
 
 #include <shard/parsing/SyntaxKind.hpp>
 #include <shard/semantic/SyntaxSymbol.hpp>
 
-#include <string>
-#include <memory>
+#include <string_view>
 
 namespace shard
 {
-    class SHARD_API MemberSymbol : public SyntaxSymbol
-    {
-    public:
-        SymbolLinking Linking = SymbolLinking::Instance;
+	enum class SymbolAccesibility
+	{
+		Private,
+		Public
+	};
 
-        inline MemberSymbol(const std::wstring& name, const SyntaxKind kind)
-            : SyntaxSymbol(name, kind) { }
+	enum class SymbolLinking
+	{
+		Static,
+		Instance
+	};
 
-        inline MemberSymbol(const MemberSymbol& other) = delete;
+	class SHARD_API MemberSymbol : public SyntaxSymbol
+	{
+		SymbolLinking m_linking = SymbolLinking::Instance;
+		SymbolAccesibility m_accesibility = SymbolAccesibility::Private;
 
-        inline virtual ~MemberSymbol() = default;
+	public:
+		MemberSymbol(std::wstring_view name, const SyntaxKind kind, SyntaxSymbol* parent);
+		MemberSymbol(gmt::StringReference name, const SyntaxKind kind, SyntaxSymbol* parent);
+		virtual ~MemberSymbol() = default;
 
-        void OnSymbolDeclared(SyntaxSymbol* symbol) override;
-        bool IsType() const override;
-        bool IsMember() const override;
-    };
+		MemberSymbol(const MemberSymbol& other) = delete;
+		MemberSymbol& operator=(const MemberSymbol& other) = delete;
+
+		MemberSymbol(MemberSymbol&& other) = delete;
+		MemberSymbol& operator=(MemberSymbol&& other) = delete;
+
+		SymbolLinking get_linking() const;
+		void set_linking(SymbolLinking linking);
+
+		SymbolAccesibility get_accesibility() const;
+		void set_accesibility(SymbolAccesibility accesibility);
+
+		bool is_member() const override;
+	};
+
+	constexpr SymbolAccesibility ACS_PUBLIC = shard::SymbolAccesibility::Public;
+	constexpr SymbolAccesibility ACS_PRIVATE = shard::SymbolAccesibility::Private;
+
+	constexpr SymbolLinking LINK_STATIC = shard::SymbolLinking::Static;
+	constexpr SymbolLinking LINK_INSTANCE = shard::SymbolLinking::Instance;
 }

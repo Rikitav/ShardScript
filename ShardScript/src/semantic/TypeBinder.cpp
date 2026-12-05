@@ -1,1416 +1,1311 @@
 #include <shard/semantic/TypeBinder.hpp>
-#include <shard/semantic/SymbolTable.hpp>
-#include <shard/semantic/SemanticScope.hpp>
-#include <shard/semantic/NamespaceTree.hpp>
-#include <shard/semantic/SemanticValidator.hpp>
 
-#include <shard/semantic/SyntaxSymbol.hpp>
+#include <gmt/Containers.hpp>
+#include <gmt/Concat.hpp>
+#include <gmt/InlineVector.hpp>
+
 #include <shard/parsing/SyntaxKind.hpp>
-#include <shard/lexical/TokenType.hpp>
-#include <shard/parsing/SyntaxToken.hpp>
-#include <shard/semantic/SymbolFactory.hpp>
-
-#include <shard/runtime/MethodCallState.hpp>
-#include <shard/runtime/GarbageCollector.hpp>
-#include <shard/runtime/ObjectInstance.hpp>
-
-#include <shard/semantic/symbols/TypeSymbol.hpp>
+#include <shard/parsing/TokenType.hpp>
+#include <shard/semantic/SymbolTable.hpp>
 #include <shard/semantic/symbols/EnumSymbol.hpp>
-#include <shard/semantic/symbols/NamespaceSymbol.hpp>
-#include <shard/semantic/symbols/ClassSymbol.hpp>
-#include <shard/semantic/symbols/MethodSymbol.hpp>
-#include <shard/semantic/symbols/OperatorSymbol.hpp>
-#include <shard/semantic/symbols/StructSymbol.hpp>
-#include <shard/semantic/symbols/FieldSymbol.hpp>
-#include <shard/semantic/symbols/PropertySymbol.hpp>
-#include <shard/semantic/symbols/ParameterSymbol.hpp>
-#include <shard/semantic/symbols/VariableSymbol.hpp>
-#include <shard/semantic/symbols/ArrayTypeSymbol.hpp>
-#include <shard/semantic/symbols/TypeParameterSymbol.hpp>
-#include <shard/semantic/symbols/DelegateTypeSymbol.hpp>
 #include <shard/semantic/symbols/GenericTypeSymbol.hpp>
-#include <shard/semantic/symbols/InterfaceSymbol.hpp>
-#include <shard/semantic/symbols/AccessorSymbol.hpp>
 #include <shard/semantic/symbols/IndexatorSymbol.hpp>
+#include <shard/semantic/symbols/MethodSymbol.hpp>
+#include <shard/semantic/symbols/NamespaceSymbol.hpp>
+#include <shard/semantic/symbols/OperatorSymbol.hpp>
+#include <shard/semantic/symbols/PropertySymbol.hpp>
+#include <shard/semantic/symbols/StructSymbol.hpp>
+#include <shard/semantic/symbols/VariableSymbol.hpp>
 
-#include <shard/parsing/nodes/TypeSyntax.hpp>
-#include <shard/parsing/nodes/CompilationUnitSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/ParametersListSyntax.hpp>
-#include <shard/parsing/nodes/TypeArgumentsListSyntax.hpp>
+#include <shard/parsing/nodes/expressions/AwaitExpressionSyntax.hpp>
+#include <shard/parsing/nodes/expressions/BinaryExpressionSyntax.hpp>
+#include <shard/parsing/nodes/expressions/CastExpressionSyntax.hpp>
+#include <shard/parsing/nodes/expressions/CollectionExpressionSyntax.hpp>
+#include <shard/parsing/nodes/expressions/IfExpressionSyntax.hpp>
+#include <shard/parsing/nodes/expressions/IndexatorExpressionSyntax.hpp>
+#include <shard/parsing/nodes/expressions/InvokationExpressionSyntax.hpp>
+#include <shard/parsing/nodes/expressions/MemberAccessExpressionSyntax.hpp>
+#include <shard/parsing/nodes/expressions/UnaryExpressionSyntax.hpp>
 
-#include <shard/parsing/nodes/Types/DelegateTypeSyntax.hpp>
-#include <shard/parsing/nodes/Types/NullableTypeSyntax.hpp>
-
-#include <shard/parsing/nodes/Directives/UsingDirectiveSyntax.hpp>
-#include <shard/parsing/nodes/Statements/TryStatementSyntax.hpp>
-
-#include <shard/parsing/nodes/Types/IdentifierNameTypeSyntax.hpp>
-#include <shard/parsing/nodes/Types/QualifiedNameTypeSyntax.hpp>
-#include <shard/parsing/nodes/Types/ArrayTypeSyntax.hpp>
-#include <shard/parsing/nodes/Types/PredefinedTypeSyntax.hpp>
-#include <shard/parsing/nodes/Types/GenericTypeSyntax.hpp>
-
-#include <shard/parsing/nodes/MemberDeclarations/MethodDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/OperatorDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/FieldDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/PropertyDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/NamespaceDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/ClassDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/EnumDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/EnumFieldDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/StructDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/AccessorDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/ConstructorDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/DelegateDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/IndexatorDeclarationSyntax.hpp>
-
-#include <shard/parsing/nodes/Statements/VariableStatementSyntax.hpp>
-#include <shard/parsing/nodes/Statements/DeferStatementSyntax.hpp>
-
-#include <shard/parsing/nodes/Expressions/ObjectExpressionSyntax.hpp>
-
-#include <vector>
-#include <string>
 #include <stdexcept>
-#include <sstream>
+#include <string>
 
 using namespace shard;
 
-static bool IsAsyncTaskReturnType(TypeSymbol* type)
+namespace
 {
-	return type != nullptr && type->FullName == L"async.Task";
+	bool is_overloadable_declaration(SyntaxKind kind)
+	{
+		switch (kind)
+		{
+			case SyntaxKind::FunctionDeclaration:
+			case SyntaxKind::ConstructorDeclaration:
+			case SyntaxKind::AccessorDeclaration:
+			case SyntaxKind::OperatorDeclaration:
+				return true;
+
+			default:
+				return false;
+		}
+	}
+
+	// A name can be declared once per arity, like 'Task' and 'Task<T>'.
+	// Resolution of the bare name in the underlying type node picks the first
+	// declaration, so a generic use retries the lookup by argument count.
+	StructSymbol* find_type_with_arity(SymbolTable& table, StructSymbol* original, std::size_t arity)
+	{
+		if (original == nullptr)
+			return nullptr;
+
+		const auto matches = [original, arity](SyntaxSymbol* candidate) -> StructSymbol*
+		{
+			if ((candidate == nullptr) || !candidate->is_type())
+				return nullptr;
+
+			if (candidate->get_name() != original->get_name())
+				return nullptr;
+
+			StructSymbol* type = static_cast<StructSymbol*>(candidate);
+			return type->type_parameters.size() == arity ? type : nullptr;
+		};
+
+		for (SyntaxSymbol* member : table.get_root_namespace()->members)
+		{
+			if (StructSymbol* match = matches(member))
+				return match;
+		}
+
+		return nullptr;
+	}
 }
 
-static bool IsAsyncValueTaskReturnType(TypeSymbol* type)
-{
-	if (type == nullptr || type->Kind != SyntaxKind::GenericType)
-		return false;
+TypeBinder::TypeBinder(SemanticModel& model, DiagnosticsContext& diagnostics)
+	: SemanticVisitor(model, diagnostics), m_factory(&model.get_table()) { }
 
-	GenericTypeSymbol* genericType = static_cast<GenericTypeSymbol*>(type);
-	TypeSymbol* underlying = genericType->UnderlayingType;
-	return underlying != nullptr && underlying->FullName == L"async.ValueTask";
-}
-
-static bool IsValidAsyncReturnType(TypeSymbol* type)
-{
-	return IsAsyncTaskReturnType(type) || IsAsyncValueTaskReturnType(type);
-}
-
-static void BindParametersList(ParametersListSyntax* node, std::vector<ParameterSymbol*>& symbols)
+StructSymbol* TypeBinder::resolve_type(const TypeSyntax* node)
 {
 	if (node == nullptr)
+		return nullptr;
+
+	node->accept(*this);
+	return lookup_symbol<StructSymbol>(node);
+}
+
+void TypeBinder::bind_arguments(const ArgumentsListSyntax* arguments)
+{
+	if (arguments == nullptr)
 		return;
 
-	if (node->Parameters.size() == symbols.size())
-	{
-		for (std::size_t i = 0; i < node->Parameters.size(); i++)
-		{
-			ParameterSyntax* paramSyntax = node->Parameters[i].get();
-			ParameterSymbol* paramSymbol = symbols[i];
-
-			if (paramSymbol == nullptr)
-				continue;
-
-			if (paramSyntax->Type != nullptr && paramSyntax->Type->Symbol != nullptr)
-				paramSymbol->Type = paramSyntax->Type->Symbol;
-		}
-	}
-	else
-	{
-		// Symbols and syntax parameters may differ when the compiler injects
-		// implicit parameters (e.g. the receiver for the access operator).
-		for (ParameterSymbol* paramSymbol : symbols)
-		{
-			if (paramSymbol == nullptr || paramSymbol->Type != nullptr)
-				continue;
-
-			for (const auto& paramSyntax : node->Parameters)
-			{
-				if (paramSyntax->Identifier.Word == paramSymbol->Name)
-				{
-					if (paramSyntax->Type != nullptr && paramSyntax->Type->Symbol != nullptr)
-						paramSymbol->Type = paramSyntax->Type->Symbol;
-					break;
-				}
-			}
-		}
-	}
+	for (ArgumentSyntax* const& argument : arguments->get_arguments())
+		bind_expression(argument->get_expression());
 }
 
-void TypeBinder::VisitCompilationUnit(CompilationUnitSyntax* node)
+void TypeBinder::bind_expression(const ExpressionSyntax* expression)
 {
-	PushScope(nullptr);
-	for (const auto& directive : node->Usings)
-		VisitUsingDirective(directive.get());
-
-	if (node->Namespace != nullptr)
-	{
-		NamespaceSymbol* symbol = LookupSymbol<NamespaceSymbol>(node->Namespace.get()).value_or(nullptr);
-		if (symbol == nullptr)
-			throw std::runtime_error("symbol not found");
-
-		Declare(symbol);
-		PushScope(symbol);
-
-		if (symbol->Node != nullptr)
-			CurrentScope()->Namespace = symbol->Node;
-	}
-
-	for (const auto& member : node->Members)
-	{
-		SyntaxSymbol* memberSymbol = Table->LookupSymbol(member.get()).value_or(nullptr);
-		if (memberSymbol != nullptr)
-			Declare(memberSymbol);
-	}
-
-	for (const auto& member : node->Members)
-		VisitMemberDeclaration(member.get());
-
-	if (node->Namespace != nullptr)
-		PopScope();
-
-	PopScope();
-}
-
-void TypeBinder::VisitUsingDirective(UsingDirectiveSyntax* node)
-{
-	NamespaceNode* nsNode = Namespaces->Root;
-	for (SyntaxToken token : node->TokensList)
-	{
-		NamespaceNode* nextNsNode = nsNode->Lookup(token.Word);
-		if (nextNsNode == nullptr)
-		{
-			std::wstring nsName = nsNode->Owners.empty() ? L"<global>" : nsNode->Owners.at(0)->FullName;
-			Diagnostics.ReportError(token, L"Identifier \'" + token.Word + L"\' doesnt exists in namespace \'" + nsName + L"\'");
-			return;
-		}
-
-		nsNode = nextNsNode;
-		continue;
-	}
-
-	node->Namespace = nsNode;
-	ImportNamespace(node, nsNode);
-}
-
-void TypeBinder::ImportNamespace(UsingDirectiveSyntax* node, NamespaceNode* nsNode)
-{
-	SemanticScope* current = CurrentScope();
-	if (current->ImportedNamespaces.count(nsNode))
-	{
-		SyntaxToken blameToken = node->TokensList.empty() ? node->UsingKeywordToken : node->TokensList.back();
-		Diagnostics.ReportError(blameToken, L"Namespace is already imported");
-		return;
-	}
-
-	current->ImportedNamespaces.insert(nsNode);
-
-	std::unordered_set<SyntaxSymbol*> nsMemberSet;
-	for (SyntaxSymbol* member : nsNode->Members)
-	{
-		if (member != nullptr)
-			nsMemberSet.insert(member);
-	}
-
-	for (SyntaxSymbol* symbol : nsMemberSet)
-	{
-		auto existing = current->_symbols.find(symbol->Name);
-		if (existing != current->_symbols.end())
-		{
-			if (existing->second != symbol && !nsMemberSet.count(existing->second))
-			{
-				SyntaxSymbol* existingSymbol = existing->second;
-				if (existingSymbol->Kind != SyntaxKind::VariableStatement && existingSymbol->Kind != SyntaxKind::Parameter)
-					current->AmbiguousNames.insert(symbol->Name);
-			}
-
-			continue;
-		}
-
-		current->DeclareSymbol(symbol);
-	}
-}
-
-bool TypeBinder::IsAmbiguousName(const std::wstring& name)
-{
-	for (SemanticScope* scope = CurrentScope(); scope != nullptr; scope = scope->Parent)
-	{
-		if (scope->AmbiguousNames.count(name))
-			return true;
-	}
-
-	return false;
-}
-
-void TypeBinder::VisitNamespaceDeclaration(NamespaceDeclarationSyntax* node)
-{
-	// Namespace declarations are now handled inline in VisitCompilationUnit
-}
-
-void TypeBinder::VisitClassDeclaration(ClassDeclarationSyntax* node)
-{
-	ClassSymbol* symbol = LookupSymbol<ClassSymbol>(node).value_or(nullptr);
-	if (symbol == nullptr)
-		throw std::runtime_error("symbol not found");
-
-	if (symbol->IsReadyForRuntime())
+	if (expression == nullptr)
 		return;
 
-	if (CheckNameDeclared(symbol))
-		Diagnostics.ReportError(node->IdentifierToken, L"Symbol with the same name is already declared in current, or including context");
-
-	PushScope(symbol);
-	for (const auto& typeParam : symbol->TypeParameters)
-		CurrentScope()->DeclareSymbol(typeParam);
-
-	BindWhereClauses(node, symbol->TypeParameters);
-
-	std::vector<TypeSymbol*> baseInterfaces;
-	for (const auto& baseInterface : node->BaseInterfaces)
+	switch (expression->get_kind())
 	{
-		VisitType(baseInterface.get());
-		TypeSymbol* baseSymbol = baseInterface->Symbol;
-		if (baseSymbol == nullptr)
-			continue;
-
-		if (baseSymbol->Kind == SyntaxKind::InterfaceDeclaration)
+		case SyntaxKind::ObjectExpression:
 		{
-			symbol->Interfaces.push_back(baseSymbol);
-			baseInterfaces.push_back(baseSymbol);
-		}
-		else if (baseSymbol->Kind == SyntaxKind::GenericType)
-		{
-			TypeSymbol* underlying = static_cast<GenericTypeSymbol*>(baseSymbol)->UnderlayingType;
-			if (underlying != nullptr && underlying->Kind == SyntaxKind::InterfaceDeclaration)
-			{
-				symbol->Interfaces.push_back(baseSymbol);
-				baseInterfaces.push_back(baseSymbol);
-			}
-			else
-			{
-				Diagnostics.ReportError(node->IdentifierToken, L"Base type must be an interface");
-			}
-		}
-		else
-		{
-			Diagnostics.ReportError(node->IdentifierToken, L"Base type must be an interface");
-		}
-	}
-
-	for (const auto& member : node->Members)
-	{
-		SyntaxSymbol* memberSymbol = Table->LookupSymbol(member.get()).value_or(nullptr);
-		if (memberSymbol != nullptr)
-			Declare(memberSymbol);
-	}
-
-	for (const auto& member : node->Members)
-		VisitMemberDeclaration(member.get());
-
-	for (TypeSymbol* interfaceType : baseInterfaces)
-		SemanticValidator::BindInterfaceImplementations(symbol, interfaceType);
-
-	symbol->AdvanceAnalysisState(SymbolAnalysisState::TypeResolved);
-	PopScope();
-}
-
-void TypeBinder::VisitStructDeclaration(StructDeclarationSyntax* node)
-{
-	StructSymbol* symbol = LookupSymbol<StructSymbol>(node).value_or(nullptr);
-	if (symbol == nullptr)
-		throw std::runtime_error("symbol not found");
-
-	if (symbol->IsReadyForRuntime())
-		return;
-
-	PushScope(symbol);
-	for (const auto& typeParam : symbol->TypeParameters)
-		CurrentScope()->DeclareSymbol(typeParam);
-
-	BindWhereClauses(node, symbol->TypeParameters);
-
-	std::vector<TypeSymbol*> baseInterfaces;
-	for (const auto& baseInterface : node->BaseInterfaces)
-	{
-		VisitType(baseInterface.get());
-		TypeSymbol* baseSymbol = baseInterface->Symbol;
-		if (baseSymbol == nullptr)
-			continue;
-
-		if (baseSymbol->Kind == SyntaxKind::InterfaceDeclaration)
-		{
-			symbol->Interfaces.push_back(baseSymbol);
-			baseInterfaces.push_back(baseSymbol);
-		}
-		else if (baseSymbol->Kind == SyntaxKind::GenericType)
-		{
-			TypeSymbol* underlying = static_cast<GenericTypeSymbol*>(baseSymbol)->UnderlayingType;
-			if (underlying != nullptr && underlying->Kind == SyntaxKind::InterfaceDeclaration)
-			{
-				symbol->Interfaces.push_back(baseSymbol);
-				baseInterfaces.push_back(baseSymbol);
-			}
-			else
-			{
-				Diagnostics.ReportError(node->IdentifierToken, L"Base type must be an interface");
-			}
-		}
-		else
-		{
-			Diagnostics.ReportError(node->IdentifierToken, L"Base type must be an interface");
-		}
-	}
-
-	for (const auto& member : node->Members)
-	{
-		SyntaxSymbol* memberSymbol = Table->LookupSymbol(member.get()).value_or(nullptr);
-		if (memberSymbol != nullptr)
-			Declare(memberSymbol);
-	}
-
-	for (const auto& member : node->Members)
-		VisitMemberDeclaration(member.get());
-
-	for (TypeSymbol* interfaceType : baseInterfaces)
-		SemanticValidator::BindInterfaceImplementations(symbol, interfaceType);
-
-	symbol->AdvanceAnalysisState(SymbolAnalysisState::TypeResolved);
-	PopScope();
-}
-
-void TypeBinder::VisitInterfaceDeclaration(InterfaceDeclarationSyntax* node)
-{
-    InterfaceSymbol* symbol = LookupSymbol<InterfaceSymbol>(node).value_or(nullptr);
-    if (symbol == nullptr)
-        throw std::runtime_error("symbol not found");
-
-    if (symbol->IsReadyForRuntime())
-        return;
-
-    PushScope(symbol);
-    for (const auto& typeParam : symbol->TypeParameters)
-        CurrentScope()->DeclareSymbol(typeParam);
-
-    BindWhereClauses(node, symbol->TypeParameters);
-
-    for (const auto& member : node->Members)
-    {
-        SyntaxSymbol* memberSymbol = Table->LookupSymbol(member.get()).value_or(nullptr);
-        if (memberSymbol != nullptr)
-            Declare(memberSymbol);
-    }
-
-    for (const auto& member : node->Members)
-        VisitMemberDeclaration(member.get());
-
-    symbol->AdvanceAnalysisState(SymbolAnalysisState::TypeResolved);
-    PopScope();
-}
-
-void TypeBinder::VisitDelegateDeclaration(DelegateDeclarationSyntax* node)
-{
-	DelegateTypeSymbol* symbol = LookupSymbol<DelegateTypeSymbol>(node).value_or(nullptr);
-	if (symbol == nullptr)
-		throw std::runtime_error("symbol not found");
-
-	if (symbol->IsReadyForRuntime())
-		return;
-
-	PushScope(symbol);
-
-	for (TypeParameterSymbol* typeParam : symbol->TypeParameters)
-		CurrentScope()->DeclareSymbol(typeParam);
-
-	if (node->ReturnType != nullptr)
-	{
-		VisitType(node->ReturnType.get());
-		symbol->ReturnType = node->ReturnType->Symbol;
-		if (symbol->AnonymousSymbol != nullptr)
-			symbol->AnonymousSymbol->ReturnType = symbol->ReturnType;
-	}
-
-	if (node->ParametersList != nullptr)
-	{
-		VisitParametersList(node->ParametersList.get());
-		BindParametersList(node->ParametersList.get(), symbol->Parameters);
-	}
-
-	symbol->AdvanceAnalysisState(SymbolAnalysisState::TypeResolved);
-	PopScope();
-}
-
-static void enum_operator_or(const CallState& context)
-{
-	std::int64_t left = context.Args[0].AsInteger();
-	std::int64_t right = context.Args[1].AsInteger();
-	context.ReturnBoolean(left | right);
-}
-
-static void enum_operator_and(const CallState& context)
-{
-	std::int64_t left = context.Args[0].AsInteger();
-	std::int64_t right = context.Args[1].AsInteger();
-	context.ReturnBoolean(left & right);
-}
-
-static void enum_operator_equals(const CallState& context)
-{
-	std::int64_t left = context.Args[0].AsInteger();
-	std::int64_t right = context.Args[1].AsInteger();
-	context.ReturnBoolean(left == right);
-}
-
-static void enum_operator_not_equals(const CallState& context)
-{
-	std::int64_t left = context.Args[0].AsInteger();
-	std::int64_t right = context.Args[1].AsInteger();
-	context.ReturnBoolean(left != right);
-}
-
-static void enum_has_flag(const CallState& context)
-{
-	std::int64_t self = context.Args[0].AsInteger();
-	std::int64_t flag = context.Args[1].AsInteger();
-	bool result = (self & flag) == flag;
-	context.ReturnBoolean(result);
-}
-
-static void enum_to_string(const CallState& context)
-{
-	TypeSymbol* enumType = static_cast<TypeSymbol*>(context.Method->Parent);
-	if (enumType == nullptr)
-	{
-		context.PlaceReturned(context.Collector.FromString(std::wstring()));
-		return;
-	}
-
-	std::int64_t value = context.Args[0].AsInteger();
-
-	EnumSymbol* enumSymbol = nullptr;
-	if (enumType->Kind == SyntaxKind::EnumDeclaration)
-		enumSymbol = static_cast<EnumSymbol*>(enumType);
-
-	if (enumSymbol != nullptr && enumSymbol->IsFlags)
-	{
-		if (value == 0)
-		{
-			context.PlaceReturned(context.Collector.FromString(std::to_wstring(value)));
-			return;
-		}
-
-		std::wostringstream result;
-		bool first = true;
-
-		for (FieldSymbol* field : enumSymbol->Fields)
-		{
-			if (field == nullptr || !field->IsEnumValue)
-				continue;
-
-			std::int64_t fieldValue = field->EnumValue;
-			if (fieldValue == 0)
-				continue;
-
-			if ((value & fieldValue) == fieldValue)
-			{
-				if (!first)
-					result << L" | ";
-				result << field->Name;
-				first = false;
-			}
-		}
-
-		if (first)
-		{
-			context.PlaceReturned(context.Collector.FromString(std::to_wstring(value)));
-			return;
-		}
-
-		context.PlaceReturned(context.Collector.FromString(result.str()));
-		return;
-	}
-	else
-	{
-		for (FieldSymbol* field : enumType->Fields)
-		{
-			if (field != nullptr && field->IsEnumValue && field->EnumValue == value)
-			{
-				context.PlaceReturned(context.Collector.FromString(field->Name));
-				return;
-			}
-		}
-
-		context.PlaceReturned(context.Collector.FromString(std::to_wstring(value)));
-		return;
-	}
-}
-
-static void RegisterEnumHelpers(EnumSymbol* enumSymbol, SymbolFactory& factory)
-{
-	// ToString for IPrintable
-	MethodSymbol* toString = factory.Method(ACS_PUBLIC, LINK_INSTANCE, SymbolTable::Primitives::String, L"ToString", enum_to_string);
-	toString->Parent = enumSymbol;
-	enumSymbol->Methods.push_back(toString);
-	enumSymbol->Interfaces.push_back(TRAIT_PRINTABLE);
-	enumSymbol->InterfaceMethodMap[TRAIT_PRINTABLE_ToString] = toString;
-
-	// HasFlag
-	MethodSymbol* hasFlag = factory.Method(ACS_PUBLIC, LINK_INSTANCE, SymbolTable::Primitives::Boolean, L"HasFlag", enum_has_flag);
-	hasFlag->Parent = enumSymbol;
-	ParameterSymbol* hasFlagParam = factory.Parameter(L"flag", enumSymbol);
-	hasFlagParam->Parent = hasFlag;
-	hasFlag->Parameters.push_back(hasFlagParam);
-	enumSymbol->Methods.push_back(hasFlag);
-
-	// Bitwise operators (useful for flags, but registered for every enum)
-	OperatorSymbol* orOp = factory.Operator(L"op_OrOperator", TokenType::OrOperator, enumSymbol, enum_operator_or, { enumSymbol, enumSymbol });
-	orOp->Parent = enumSymbol;
-	enumSymbol->Operators.push_back(orOp);
-
-	OperatorSymbol* andOp = factory.Operator(L"op_AndOperator", TokenType::AndOperator, enumSymbol, enum_operator_and, { enumSymbol, enumSymbol });
-	andOp->Parent = enumSymbol;
-	enumSymbol->Operators.push_back(andOp);
-
-	OperatorSymbol* eqOp = factory.Operator(L"op_EqualsOperator", TokenType::EqualsOperator, SymbolTable::Primitives::Boolean, enum_operator_equals, { enumSymbol, enumSymbol });
-	eqOp->Parent = enumSymbol;
-	enumSymbol->Operators.push_back(eqOp);
-
-	OperatorSymbol* neqOp = factory.Operator(L"op_NotEqualsOperator", TokenType::NotEqualsOperator, SymbolTable::Primitives::Boolean, enum_operator_not_equals, { enumSymbol, enumSymbol });
-	neqOp->Parent = enumSymbol;
-	enumSymbol->Operators.push_back(neqOp);
-}
-
-void TypeBinder::VisitEnumDeclaration(EnumDeclarationSyntax* node)
-{
-	EnumSymbol* symbol = LookupSymbol<EnumSymbol>(node).value_or(nullptr);
-	if (symbol == nullptr)
-		throw std::runtime_error("symbol not found");
-
-	if (symbol->IsReadyForRuntime())
-		return;
-
-	if (CheckNameDeclared(symbol))
-		Diagnostics.ReportError(node->IdentifierToken, L"Symbol with the same name is already declared in current, or including context");
-
-	PushScope(symbol);
-
-	for (const auto& field : node->Fields)
-	{
-		if (field->InitializerExpression != nullptr)
-			VisitExpression(field->InitializerExpression.get());
-	}
-
-	RegisterEnumHelpers(symbol, Factory);
-
-	symbol->AdvanceAnalysisState(SymbolAnalysisState::TypeResolved);
-	PopScope();
-}
-
-void TypeBinder::VisitConstructorDeclaration(ConstructorDeclarationSyntax* node)
-{
-	MethodSymbol* symbol = LookupSymbol<MethodSymbol>(node).value_or(nullptr);
-	if (symbol == nullptr)
-		throw std::runtime_error("symbol not found");
-
-	if (symbol->IsReadyForRuntime())
-		return;
-
-	PushScope(symbol);
-	if (node->ParametersList != nullptr)
-	{
-		VisitParametersList(node->ParametersList.get());
-		BindParametersList(node->ParametersList.get(), symbol->Parameters);
-	}
-
-	if (node->Body != nullptr)
-		VisitStatementsBlock(node->Body.get());
-
-	symbol->AdvanceAnalysisState(SymbolAnalysisState::TypeResolved);
-	PopScope();
-}
-
-void TypeBinder::VisitMethodDeclaration(MethodDeclarationSyntax* node)
-{
-	MethodSymbol* symbol = LookupSymbol<MethodSymbol>(node).value_or(nullptr);
-	if (symbol == nullptr)
-		throw std::runtime_error("symbol not found");
-
-	if (symbol->IsReadyForRuntime())
-		return;
-
-	PushScope(symbol);
-
-	for (TypeParameterSymbol* typeParam : symbol->TypeParameters)
-		CurrentScope()->DeclareSymbol(typeParam);
-
-	BindWhereClauses(node, symbol->TypeParameters);
-
-	if (node->ReturnType != nullptr)
-	{
-		VisitType(node->ReturnType.get());
-		symbol->ReturnType = node->ReturnType->Symbol;
-	}
-
-	if (symbol->IsAsync)
-	{
-		if (!IsValidAsyncReturnType(symbol->ReturnType))
-		{
-			Diagnostics.ReportError(
-				node->IdentifierToken,
-				L"Async method must return 'Task' or 'ValueTask<T>'");
-		}
-	}
-
-	if (node->ParametersList != nullptr)
-	{
-		VisitParametersList(node->ParametersList.get());
-		BindParametersList(node->ParametersList.get(), symbol->Parameters);
-	}
-
-	if (node->Body != nullptr)
-		VisitStatementsBlock(node->Body.get());
-
-	symbol->AdvanceAnalysisState(SymbolAnalysisState::TypeResolved);
-	PopScope();
-}
-
-void TypeBinder::VisitOperatorDeclaration(OperatorDeclarationSyntax* node)
-{
-	MethodSymbol* symbol = LookupSymbol<MethodSymbol>(node).value_or(nullptr);
-	if (symbol == nullptr)
-		throw std::runtime_error("operator symbol not found");
-
-	if (symbol->IsReadyForRuntime())
-		return;
-
-	PushScope(symbol);
-
-	for (TypeParameterSymbol* typeParam : symbol->TypeParameters)
-		CurrentScope()->DeclareSymbol(typeParam);
-
-	BindWhereClauses(node, symbol->TypeParameters);
-
-	if (node->ReturnType != nullptr)
-	{
-		VisitType(node->ReturnType.get());
-		symbol->ReturnType = node->ReturnType->Symbol;
-	}
-
-	if (node->ParametersList != nullptr)
-	{
-		VisitParametersList(node->ParametersList.get());
-		BindParametersList(node->ParametersList.get(), symbol->Parameters);
-	}
-
-	if (node->Body != nullptr)
-		VisitStatementsBlock(node->Body.get());
-
-	OperatorSymbol* opSymbol = static_cast<OperatorSymbol*>(symbol);
-	if (opSymbol->OperatorToken == TokenType::AsOperator)
-	{
-		if (opSymbol->Linking != SymbolLinking::Static)
-		{
-			Diagnostics.ReportError(
-				node->OperatorToken,
-				L"Conversion operator 'as' must be static.");
-		}
-
-		if (opSymbol->Parameters.size() != 1)
-		{
-			Diagnostics.ReportError(
-				node->OperatorToken,
-				L"Conversion operator 'as' must take exactly one parameter.");
-		}
-	}
-
-	symbol->AdvanceAnalysisState(SymbolAnalysisState::TypeResolved);
-	PopScope();
-}
-
-void TypeBinder::VisitFieldDeclaration(FieldDeclarationSyntax* node)
-{
-	FieldSymbol* symbol = LookupSymbol<FieldSymbol>(node).value_or(nullptr);
-	if (symbol == nullptr)
-		throw std::runtime_error("symbol not found");
-
-	if (symbol->IsReadyForRuntime())
-		return;
-
-	if (node->ReturnType != nullptr)
-	{
-		VisitType(node->ReturnType.get());
-		symbol->ReturnType = node->ReturnType->Symbol;
-	}
-
-	if (node->InitializerExpression != nullptr)
-		VisitExpression(node->InitializerExpression.get());
-
-	symbol->AdvanceAnalysisState(SymbolAnalysisState::TypeResolved);
-}
-
-void TypeBinder::VisitPropertyDeclaration(PropertyDeclarationSyntax* node)
-{
-	PropertySymbol* symbol = LookupSymbol<PropertySymbol>(node).value_or(nullptr);
-	if (symbol == nullptr)
-		throw std::runtime_error("symbol not found");
-
-	if (symbol->IsReadyForRuntime())
-		return;
-
-	if (node->ReturnType == nullptr)
-		return;
-
-	PushScope(symbol);
-	VisitType(node->ReturnType.get());
-
-	// Resolve property return type
-	TypeSymbol* propertyType = node->ReturnType->Symbol;
-	symbol->ReturnType = propertyType;
-
-	// Resolve backing field type if it exists
-	if (symbol->BackingField != nullptr)
-		symbol->BackingField->ReturnType = propertyType;
-
-	// Resolve getter return type
-	if (symbol->Getter != nullptr)
-		symbol->Getter->ReturnType = propertyType;
-
-	// Resolve setter parameter type
-	if (symbol->Setter != nullptr && !symbol->Setter->Parameters.empty())
-		symbol->Setter->Parameters[0]->Type = propertyType;
-
-	if (node->InitializerExpression != nullptr)
-		VisitExpression(node->InitializerExpression.get());
-
-	if (node->Setter != nullptr)
-		VisitAccessorDeclaration(node->Setter.get());
-
-	if (node->Getter != nullptr)
-		VisitAccessorDeclaration(node->Getter.get());
-
-	symbol->AdvanceAnalysisState(SymbolAnalysisState::TypeResolved);
-	PopScope();
-}
-
-void TypeBinder::VisitIndexatorDeclaration(IndexatorDeclarationSyntax* node)
-{
-	IndexatorSymbol* symbol = LookupSymbol<IndexatorSymbol>(node).value_or(nullptr);
-	if (symbol == nullptr)
-		throw std::runtime_error("symbol not found");
-
-	if (symbol->IsReadyForRuntime())
-		return;
-
-	PushScope(symbol);
-	if (node->ReturnType != nullptr)
-	{
-		VisitType(node->ReturnType.get());
-
-		// Resolve property return type
-		TypeSymbol* propertyType = node->ReturnType->Symbol;
-		symbol->ReturnType = propertyType;
-
-		// Resolve getter return type
-		if (symbol->Getter != nullptr && node->Getter->Body != nullptr)
-			symbol->Getter->ReturnType = propertyType;
-
-		// Resolve setter parameter type (the implicit 'value' is the last parameter).
-		if (symbol->Setter != nullptr && node->Setter->Body != nullptr && !symbol->Setter->Parameters.empty())
-			symbol->Setter->Parameters.back()->Type = propertyType;
-	}
-	
-	if (node->ParametersList != nullptr)
-	{
-		VisitParametersList(node->ParametersList.get());
-		BindParametersList(node->ParametersList.get(), symbol->Parameters);
-	}
-
-	if (node->Setter != nullptr)
-		VisitAccessorDeclaration(node->Setter.get());
-
-	if (node->Getter != nullptr)
-		VisitAccessorDeclaration(node->Getter.get());
-
-	symbol->AdvanceAnalysisState(SymbolAnalysisState::TypeResolved);
-	PopScope();
-}
-
-void TypeBinder::VisitAccessorDeclaration(AccessorDeclarationSyntax* node)
-{
-	AccessorSymbol* symbol = LookupSymbol<AccessorSymbol>(node).value_or(nullptr);
-	if (symbol == nullptr)
-		throw std::runtime_error("symbol not found");
-
-	if (symbol->Parent == nullptr)
-		throw std::runtime_error("accessor parent not found");
-
-	PropertySymbol* propSymbol = static_cast<PropertySymbol*>(symbol->Parent);
-	if (propSymbol->Kind == SyntaxKind::IndexatorDeclaration)
-	{
-		IndexatorSymbol* indexSymbol = static_cast<IndexatorSymbol*>(propSymbol);
-		// Append indexer parameters to the accessor's own parameter list.
-		// For a setter the implicit 'value' parameter is created by SymbolFactory and already
-		// occupies the last slot; indexer arguments must precede it.
-		for (ParameterSymbol* indexParam : indexSymbol->Parameters)
-			symbol->Parameters.push_back(indexParam);
-	}
-
-	if (node->KeywordToken.Type == TokenType::GetKeyword)
-	{
-		symbol->ReturnType = propSymbol->ReturnType;
-	}
-
-	symbol->AdvanceAnalysisState(SymbolAnalysisState::TypeResolved);
-}
-
-void TypeBinder::VisitVariableStatement(VariableStatementSyntax* node)
-{
-	VariableSymbol* symbol = LookupSymbol<VariableSymbol>(node).value_or(nullptr);
-	if (symbol == nullptr)
-		throw std::runtime_error("symbol not found");
-
-	if (node->Type != nullptr)
-	{
-		VisitType(node->Type.get());
-		symbol->Type = node->Type->Symbol;
-	}
-
-	if (node->Expression != nullptr)
-		VisitExpression(node->Expression.get());
-
-	symbol->AdvanceAnalysisState(SymbolAnalysisState::TypeResolved);
-}
-
-void TypeBinder::VisitDeferStatement(DeferStatementSyntax* node)
-{
-	if (node->Statement != nullptr)
-		VisitStatement(node->Statement.get());
-}
-
-void TypeBinder::VisitTryStatement(TryStatementSyntax* node)
-{
-	if (node->TryBlock != nullptr)
-		VisitStatementsBlock(node->TryBlock.get());
-
-	for (const auto& clause : node->CatchClauses)
-	{
-		TypeSymbol* exceptionType = SymbolTable::Primitives::Any;
-		if (clause->ExceptionType != nullptr)
-		{
-			VisitType(clause->ExceptionType.get());
-			if (clause->ExceptionType->Symbol != nullptr)
-				exceptionType = clause->ExceptionType->Symbol;
-		}
-
-		if (clause->ExceptionType != nullptr)
-		{
-			TypeSymbol* throwable = TRAIT_THROWABLE;
-			if (throwable != nullptr && !SemanticModel::IsAssignableTo(throwable, exceptionType))
-			{
-				Diagnostics.ReportError(clause->CatchKeywordToken,
-					L"Catch type must implement IThrowable");
-			}
-		}
-
-		VariableSymbol* catchVariable = clause->Symbol;
-		if (catchVariable != nullptr)
-			catchVariable->Type = exceptionType;
-
-		if (clause->Body != nullptr)
-			VisitStatementsBlock(clause->Body.get());
-	}
-}
-
-void TypeBinder::VisitObjectCreationExpression(ObjectExpressionSyntax* node)
-{
-	if (node->Type == nullptr)
-		return;
-
-	VisitType(node->Type.get());
-
-	if (node->ArraySize != nullptr)
-		VisitExpression(node->ArraySize.get());
-
-	VisitArgumentsList(node->ArgumentsList.get());
-	node->Symbol = node->Type->Symbol;
-}
-
-void TypeBinder::VisitParameter(ParameterSyntax* node)
-{
-	ParameterSymbol* paramSymbol = Factory.Parameter(node);
-	if (node->Type != nullptr)
-	{
-		TypeSyntax* type = const_cast<TypeSyntax*>(node->Type.get());
-		VisitType(type);
-
-		if (type->Symbol != nullptr)
-		{
-			node->Symbol = type->Symbol;
-			paramSymbol->Type = type->Symbol;
-		}
-	}
-}
-
-void TypeBinder::VisitPredefinedType(PredefinedTypeSyntax* node)
-{
-	switch (node->TypeToken.Type)
-	{
-		case TokenType::BooleanKeyword:
-		{
-			if (SymbolTable::Primitives::Boolean == nullptr)
-				Diagnostics.ReportError(node->TypeToken, L"Primitive 'bool' wasn't resolved");
-
-			node->Symbol = SymbolTable::Primitives::Boolean;
+			visit_object_creation_expression(static_cast<const ObjectExpressionSyntax*>(expression));
 			break;
 		}
 
-		case TokenType::IntegerKeyword:
+		case SyntaxKind::BinaryExpression:
+		case SyntaxKind::RangeExpression:
 		{
-			if (SymbolTable::Primitives::Integer == nullptr)
-				Diagnostics.ReportError(node->TypeToken, L"Primitive 'int' wasn't resolved");
-
-			node->Symbol = SymbolTable::Primitives::Integer;
+			bind_expression(gmt::as<BinaryExpressionSyntax>(expression)->get_left());
+			bind_expression(gmt::as<BinaryExpressionSyntax>(expression)->get_right());
 			break;
 		}
 
-		case TokenType::DoubleKeyword:
+		case SyntaxKind::UnaryExpression:
 		{
-			if (SymbolTable::Primitives::Double == nullptr)
-				Diagnostics.ReportError(node->TypeToken, L"Primitive 'double' wasn't resolved");
-
-			node->Symbol = SymbolTable::Primitives::Double;
+			bind_expression(gmt::as<UnaryExpressionSyntax>(expression)->get_operand());
 			break;
 		}
 
-		case TokenType::CharKeyword:
+		case SyntaxKind::AwaitExpression:
 		{
-			if (SymbolTable::Primitives::Char == nullptr)
-				Diagnostics.ReportError(node->TypeToken, L"Primitive 'char' wasn't resolved");
-
-			node->Symbol = SymbolTable::Primitives::Char;
+			bind_expression(gmt::as<AwaitExpressionSyntax>(expression)->get_expression());
 			break;
 		}
 
-		case TokenType::ByteKeyword:
+		case SyntaxKind::IfExpression:
 		{
-			if (SymbolTable::Primitives::Byte == nullptr)
-				Diagnostics.ReportError(node->TypeToken, L"Primitive 'byte' wasn't resolved");
-
-			node->Symbol = SymbolTable::Primitives::Byte;
+			bind_expression(gmt::as<IfExpressionSyntax>(expression)->get_condition());
+			bind_expression(gmt::as<IfExpressionSyntax>(expression)->get_then_expression());
+			bind_expression(gmt::as<IfExpressionSyntax>(expression)->get_else_expression());
 			break;
 		}
 
-		case TokenType::NativeIntegerKeyword:
+		case SyntaxKind::CastExpression:
+		case SyntaxKind::IsExpression:
 		{
-			if (SymbolTable::Primitives::NativeInteger == nullptr)
-				Diagnostics.ReportError(node->TypeToken, L"Primitive 'nint' wasn't resolved");
-
-			node->Symbol = SymbolTable::Primitives::NativeInteger;
+			bind_expression(gmt::as<CastExpressionSyntax>(expression)->get_expression());
+			resolve_type(gmt::as<CastExpressionSyntax>(expression)->get_target_type());
 			break;
 		}
 
-		case TokenType::StringKeyword:
+		case SyntaxKind::DefaultExpression:
 		{
-			if (SymbolTable::Primitives::String == nullptr)
-				Diagnostics.ReportError(node->TypeToken, L"Primitive 'string' wasn't resolved");
-
-			node->Symbol = SymbolTable::Primitives::String;
+			visit_default_expression(static_cast<const DefaultExpressionSyntax*>(expression));
 			break;
 		}
 
-		case TokenType::VoidKeyword:
+		case SyntaxKind::CollectionExpression:
 		{
-			if (SymbolTable::Primitives::Void == nullptr)
-				Diagnostics.ReportError(node->TypeToken, L"Primitive 'void' wasn't resolved");
+			for (ExpressionSyntax* const& value : gmt::as<CollectionExpressionSyntax>(expression)->get_values())
+				bind_expression(value);
 
-			node->Symbol = SymbolTable::Primitives::Void;
 			break;
 		}
 
-		case TokenType::VarKeyword:
+		case SyntaxKind::MemberAccessExpression:
 		{
-			if (SymbolTable::Primitives::Any == nullptr)
-				Diagnostics.ReportError(node->TypeToken, L"Primitive 'any' wasn't resolved");
+			bind_expression(gmt::as<MemberAccessExpressionSyntax>(expression)->get_previous());
+			break;
+		}
 
-			node->Symbol = SymbolTable::Primitives::Any;
+		case SyntaxKind::InvokationExpression:
+		{
+			const InvokationExpressionSyntax* invocation = gmt::as<InvokationExpressionSyntax>(expression);
+			bind_expression(invocation->get_previous());
+
+			const TypeArgumentsListSyntax* typeArguments = invocation->get_type_arguments();
+			if (typeArguments != nullptr)
+			{
+				for (TypeSyntax* const& argument : typeArguments->get_types())
+					argument->accept(*this);
+			}
+
+			bind_arguments(invocation->get_arguments());
+			break;
+		}
+
+		case SyntaxKind::IndexatorExpression:
+		{
+			bind_expression(gmt::as<IndexatorExpressionSyntax>(expression)->get_previous());
+			bind_arguments(gmt::as<IndexatorExpressionSyntax>(expression)->get_arguments());
+			break;
+		}
+
+		case SyntaxKind::LambdaExpression:
+		{
+			visit_lambda_expression(static_cast<const LambdaExpressionSyntax*>(expression));
 			break;
 		}
 
 		default:
 		{
-			Diagnostics.ReportError(node->TypeToken, L"Unknown primitive : " + node->TypeToken.Word);
+			// literals and identifier-name operands carry no type information
+			// for this pass; everything else resolves later
 			break;
 		}
 	}
 }
 
-void TypeBinder::VisitIdentifierNameType(IdentifierNameTypeSyntax* node)
+void TypeBinder::import_namespace(const UsingDirectiveSyntax* node, NamespaceSymbol* namespaceSymbol)
 {
-	std::wstring name = node->Identifier.Word;
+	SemanticScope* current = get_current_scope();
 
-	if (name == L"auto")
+	if (current->get_imported_namespaces().count(namespaceSymbol) != 0)
 	{
-		node->Symbol = SymbolTable::Primitives::Any;
+		get_diagnostics().report_error(node->get_location(), L"Namespace is already imported");
 		return;
 	}
 
-	if (name == L"Self")
+	current->add_imported_namespace(namespaceSymbol);
+
+	// namespace members become visible without qualification; a name that
+	// already resolves to a different symbol is ambiguous from now on
+	for (SyntaxSymbol* const& member : namespaceSymbol->members)
 	{
-		auto ownerTypeOpt = OwnerType();
-		if (!ownerTypeOpt.has_value())
-		{
-			Diagnostics.ReportError(node->Identifier, L"'Self' can only be used inside a class or struct declaration");
-			return;
-		}
-
-		TypeSymbol* ownerType = ownerTypeOpt.value();
-		if (ownerType->Kind != SyntaxKind::ClassDeclaration && ownerType->Kind != SyntaxKind::StructDeclaration)
-		{
-			Diagnostics.ReportError(node->Identifier, L"'Self' can only be used inside a class or struct declaration");
-			return;
-		}
-
-		if (ownerType->TypeParameters.empty())
-		{
-			node->Symbol = ownerType;
-		}
-		else
-		{
-			std::vector<TypeSymbol*> typeArgs(ownerType->TypeParameters.begin(), ownerType->TypeParameters.end());
-			node->Symbol = Factory.GenericType(ownerType, typeArgs);
-		}
-
-		return;
-	}
-
-	SemanticScope* currentScope = CurrentScope();
-	SyntaxSymbol* symbol = currentScope->Lookup(name).value_or(nullptr);
-
-	if (symbol == nullptr)
-	{
-		if (IsAmbiguousName(name))
-		{
-			Diagnostics.ReportError(node->Identifier, L"Ambiguous reference: '" + name + L"' is defined in multiple imported namespaces");
-			return;
-		}
-
-		Diagnostics.ReportError(node->Identifier, L"Symbol wasnt found in current scope");
-		return;
-	}
-
-	if (symbol->Kind == SyntaxKind::TypeParameter)
-	{
-		TypeParameterSymbol* typeParamSymbol = static_cast<TypeParameterSymbol*>(symbol);
-		node->Symbol = typeParamSymbol;
-		
-		if (!IsSymbolAccessible(typeParamSymbol, Table->LookupNode(typeParamSymbol).value_or(nullptr), node))
-			Diagnostics.ReportError(node->Identifier, L"Symbol inaccessible");
-
-		return;
-	}
-
-	if (!symbol->IsType())
-	{
-		Diagnostics.ReportError(node->Identifier, L"Symbol is not a type");
-		return;
-	}
-
-	TypeSymbol* typeSymbol = static_cast<TypeSymbol*>(symbol);
-	node->Symbol = typeSymbol;
-
-	if (!IsSymbolAccessible(symbol, Table->LookupNode(symbol).value_or(nullptr), node))
-	{
-		Diagnostics.ReportError(node->Identifier, L"Symbol inaccessible");
-		return;
-	}
-}
-
-void TypeBinder::VisitArrayType(ArrayTypeSyntax* node)
-{
-	if (node->UnderlayingType == nullptr)
-		return;
-
-	VisitType(node->UnderlayingType.get());
-	TypeSymbol* underlayingType = node->UnderlayingType->Symbol;
-
-	if (underlayingType == nullptr)
-		return;
-
-	ArrayTypeSymbol* symbol = Factory.Array(node);
-	symbol->MemoryBytesSize = SymbolTable::Primitives::Array->MemoryBytesSize;
-	node->Symbol = symbol;
-}
-
-void TypeBinder::VisitNullableType(NullableTypeSyntax* node)
-{
-	if (node->UnderlayingType == nullptr)
-		return;
-
-	VisitType(node->UnderlayingType.get());
-	TypeSymbol* underlayingType = node->UnderlayingType->Symbol;
-	
-	if (underlayingType == nullptr)
-		return;
-
-	if (underlayingType->IsNullable)
-	{
-		Diagnostics.ReportError(node->QuestionToken, L"Nested nullable types are not supported");
-	}
-
-	//underlayingType->IsNullable = true;
-	//Table->BindSymbol(node, underlayingType);
-}
-
-void TypeBinder::VisitGenericType(GenericTypeSyntax* node)
-{
-	if (node->UnderlayingType == nullptr)
-		return;
-	
-	VisitType(node->UnderlayingType.get());
-	TypeSymbol* underlayingType = node->UnderlayingType->Symbol;
-
-	if (underlayingType == nullptr)
-		return;
-
-	if (node->Arguments == nullptr || node->Arguments->Types.empty())
-	{
-		if (node->Arguments != nullptr)
-			Diagnostics.ReportError(node->Arguments->OpenToken, L"Generic type requires type arguments");
-
-		return;
-	}
-
-	GenericTypeSymbol* symbol = Factory.GenericType(node);
-	node->Symbol = symbol;
-
-	std::size_t argsCount = node->Arguments->Types.size();
-	std::size_t paramsCount = underlayingType->TypeParameters.size();
-
-	if (argsCount != paramsCount)
-	{
-		Diagnostics.ReportError(node->Arguments->OpenToken, L"\'" + underlayingType->FullName + L"\' requires " + std::to_wstring(paramsCount) + L" type arguments, but got " + std::to_wstring(argsCount));
-		return;
-	}
-
-	for (std::size_t i = 0; i < argsCount; i++)
-	{
-		TypeSyntax* typeArg = node->Arguments->Types[i].get();
-		VisitType(typeArg);
-
-		TypeSymbol* typeArgSymbol = typeArg->Symbol;
-		TypeParameterSymbol* typeParam = symbol->UnderlayingType->TypeParameters.at(i);
-
-		//symbol->TypeParameters.push_back(typeParam);
-		symbol->AddTypeParameter(typeParam, typeArgSymbol);
-
-		if (typeArgSymbol == nullptr)
-		{
-			Diagnostics.ReportError(node->Arguments->OpenToken, L"Type argument " + std::to_wstring(i + 1) + L" could not be resolved");
+		if (member == nullptr)
 			continue;
-		}
 
-		for (TypeSymbol* constraint : typeParam->Constraints)
+		SyntaxSymbol* existing = current->find_local(member->get_name());
+		if (existing != nullptr)
 		{
-			if (constraint == nullptr)
-				continue;
-
-			if (!TypeSatisfiesConstraint(typeArgSymbol, constraint))
+			if (existing != member)
 			{
-				Diagnostics.ReportError(node->Arguments->OpenToken,
-					L"Type argument '" + typeArgSymbol->Name + L"' does not satisfy the constraint '" + constraint->Name + L"' on type parameter '" + typeParam->Name + L"'");
+				bool overloadablePair = is_overloadable_declaration(existing->get_kind()) && is_overloadable_declaration(member->get_kind());
+				if (overloadablePair)
+					current->declare_symbol(member);
+				else
+					m_ambiguousNames.insert(member->get_name());
 			}
+
+			continue;
 		}
+
+		current->declare_symbol(member);
 	}
 }
 
-static const std::vector<TypeSymbol*>& GetConstraintInterfaceTable(TypeSymbol* type)
+bool TypeBinder::is_ambiguous_name(std::wstring_view name)
 {
-	if (type != nullptr && type->Kind == SyntaxKind::GenericType)
-		return static_cast<GenericTypeSymbol*>(type)->UnderlayingType->Interfaces;
-
-	if (type != nullptr)
-		return type->Interfaces;
-
-	static const std::vector<TypeSymbol*> empty;
-	return empty;
+	return m_ambiguousNames.count(name) != 0;
 }
 
-bool TypeBinder::TypeImplementsInterface(TypeSymbol* typeArg, InterfaceSymbol* interfaceSymbol)
+void TypeBinder::bind_where_clauses(const WhereClausesListSyntax* clauses, const gmt::vector<TypeParameterSymbol*>& typeParameters)
 {
-	if (typeArg == nullptr || interfaceSymbol == nullptr)
-		return false;
-
-	const std::vector<TypeSymbol*>& interfaces = GetConstraintInterfaceTable(typeArg);
-	for (TypeSymbol* iface : interfaces)
-	{
-		if (iface == interfaceSymbol)
-			return true;
-
-		if (iface != nullptr && iface->Kind == SyntaxKind::GenericType &&
-			static_cast<GenericTypeSymbol*>(iface)->UnderlayingType == interfaceSymbol)
-		{
-			return true;
-		}
-	}
-
-	return false;
-}
-
-bool TypeBinder::TypeSatisfiesConstraint(TypeSymbol* typeArg, TypeSymbol* constraint)
-{
-	if (typeArg == nullptr || constraint == nullptr)
-		return false;
-
-	if (constraint->Kind == SyntaxKind::InterfaceDeclaration)
-	{
-		return TypeImplementsInterface(typeArg, static_cast<InterfaceSymbol*>(constraint));
-	}
-
-	if (constraint->IsType())
-	{
-		return SemanticModel::IsAssignableTo(constraint, typeArg);
-	}
-
-	return false;
-}
-
-void TypeBinder::BindWhereClauses(MemberDeclarationSyntax* node, const std::vector<TypeParameterSymbol*>& typeParams)
-{
-	if (node == nullptr)
+	if (clauses == nullptr)
 		return;
 
-	for (const auto& whereClause : node->WhereClauses)
+	for (WhereClauseSyntax* const& clause : clauses->get_clauses())
 	{
-		if (whereClause == nullptr)
+		if (clause == nullptr)
 			continue;
 
-		TypeParameterSymbol* typeParam = nullptr;
-		for (TypeParameterSymbol* candidate : typeParams)
+		const std::wstring_view parameterName = clause->get_identifier().get_lexeme();
+
+		TypeParameterSymbol* typeParameter = nullptr;
+		for (TypeParameterSymbol* const& candidate : typeParameters)
 		{
-			if (candidate != nullptr && candidate->Name == whereClause->TypeParameterToken.Word)
+			if (candidate != nullptr && candidate->get_name() == parameterName)
 			{
-				typeParam = candidate;
+				typeParameter = candidate;
 				break;
 			}
 		}
 
-		if (typeParam == nullptr)
+		if (typeParameter == nullptr)
 		{
-			Diagnostics.ReportError(whereClause->TypeParameterToken,
-				L"Type parameter '" + whereClause->TypeParameterToken.Word + L"' not found");
+			get_diagnostics().report_error(clause->get_location(), L"Type parameter '" + gmt::wstring(parameterName) + L"' not found");
 			continue;
 		}
 
-		for (const auto& constraintType : whereClause->ConstraintTypes)
+		for (TypeSyntax* const& constraintType : clause->get_constraint_types())
 		{
-			if (constraintType == nullptr)
-				continue;
-
-			VisitType(constraintType.get());
-			TypeSymbol* constraintSymbol = constraintType->Symbol;
-			if (constraintSymbol == nullptr)
+			StructSymbol* constraint = resolve_type(constraintType);
+			if (constraint == nullptr)
 			{
-				Diagnostics.ReportError(whereClause->TypeParameterToken,
-					L"Could not resolve constraint type for type parameter '" + whereClause->TypeParameterToken.Word + L"'");
+				get_diagnostics().report_error(clause->get_location(), L"Could not resolve constraint type for type parameter '" + gmt::wstring(parameterName) + L"'");
 				continue;
 			}
 
-			typeParam->Constraints.push_back(constraintSymbol);
+			typeParameter->add_constraint(constraint);
 		}
 	}
 }
 
-void TypeBinder::VisitDelegateType(DelegateTypeSyntax* node)
+void TypeBinder::bind_base_types(StructSymbol* symbol, const BaseTypesListSyntax* baseTypes)
 {
-	if (node->ReturnType == nullptr || node->Params == nullptr)
+	if (baseTypes == nullptr)
 		return;
 
-	VisitType(node->ReturnType.get());
-	VisitParametersList(node->Params.get());
-
-	DelegateTypeSymbol* symbol = Factory.Delegate(node);
-	node->Symbol = symbol;
-
-	for (const auto& param : node->Params->Parameters)
+	for (TypeSyntax* const& baseType : baseTypes->get_types())
 	{
-		ParameterSymbol* delegateParamSymbol = LookupSymbol<ParameterSymbol>(param.get()).value_or(nullptr);
-		if (delegateParamSymbol == nullptr)
+		StructSymbol* baseSymbol = resolve_type(baseType);
+		if (baseSymbol == nullptr)
 			continue;
 
-		if (param->Type != nullptr)
-			delegateParamSymbol->Type = param->Type->Symbol;
+		if (baseSymbol->get_kind() == SyntaxKind::InterfaceDeclaration)
+		{
+			symbol->interfaces.push_back(baseSymbol);
+			continue;
+		}
 
-		symbol->Parameters.push_back(delegateParamSymbol);
-		symbol->AnonymousSymbol->Parameters.push_back(delegateParamSymbol);
+		if (baseSymbol->get_kind() == SyntaxKind::GenericType)
+		{
+			StructSymbol* underlaying = static_cast<GenericTypeSymbol*>(baseSymbol)->get_underlaying_type();
+			if (underlaying != nullptr && underlaying->get_kind() == SyntaxKind::InterfaceDeclaration)
+			{
+				symbol->interfaces.push_back(baseSymbol);
+				continue;
+			}
+		}
+
+		get_diagnostics().report_error(baseType->get_location(), L"Base type must be an interface");
 	}
 }
 
-NamespaceNode* TypeBinder::ResolveNamespaceType(TypeSyntax* type)
+void TypeBinder::visit_translation_unit(const TranslationUnitSyntax* node)
+{
+	push_scope(nullptr);
+
+	for (UsingDirectiveSyntax* const& directive : node->get_usings())
+		visit_using_directive(directive);
+
+	if (node->has_namespace())
+	{
+		const NamespaceDirectiveSyntax* directive = node->get_namespace();
+		NamespaceSymbol* namespaceSymbol = lookup_symbol<NamespaceSymbol>(directive);
+
+		if (namespaceSymbol == nullptr)
+			throw std::runtime_error("namespace symbol not found");
+
+		push_scope(namespaceSymbol);
+	}
+
+	// declare member symbols upfront so members can reference each other
+	// regardless of declaration order; the binder re-declares into its own
+	// fresh scopes, so this bypasses the owner hook on purpose - calling
+	// declare() here would duplicate the member lists populated during
+	// collection
+	for (MemberDeclarationSyntax* const& member : node->get_members())
+	{
+		SyntaxSymbol* memberSymbol = lookup_symbol<SyntaxSymbol>(member);
+		if (memberSymbol != nullptr)
+			get_current_scope()->declare_symbol(memberSymbol);
+	}
+
+	for (MemberDeclarationSyntax* const& member : node->get_members())
+		member->accept(*this);
+
+	pop_scope();
+
+	if (node->has_namespace())
+		pop_scope();
+}
+
+void TypeBinder::visit_using_directive(const UsingDirectiveSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	NamespaceSymbol* current = get_symbol_table().get_root_namespace();
+	for (const SyntaxToken& token : node->get_qualifier())
+	{
+		NamespaceSymbol* next = current->lookup(token.get_lexeme());
+		if (next == nullptr)
+		{
+			get_diagnostics().report_error(node->get_location(), L"Namespace '" + gmt::wstring(token.get_lexeme()) + L"' does not exist");
+			return;
+		}
+
+		current = next;
+	}
+
+	get_symbol_table().bind_symbol<NamespaceSymbol>(node, current);
+	import_namespace(node, current);
+}
+
+void TypeBinder::visit_struct_declaration(const StructDeclarationSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	StructSymbol* symbol = lookup_symbol<StructSymbol>(node);
+	if (symbol == nullptr)
+		throw std::runtime_error("struct symbol not found");
+
+	push_scope(symbol);
+
+	for (TypeParameterSymbol* const& typeParameter : symbol->type_parameters)
+		get_current_scope()->declare_symbol(typeParameter);
+
+	bind_where_clauses(node->get_where_clauses(), symbol->type_parameters);
+	bind_base_types(symbol, node->get_base_types());
+
+	for (MemberDeclarationSyntax* const& member : node->get_members())
+	{
+		SyntaxSymbol* memberSymbol = lookup_symbol<SyntaxSymbol>(member);
+		if (memberSymbol != nullptr)
+			get_current_scope()->declare_symbol(memberSymbol);
+	}
+
+	for (MemberDeclarationSyntax* const& member : node->get_members())
+		member->accept(*this);
+
+	validate_interface_conformance(symbol, node);
+
+	pop_scope();
+}
+
+void TypeBinder::validate_interface_conformance(StructSymbol* symbol, const StructDeclarationSyntax* node)
+{
+	if (symbol->interfaces.empty())
+		return;
+
+	SemanticModel& model = get_model();
+	TextLocation location = node->get_identifier().get_location();
+
+	auto report_missing = [&](StructSymbol* interfaceType, std::wstring_view memberName)
+	{
+		get_diagnostics().report_error(location, gmt::wconcat(L"Type '", symbol->get_name(), L"' does not implement member '", memberName, L"' of interface '", interfaceType->get_name(), L"'"));
+	};
+
+	for (StructSymbol* interfaceType : symbol->interfaces)
+	{
+		if (interfaceType == nullptr)
+			continue;
+
+		// a constructed interface keeps its members on the definition, but its
+		// arguments still substitute the contract when matching a member
+		GenericTypeSymbol* constructed = nullptr;
+		if (interfaceType->get_kind() == SyntaxKind::GenericType)
+			constructed = static_cast<GenericTypeSymbol*>(interfaceType);
+
+		StructSymbol* definition = constructed != nullptr ? constructed->get_underlaying_type() : interfaceType;
+
+		if (definition == nullptr)
+			continue;
+
+		for (MethodSymbol* member : definition->methods)
+		{
+			if ((member == nullptr) || model.find_interface_implementation(symbol, member, constructed) != nullptr)
+				continue;
+
+			report_missing(definition, member->get_name());
+		}
+
+		for (PropertySymbol* property : definition->properties)
+		{
+			if (property == nullptr)
+				continue;
+
+			bool satisfied = true;
+			if (property->get_getter() != nullptr)
+				satisfied = model.find_interface_implementation(symbol, property->get_getter(), constructed) != nullptr;
+
+			if (satisfied && (property->get_setter() != nullptr))
+				satisfied = model.find_interface_implementation(symbol, property->get_setter(), constructed) != nullptr;
+
+			if (!satisfied)
+				report_missing(definition, property->get_name());
+		}
+
+		for (IndexatorSymbol* indexator : definition->indexators)
+		{
+			if (indexator == nullptr)
+				continue;
+
+			bool satisfied = true;
+			if (indexator->get_getter() != nullptr)
+				satisfied = model.find_interface_implementation(symbol, indexator->get_getter(), constructed) != nullptr;
+
+			if (satisfied && (indexator->get_setter() != nullptr))
+				satisfied = model.find_interface_implementation(symbol, indexator->get_setter(), constructed) != nullptr;
+
+			if (!satisfied)
+				report_missing(definition, indexator->get_name());
+		}
+	}
+}
+
+void TypeBinder::visit_interface_declaration(const InterfaceDeclarationSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	InterfaceSymbol* symbol = lookup_symbol<InterfaceSymbol>(node);
+	if (symbol == nullptr)
+		throw std::runtime_error("interface symbol not found");
+
+	push_scope(symbol);
+
+	for (TypeParameterSymbol* const& typeParameter : symbol->type_parameters)
+		get_current_scope()->declare_symbol(typeParameter);
+
+	bind_where_clauses(node->get_where_clauses(), symbol->type_parameters);
+
+	for (MemberDeclarationSyntax* const& member : node->get_members())
+	{
+		SyntaxSymbol* memberSymbol = lookup_symbol<SyntaxSymbol>(member);
+		if (memberSymbol != nullptr)
+			get_current_scope()->declare_symbol(memberSymbol);
+	}
+
+	for (MemberDeclarationSyntax* const& member : node->get_members())
+		member->accept(*this);
+
+	pop_scope();
+}
+
+void TypeBinder::visit_delegate_declaration(const DelegateDeclarationSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	DelegateTypeSymbol* symbol = lookup_symbol<DelegateTypeSymbol>(node);
+	if (symbol == nullptr)
+		throw std::runtime_error("delegate symbol not found");
+
+	push_scope(symbol);
+
+	for (TypeParameterSymbol* const& typeParameter : symbol->get_type_parameters())
+		get_current_scope()->declare_symbol(typeParameter);
+
+	if (!(node->get_return_type() == nullptr))
+		symbol->set_return_type(resolve_type(node->get_return_type()));
+
+	if (!(node->get_parameters_list() == nullptr))
+		node->get_parameters_list()->accept(*this);
+
+	pop_scope();
+}
+
+void TypeBinder::visit_enum_declaration(const EnumDeclarationSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	EnumSymbol* symbol = lookup_symbol<EnumSymbol>(node);
+	if (symbol == nullptr)
+		throw std::runtime_error("enum symbol not found");
+
+	push_scope(symbol);
+
+	for (EnumFieldDeclarationSyntax* const& field : node->get_fields())
+		bind_expression(field->get_expression());
+
+	pop_scope();
+}
+
+void TypeBinder::visit_constructor_declaration(const ConstructorDeclarationSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	ConstructorSymbol* symbol = lookup_symbol<ConstructorSymbol>(node);
+	if (symbol == nullptr)
+		throw std::runtime_error("constructor symbol not found");
+
+	push_scope(symbol);
+
+	if (!(node->get_parameters_list() == nullptr))
+		node->get_parameters_list()->accept(*this);
+
+	if (!(node->get_body() == nullptr))
+		node->get_body()->accept(*this);
+
+	pop_scope();
+}
+
+void TypeBinder::visit_function_declaration(const FunctionDeclarationSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	MethodSymbol* symbol = lookup_symbol<MethodSymbol>(node);
+	if (symbol == nullptr)
+		throw std::runtime_error("method symbol not found");
+
+	push_scope(symbol);
+
+	for (TypeParameterSymbol* const& typeParameter : symbol->get_type_parameters())
+		get_current_scope()->declare_symbol(typeParameter);
+
+	bind_where_clauses(node->get_where_clauses(), symbol->get_type_parameters());
+
+	if (!(node->get_return_type() == nullptr))
+		symbol->set_return_type(resolve_type(node->get_return_type()));
+
+	if (!(node->get_parameters_list() == nullptr))
+		node->get_parameters_list()->accept(*this);
+
+	if (!(node->get_body() == nullptr))
+		node->get_body()->accept(*this);
+
+	pop_scope();
+}
+
+void TypeBinder::visit_operator_declaration(const OperatorDeclarationSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	OperatorSymbol* symbol = lookup_symbol<OperatorSymbol>(node);
+	if (symbol == nullptr)
+		throw std::runtime_error("operator symbol not found");
+
+	push_scope(symbol);
+
+	if (!(node->get_return_type() == nullptr))
+		symbol->set_return_type(resolve_type(node->get_return_type()));
+
+	if (!(node->get_parameters_list() == nullptr))
+		node->get_parameters_list()->accept(*this);
+
+	if (!(node->get_body() == nullptr))
+		node->get_body()->accept(*this);
+
+	if (symbol->get_operator_token() == TokenType::AsOperator)
+	{
+		if (symbol->get_linking() != LINK_STATIC)
+			get_diagnostics().report_error(node->get_location(), L"Conversion operator 'as' must be static");
+
+		if (symbol->get_parameters().size() != 1)
+			get_diagnostics().report_error(node->get_location(), L"Conversion operator 'as' must take exactly one parameter");
+	}
+
+	pop_scope();
+}
+
+void TypeBinder::visit_field_declaration(const FieldDeclarationSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	FieldSymbol* symbol = lookup_symbol<FieldSymbol>(node);
+	if (symbol == nullptr)
+		throw std::runtime_error("field symbol not found");
+
+	if (!(node->get_type() == nullptr))
+		symbol->set_return_type(resolve_type(node->get_type()));
+
+	bind_expression(node->get_expression());
+}
+
+void TypeBinder::visit_property_declaration(const PropertyDeclarationSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	PropertySymbol* symbol = lookup_symbol<PropertySymbol>(node);
+	if (symbol == nullptr)
+		throw std::runtime_error("property symbol not found");
+
+	if ((node->get_type() == nullptr))
+		return;
+
+	push_scope(symbol);
+
+	StructSymbol* propertyType = resolve_type(node->get_type());
+	symbol->set_return_type(propertyType);
+
+	FieldSymbol* backingField = symbol->get_backing_field();
+	if (backingField != nullptr)
+		backingField->set_return_type(propertyType);
+
+	AccessorSymbol* getter = symbol->get_getter();
+	if (getter != nullptr)
+		getter->set_return_type(propertyType);
+
+	AccessorSymbol* setter = symbol->get_setter();
+	if (setter != nullptr && !setter->get_parameters().empty())
+		setter->get_parameters()[0]->set_type(propertyType);
+
+	bind_expression(node->get_expression());
+
+	if (!(node->get_setter() == nullptr))
+		visit_accessor_declaration(node->get_setter());
+
+	if (!(node->get_getter() == nullptr))
+		visit_accessor_declaration(node->get_getter());
+
+	pop_scope();
+}
+
+void TypeBinder::visit_indexator_declaration(const IndexatorDeclarationSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	IndexatorSymbol* symbol = lookup_symbol<IndexatorSymbol>(node);
+	if (symbol == nullptr)
+		throw std::runtime_error("indexator symbol not found");
+
+	push_scope(symbol);
+
+	if (!(node->get_type() == nullptr))
+	{
+		StructSymbol* propertyType = resolve_type(node->get_type());
+		symbol->set_return_type(propertyType);
+
+		AccessorSymbol* getter = symbol->get_getter();
+		if (getter != nullptr)
+			getter->set_return_type(propertyType);
+	}
+
+	if (!(node->get_parameters_list() == nullptr))
+		node->get_parameters_list()->accept(*this);
+
+	if (!(node->get_setter() == nullptr))
+		visit_accessor_declaration(node->get_setter());
+
+	if (!(node->get_getter() == nullptr))
+		visit_accessor_declaration(node->get_getter());
+
+	pop_scope();
+}
+
+void TypeBinder::visit_accessor_declaration(const AccessorDeclarationSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	AccessorSymbol* symbol = lookup_symbol<AccessorSymbol>(node);
+	if (symbol == nullptr)
+		throw std::runtime_error("accessor symbol not found");
+
+	const SyntaxNode* parentNode = node->get_parent();
+
+	if (parentNode->get_kind() == SyntaxKind::IndexatorDeclaration)
+	{
+		// index parameters join each accessor's own parameter list, followed
+		// by the implicit setter 'value' parameter
+		IndexatorSymbol* indexator = lookup_symbol<IndexatorSymbol>(parentNode);
+		if (indexator != nullptr)
+		{
+			for (ParameterSymbol* const& indexParameter : indexator->get_parameters())
+				symbol->on_symbol_declared(indexParameter);
+
+			if (node->get_keyword().get_type() == TokenType::SetKeyword)
+			{
+				ParameterSymbol* value = m_factory.create_parameter(L"value", symbol, indexator->get_return_type());
+				symbol->on_symbol_declared(value);
+			}
+		}
+	}
+	else
+	{
+		PropertySymbol* property = lookup_symbol<PropertySymbol>(parentNode);
+		if (property != nullptr && node->get_keyword().get_type() == TokenType::GetKeyword)
+			symbol->set_return_type(property->get_return_type());
+	}
+
+	if (node->get_body() != nullptr)
+	{
+		push_scope(symbol);
+		node->get_body()->accept(*this);
+		pop_scope();
+	}
+}
+
+void TypeBinder::visit_variable_statement(const VariableStatementSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	VariableSymbol* symbol = lookup_symbol<VariableSymbol>(node);
+	if (symbol == nullptr)
+		throw std::runtime_error("variable symbol not found");
+
+	if (!(node->get_type() == nullptr))
+		symbol->set_type(resolve_type(node->get_type()));
+
+	bind_expression(node->get_expression());
+}
+
+void TypeBinder::visit_try_statement(const TryStatementSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	if (node->get_try_block() != nullptr)
+		node->get_try_block()->accept(*this);
+
+	for (CatchClauseSyntax* const& clause : node->get_catch_clauses())
+	{
+		StructSymbol* exceptionType = nullptr;
+		if (clause->get_exception_type() != nullptr)
+			exceptionType = resolve_type(clause->get_exception_type());
+
+		if (exceptionType != nullptr)
+		{
+			StructSymbol* throwable = static_cast<StructSymbol*>(get_symbol_table().get_standard_type(StandardTypes::IThrowable));
+			if (!get_model().is_assignable_to(throwable, exceptionType))
+				get_diagnostics().report_error(clause->get_exception_type()->get_location(), L"Catch type must implement IThrowable");
+		}
+
+		VariableSymbol* catchVariable = lookup_symbol<VariableSymbol>(clause);
+		if (catchVariable != nullptr)
+			catchVariable->set_type(exceptionType);
+
+		if (!(clause->get_body() == nullptr))
+			clause->get_body()->accept(*this);
+	}
+}
+
+void TypeBinder::visit_lambda_expression(const LambdaExpressionSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	if ((node->get_parameters() == nullptr))
+		return;
+
+	for (ParameterSyntax* const& parameter : node->get_parameters()->get_parameters())
+	{
+		ParameterSymbol* symbol = lookup_symbol<ParameterSymbol>(parameter);
+		if (symbol == nullptr)
+			continue;
+
+		if (!(parameter->get_type() == nullptr))
+			symbol->set_type(resolve_type(parameter->get_type()));
+	}
+
+	// the body belongs to the expression binder for values, but type syntaxes
+	// inside it (and signatures of nested lambdas) are bound here
+	MethodSymbol* anonymousMethod = lookup_symbol<MethodSymbol>(node->get_parameters());
+	if (anonymousMethod == nullptr)
+		return;
+
+	push_scope(anonymousMethod);
+
+	for (ParameterSymbol* const& parameter : anonymousMethod->get_parameters())
+		get_current_scope()->declare_symbol(parameter);
+
+	if (!(node->get_body() == nullptr))
+		node->get_body()->accept(*this);
+
+	pop_scope();
+}
+
+void TypeBinder::visit_object_creation_expression(const ObjectExpressionSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	if ((node->get_type() == nullptr))
+		return;
+
+	StructSymbol* createdType = resolve_type(node->get_type());
+
+	bind_expression(node->get_array_size());
+	bind_arguments(node->get_arguments());
+
+	get_symbol_table().bind_symbol<StructSymbol>(node, createdType);
+}
+
+void TypeBinder::visit_parameter(const ParameterSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	ParameterSymbol* symbol = lookup_symbol<ParameterSymbol>(node);
+	if (symbol == nullptr)
+		throw std::runtime_error("parameter symbol not found");
+
+	if (!(node->get_type() == nullptr))
+		symbol->set_type(resolve_type(node->get_type()));
+}
+
+void TypeBinder::visit_predefined_type(const PredefinedTypeSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	SymbolTable& table = get_symbol_table();
+	StructSymbol* symbol = nullptr;
+
+	switch (node->get_type_token().get_type())
+	{
+		case TokenType::BooleanKeyword: symbol = table.get_boolean_primitive(); break;
+		case TokenType::IntegerKeyword: symbol = table.get_integer_primitive(); break;
+		case TokenType::FloatKeyword: symbol = table.get_float_primitive(); break;
+		case TokenType::CharKeyword: symbol = table.get_char_primitive(); break;
+		case TokenType::ByteKeyword: symbol = table.get_byte_primitive(); break;
+		case TokenType::NativeIntegerKeyword: symbol = table.get_nint_primitive(); break;
+		case TokenType::StringKeyword: symbol = table.get_string_primitive(); break;
+		case TokenType::VoidKeyword: symbol = table.get_void_primitive(); break;
+
+		case TokenType::VarKeyword:
+		{
+			get_diagnostics().report_error(node->get_location(), L"Implicitly typed variables are not supported");
+			return;
+		}
+
+		default:
+		{
+			get_diagnostics().report_error(node->get_location(), L"Unknown primitive type");
+			return;
+		}
+	}
+
+	if (symbol == nullptr)
+	{
+		get_diagnostics().report_error(node->get_location(), L"Primitive type wasn't resolved");
+		return;
+	}
+
+	get_symbol_table().bind_symbol<StructSymbol>(node, symbol);
+}
+
+void TypeBinder::visit_identifier_name_type(const IdentifierNameTypeSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	const std::wstring_view name = node->get_identifier().get_lexeme();
+
+	if ((name == L"Self") || (name == L"self"))
+	{
+		StructSymbol* ownerType = get_owner_type();
+		if ((ownerType == nullptr) || ownerType->get_kind() != SyntaxKind::StructDeclaration)
+		{
+			get_diagnostics().report_error(node->get_location(), gmt::wconcat(L"'", gmt::wstring(name), L"' can only be used inside a struct declaration"));
+			return;
+		}
+
+		if (ownerType->type_parameters.empty())
+		{
+			get_symbol_table().bind_symbol<StructSymbol>(node, ownerType);
+			return;
+		}
+
+		gmt::inline_vector<StructSymbol*, 4> arguments;
+		for (TypeParameterSymbol* typeParameter : ownerType->type_parameters)
+			arguments.push_back(typeParameter);
+
+		GenericTypeSymbol* selfType = get_symbol_table().find_or_create_generic_type(ownerType, arguments.get_vector());
+		get_symbol_table().bind_symbol<StructSymbol>(node, selfType);
+		return;
+	}
+
+	SyntaxSymbol* symbol = get_current_scope()->lookup(name);
+
+	// types declared in the global namespace are always visible, like C#'s
+	// global:: scope; locals and imports shadow them by resolving first
+	if (symbol == nullptr)
+	{
+		for (SyntaxSymbol* member : get_symbol_table().get_root_namespace()->members)
+		{
+			if (member != nullptr && member->is_type() && member->get_name() == name)
+			{
+				symbol = member;
+				break;
+			}
+		}
+	}
+
+	if (symbol == nullptr)
+	{
+		if (is_ambiguous_name(name))
+		{
+			get_diagnostics().report_error(node->get_location(), L"Ambiguous reference: '" + gmt::wstring(name) + L"' is defined in multiple imported namespaces");
+			return;
+		}
+
+		get_diagnostics().report_error(node->get_location(), L"Symbol wasn't found in current scope");
+		return;
+	}
+
+	if (symbol->get_kind() == SyntaxKind::TypeParameter)
+	{
+		TypeParameterSymbol* typeParameter = static_cast<TypeParameterSymbol*>(symbol);
+		get_symbol_table().bind_symbol<StructSymbol>(node, typeParameter);
+
+		if (!is_symbol_accessible(typeParameter, get_symbol_table().lookup_node(typeParameter), node))
+			get_diagnostics().report_error(node->get_location(), L"Symbol inaccessible");
+
+		return;
+	}
+
+	if (!symbol->is_type())
+	{
+		get_diagnostics().report_error(node->get_location(), L"Symbol is not a type");
+		return;
+	}
+
+	StructSymbol* typeSymbol = static_cast<StructSymbol*>(symbol);
+	get_symbol_table().bind_symbol<StructSymbol>(node, typeSymbol);
+
+	if (!is_symbol_accessible(typeSymbol, get_symbol_table().lookup_node(typeSymbol), node))
+		get_diagnostics().report_error(node->get_location(), L"Symbol inaccessible");
+}
+
+NamespaceSymbol* TypeBinder::resolve_namespace_type(const TypeSyntax* type)
 {
 	if (type == nullptr)
 		return nullptr;
 
-	if (type->Kind == SyntaxKind::IdentifierNameType)
+	if (type->get_kind() == SyntaxKind::IdentifierNameType)
 	{
-		IdentifierNameTypeSyntax* id = static_cast<IdentifierNameTypeSyntax*>(type);
-		SyntaxSymbol* symbol = CurrentScope()->Lookup(id->Identifier.Word).value_or(nullptr);
-		if (symbol != nullptr && symbol->Kind == SyntaxKind::NamespaceDeclaration)
-			return static_cast<NamespaceSymbol*>(symbol)->Node;
-
-		NamespaceNode* childNs = Namespaces->Root->Lookup(id->Identifier.Word);
-		if (childNs != nullptr && !childNs->Owners.empty() && childNs->Owners[0]->Kind == SyntaxKind::NamespaceDeclaration)
-			return childNs;
-
-		return nullptr;
+		const IdentifierNameTypeSyntax* identifier = gmt::as<IdentifierNameTypeSyntax>(type);
+		return get_symbol_table().get_root_namespace()->lookup(identifier->get_identifier().get_lexeme());
 	}
 
-	if (type->Kind == SyntaxKind::QualifiedNameType)
+	if (type->get_kind() == SyntaxKind::QualifiedNameType)
 	{
-		QualifiedNameTypeSyntax* qualified = static_cast<QualifiedNameTypeSyntax*>(type);
-		NamespaceNode* parentNs = ResolveNamespaceType(qualified->Left.get());
-		if (parentNs == nullptr)
+		const QualifiedNameTypeSyntax* qualified = gmt::as<QualifiedNameTypeSyntax>(type);
+		NamespaceSymbol* parentNamespace = resolve_namespace_type(qualified->get_left());
+		if (parentNamespace == nullptr)
 			return nullptr;
 
-		NamespaceNode* childNs = parentNs->Lookup(qualified->Identifier.Word);
-		if (childNs != nullptr && !childNs->Owners.empty() && childNs->Owners[0]->Kind == SyntaxKind::NamespaceDeclaration)
-			return childNs;
-
-		return nullptr;
+		return parentNamespace->lookup(qualified->get_identifier().get_lexeme());
 	}
 
 	return nullptr;
 }
 
-void TypeBinder::VisitQualifiedNameType(QualifiedNameTypeSyntax* node)
+void TypeBinder::visit_qualified_name_type(const QualifiedNameTypeSyntax* node)
 {
 	if (node == nullptr)
 		return;
 
-	NamespaceNode* nsNode = ResolveNamespaceType(node->Left.get());
-	if (nsNode == nullptr)
+	NamespaceSymbol* namespaceSymbol = resolve_namespace_type(node->get_left());
+	if (namespaceSymbol == nullptr)
 	{
-		Diagnostics.ReportError(node->Identifier, L"Left side of qualified type name must be a namespace");
+		get_diagnostics().report_error(node->get_location(), L"Left side of qualified type name must be a namespace");
 		return;
 	}
 
-	std::unordered_set<SyntaxSymbol*> memberSet;
-	for (SyntaxSymbol* member : nsNode->Members)
+	for (SyntaxSymbol* const& member : namespaceSymbol->members)
 	{
-		if (member != nullptr)
-			memberSet.insert(member);
-	}
-
-	for (SyntaxSymbol* member : memberSet)
-	{
-		if (member == nullptr || member->Name != node->Identifier.Word)
+		if ((member == nullptr) || member->get_name() != node->get_identifier().get_lexeme())
 			continue;
 
-		if (!member->IsType())
+		if (!member->is_type())
 			continue;
 
-		node->Symbol = static_cast<TypeSymbol*>(member);
+		get_symbol_table().bind_symbol<StructSymbol>(node, static_cast<StructSymbol*>(member));
 		return;
 	}
 
-	Diagnostics.ReportError(node->Identifier, L"Type '" + node->Identifier.Word + L"' not found in namespace");
+	StructSymbol* ownerType = resolve_type(node->get_left());
+	if (ownerType != nullptr)
+	{
+		for (OperatorSymbol* op : ownerType->operators)
+		{
+			if (op == nullptr || op->get_operator_token() != TokenType::Delimeter)
+				continue;
+
+			if (ownerType == get_owner_type())
+			{
+				get_diagnostics().report_error(node->get_location(), L"Type members cannot invoke their own access operator ('.')");
+				return;
+			}
+
+			get_symbol_table().bind_symbol<OperatorSymbol>(node, op);
+			get_model().set_expression_type(node, op->get_return_type());
+			return;
+		}
+	}
+
+	get_diagnostics().report_error(node->get_location(), L"Type '" + gmt::wstring(node->get_identifier().get_lexeme()) + L"' not found in namespace");
+}
+
+void TypeBinder::visit_array_type(const ArrayTypeSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	StructSymbol* underlaying = resolve_type(node->get_underlaying_type());
+	if (underlaying == nullptr)
+		return;
+
+	// the registry makes every reoccurring 'int[]' share one symbol
+	m_factory.create_array_type(node, underlaying);
+}
+
+void TypeBinder::visit_nullable_type(const NullableTypeSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	StructSymbol* underlaying = resolve_type(node->get_underlaying_type());
+	if (underlaying == nullptr)
+		return;
+
+	if (underlaying->get_kind() == SyntaxKind::NullableType)
+		get_diagnostics().report_error(node->get_question_token().get_location(), L"Nullability cannot be nested");
+
+	if (underlaying == get_symbol_table().get_void_primitive())
+		get_diagnostics().report_error(node->get_question_token().get_location(), L"Nullable of 'void' is not a valid type");
+
+	m_factory.create_nullable_type(node, underlaying);
+}
+
+void TypeBinder::visit_default_expression(const DefaultExpressionSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	if (node->get_type() != nullptr)
+		resolve_type(node->get_type());
+}
+
+void TypeBinder::visit_generic_type(const GenericTypeSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	StructSymbol* underlaying = resolve_type(node->get_underlaying_type());
+	if (underlaying == nullptr)
+		return;
+
+	if ((node->get_type_arguments() == nullptr) || node->get_type_arguments()->get_types().empty())
+	{
+		get_diagnostics().report_error(node->get_location(), L"Generic type requires type arguments");
+		return;
+	}
+
+	const auto argumentNodes = node->get_type_arguments()->get_types();
+	const std::size_t argumentCount = argumentNodes.size();
+
+	// the same name can name both 'Task' and 'Task<T>'; prefer the declaration
+	// whose arity matches the use
+	if (underlaying->type_parameters.size() != argumentCount)
+	{
+		StructSymbol* alternative = find_type_with_arity(get_symbol_table(), underlaying, argumentCount);
+		if (alternative != nullptr)
+		{
+			underlaying = alternative;
+			if (!(node->get_underlaying_type() == nullptr))
+				get_symbol_table().bind_symbol(node->get_underlaying_type(), alternative);
+		}
+	}
+
+	const std::size_t parameterCount = underlaying->type_parameters.size();
+
+	if (argumentCount != parameterCount)
+	{
+		get_diagnostics().report_error(node->get_location(), gmt::wstring(L"Type requires " + std::to_wstring(parameterCount) + L" type arguments, but got " + std::to_wstring(argumentCount)));
+		return;
+	}
+
+	gmt::inline_vector<StructSymbol*, 4> arguments;
+	arguments.get_vector().resize(argumentCount, nullptr);
+	for (std::size_t i = 0; i < argumentCount; ++i)
+		arguments.get_vector()[i] = resolve_type(argumentNodes[i]);
+
+	// Resolve fully before creation so the registry never sees partially substituted symbols.
+	// Refs are shared, so mutating one would corrupt every occurrence of the same shape.
+	GenericTypeSymbol* symbol = get_symbol_table().find_or_create_generic_type(underlaying, arguments.get_vector());
+	get_symbol_table().bind_symbol<StructSymbol>(node, symbol);
+
+	for (std::size_t i = 0; i < argumentCount; ++i)
+	{
+		StructSymbol* argument = arguments.get_vector()[i];
+		if (argument == nullptr)
+		{
+			get_diagnostics().report_error(node->get_location(), gmt::wstring(L"Type argument " + std::to_wstring(i + 1) + L" could not be resolved"));
+			continue;
+		}
+
+		TypeParameterSymbol* typeParameter = underlaying->type_parameters[i];
+		for (StructSymbol* const& constraint : typeParameter->get_constraints())
+		{
+			if (constraint == nullptr)
+				continue;
+
+			if (!get_model().type_satisfies_constraint(argument, constraint))
+			{
+				get_diagnostics().report_error(node->get_location(), L"Type argument '" + gmt::wstring(argument->get_name()) + L"' does not satisfy the constraint '" + gmt::wstring(constraint->get_name()) + L"' on type parameter '" + gmt::wstring(typeParameter->get_name()) + L"'");
+			}
+		}
+	}
+}
+
+void TypeBinder::visit_expression_statement(const ExpressionStatementSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	bind_expression(node->get_expression());
+}
+
+void TypeBinder::visit_return_statement(const ReturnStatementSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	bind_expression(node->get_expression());
+}
+
+void TypeBinder::visit_arrow_clause(const ArrowClauseSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	bind_expression(node->get_expression());
+}
+
+void TypeBinder::visit_throw_statement(const ThrowStatementSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	bind_expression(node->get_expression());
+}
+
+void TypeBinder::visit_defer_statement(const DeferStatementSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	bind_expression(node->get_expression());
+}
+
+void TypeBinder::visit_if_statement(const IfStatementSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	bind_expression(node->get_condition());
+
+	if (!(node->get_block() == nullptr))
+		node->get_block()->accept(*this);
+
+	if (!(node->get_next() == nullptr))
+		node->get_next()->accept(*this);
+}
+
+void TypeBinder::visit_unless_statement(const UnlessStatementSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	bind_expression(node->get_condition());
+
+	if (!(node->get_block() == nullptr))
+		node->get_block()->accept(*this);
+
+	if (!(node->get_next() == nullptr))
+		node->get_next()->accept(*this);
+}
+
+void TypeBinder::visit_else_statement(const ElseStatementSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	if (!(node->get_block() == nullptr))
+		node->get_block()->accept(*this);
+
+	if (!(node->get_next() == nullptr))
+		node->get_next()->accept(*this);
+}
+
+void TypeBinder::visit_while_statement(const WhileStatementSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	bind_expression(node->get_condition());
+
+	if (!(node->get_block() == nullptr))
+		node->get_block()->accept(*this);
+}
+
+void TypeBinder::visit_until_statement(const UntilStatementSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	bind_expression(node->get_condition());
+
+	if (!(node->get_block() == nullptr))
+		node->get_block()->accept(*this);
+}
+
+void TypeBinder::visit_for_in_statement(const ForInStatementSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	bind_expression(node->get_range_expression());
+
+	if (!(node->get_block() == nullptr))
+		node->get_block()->accept(*this);
+}
+
+void TypeBinder::visit_statements_block(const StatementsBlockSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	// mirrors the collector: each block is an anonymous scope, so bound names resolve to the nearest enclosing binding
+	push_scope(nullptr);
+
+	for (StatementSyntax* const& statement : node->get_statements())
+		statement->accept(*this);
+
+	pop_scope();
 }

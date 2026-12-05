@@ -1,0 +1,125 @@
+using stdio;
+
+// `drop` is a placement-aware finalizer. A value this frame owns is released when
+// its scope ends or when its slot is rebound; a value the heap owns is released
+// when the collector reclaims it; a value the caller receives is not released here.
+
+struct Res
+{
+    public static Dropped: int;
+    public static Live: int;
+    public Id: int;
+
+    public new(id: int)
+    {
+        this.Id = id;
+        Res.Live = Res.Live + 1;
+    }
+
+    public drop
+    {
+        Res.Dropped = Res.Dropped + 1;
+        Res.Live = Res.Live - 1;
+    }
+}
+
+struct Holder
+{
+    public Slot: Res?;
+}
+
+func Scope() -> void
+{
+    first: Res = new Res(1);
+    println(Res.Live);
+
+    // the previous value stops being owned here
+    first = new Res(2);
+    println(Res.Live);
+
+    second: Res = new Res(3);
+    println(Res.Live);
+    println(first.Id + second.Id);
+}
+
+// a returned value is the caller's, so this frame does not release it
+func Build(id: int) -> Res
+{
+    built: Res = new Res(id);
+    return built;
+}
+
+// a call whose result nobody names: the expression itself owns it, so the next one
+// built into the same slot releases the one before it
+func Make(id: int) -> Res
+{
+    made: Res = new Res(id);
+    return made;
+}
+
+func Temporaries() -> void
+{
+    live: int = Res.Live;
+    dropped: int = Res.Dropped;
+
+    i: int = 0;
+    while i < 400
+    {
+        Make(i);
+        i = i + 1;
+    }
+
+    println(Res.Live - live);
+    println(Res.Dropped - dropped);
+}
+
+// the loop variable borrows each element, so iterating releases nothing
+func Borrowed() -> void
+{
+    items: Res[] = new Res[3];
+    items[0] = new Res(10);
+    items[1] = new Res(20);
+    items[2] = new Res(30);
+
+    dropped: int = Res.Dropped;
+    total: int = 0;
+    for item in items
+    {
+        total = total + item.Id;
+    }
+
+    println(total);
+    println(Res.Dropped - dropped);
+}
+
+func Recycled() -> void
+{
+    holder: Holder = new Holder();
+    i: int = 0;
+    while i < 2000
+    {
+        holder.Slot = new Res(i);
+        i = i + 1;
+    }
+
+    // the field is the only owner, so the collector is what releases these
+    holder.Slot = null;
+    println(Res.Live >= 1);
+}
+
+func Main() -> void
+{
+    Scope();
+    println(Res.Live);
+    println(Res.Dropped);
+
+    kept: Res = Build(7);
+    println(kept.Id);
+    println(Res.Live);
+
+    Temporaries();
+    Borrowed();
+    Recycled();
+    println(Res.Dropped > 3);
+    println(Res.Live);
+}

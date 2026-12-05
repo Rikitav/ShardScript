@@ -1,1217 +1,852 @@
 #include <shard/semantic/SymbolBuilder.hpp>
 
-#include <shard/semantic/symbols/StructSymbol.hpp>
-#include <shard/semantic/symbols/EnumSymbol.hpp>
-#include <shard/parsing/SyntaxFacts.hpp>
+#include <shard/lexical/SyntaxFacts.hpp>
+
+#include <gmt/Containers.hpp>
+
+#include <optional>
+#include <stdexcept>
 
 using namespace shard;
+
+namespace
+{
+	void apply_pure_promise(MethodSymbol* symbol, bool value)
+	{
+		if (symbol == nullptr)
+			return;
+
+		MethodEffectSummary& summary = symbol->get_effect_summary();
+		summary.mayThrow = !value;
+		summary.mutatesInstance = !value;
+		summary.mutatesStatic = !value;
+		summary.mutatesArguments = !value;
+		summary.hasUnknownSideEffects = !value;
+		symbol->set_effects_computed(true);
+	}
+}
 
 // =========================================================================
 // NamespaceSymbol
 // =========================================================================
 
-SymbolBuilder<NamespaceSymbol>::SymbolBuilder(SymbolTable* table,
-    const std::wstring& name,
-    NamespaceSymbol* parent)
-    : SymbolBuilderBase(table)
+SymbolBuilder<NamespaceSymbol>::SymbolBuilder(SymbolTable& table, std::wstring_view name, NamespaceSymbol* parent)
+	: SymbolBuilderBase(table)
 {
-    Symbol = Factory.Namespace(name);
-    Symbol->Accesibility = SymbolAccesibility::Public;
-    Symbol->Parent = parent;
-    Symbol->FullName = parent
-        ? parent->FullName + L"." + name
-        : name;
+	NamespaceSymbol* anchor = parent;
+	if (anchor == nullptr)
+		anchor = table.get_root_namespace();
 
-    NamespaceNode* parentNode = parent == nullptr ? SymbolTable::Global::Namespace->Node : parent->Node;
-    Symbol->Node = parentNode->LookupOrCreate(name, Symbol);
+	m_symbol = anchor->lookup_or_create(name, table);
 }
 
-SymbolBuilder<NamespaceSymbol>::SymbolBuilder(CompilationContext& ctx,
-    const std::wstring& name,
-    NamespaceSymbol* parent)
-    : SymbolBuilderBase(ctx.GetSemanticModel().Table.get())
-{
-    Symbol = Factory.Namespace(name);
-    Symbol->Accesibility = SymbolAccesibility::Public;
-    Symbol->Parent = parent;
-    Symbol->FullName = parent
-        ? parent->FullName + L"." + name
-        : name;
+SymbolBuilder<NamespaceSymbol>::SymbolBuilder(CompilationContext& context, std::wstring_view name, NamespaceSymbol* parent)
+	: SymbolBuilder(context.get_semantic_model().get_table(), name, parent) { }
 
-    //parentNode = SymbolTable::Global::Namespace->Node;
-    Symbol->Node = parent == nullptr
-        ? ctx.GetSemanticModel().Namespaces->Root->LookupOrCreate(name, Symbol)
-        : parent->Node->LookupOrCreate(name, Symbol);
+SymbolBuilder<MethodSymbol> SymbolBuilder<NamespaceSymbol>::add_method(std::wstring_view name, StructSymbol* returnType, SymbolLinking linking, SymbolAccesibility access)
+{
+	return SymbolBuilder<MethodSymbol>(*m_table, name, returnType, linking, access, m_symbol);
 }
 
-SymbolBuilder<MethodSymbol> SymbolBuilder<NamespaceSymbol>::AddMethod(
-    const std::wstring& name,
-    TypeSymbol* returnType,
-    SymbolLinking linking,
-    SymbolAccesibility access)
+SymbolBuilder<StructSymbol> SymbolBuilder<NamespaceSymbol>::add_struct(std::wstring_view name, SymbolLinking linking, SymbolAccesibility access)
 {
-    SymbolBuilder<MethodSymbol> builder(Table, name, returnType, linking, access, Symbol);
-    return builder;
+	SymbolBuilder<StructSymbol> builder(*m_table, name, m_symbol);
+	builder.get()->set_linking(linking);
+	builder.get()->set_accesibility(access);
+	return builder;
 }
 
-SymbolBuilder<ClassSymbol> SymbolBuilder<NamespaceSymbol>::AddClass(
-    const std::wstring& name,
-    SymbolLinking linking,
-    SymbolAccesibility access)
+SymbolBuilder<InterfaceSymbol> SymbolBuilder<NamespaceSymbol>::add_interface(std::wstring_view name, SymbolAccesibility access)
 {
-    SymbolBuilder<ClassSymbol> builder(Table, name, Symbol);
-    builder.Get()->Accesibility = access;
-    builder.Get()->Linking = linking;
-    return builder;
+	SymbolBuilder<InterfaceSymbol> builder(*m_table, name, m_symbol);
+	builder.get()->set_accesibility(access);
+	return builder;
 }
 
-SymbolBuilder<StructSymbol> SymbolBuilder<NamespaceSymbol>::AddStruct(
-    const std::wstring& name,
-    SymbolLinking linking,
-    SymbolAccesibility access)
+SymbolBuilder<EnumSymbol> SymbolBuilder<NamespaceSymbol>::add_enum(std::wstring_view name, bool isFlags, SymbolAccesibility access)
 {
-    SymbolBuilder<StructSymbol> builder(Table, name, Symbol);
-    builder.Get()->Accesibility = access;
-    builder.Get()->Linking = linking;
-    return builder;
+	SymbolBuilder<EnumSymbol> builder(*m_table, name, isFlags, m_symbol);
+	builder.get()->set_accesibility(access);
+	return builder;
 }
 
-SymbolBuilder<EnumSymbol> SymbolBuilder<NamespaceSymbol>::AddEnum(
-    const std::wstring& name,
-    bool isFlags,
-    SymbolAccesibility access)
+SymbolBuilder<DelegateTypeSymbol> SymbolBuilder<NamespaceSymbol>::add_delegate(std::wstring_view name, StructSymbol* returnType, SymbolAccesibility access)
 {
-    SymbolBuilder<EnumSymbol> builder(Table, name, isFlags, Symbol);
-    builder.Get()->Accesibility = access;
-    return builder;
+	SymbolBuilder<DelegateTypeSymbol> builder(*m_table, name, returnType, m_symbol);
+	builder.get()->set_accesibility(access);
+	return builder;
 }
 
-SymbolBuilder<InterfaceSymbol> SymbolBuilder<NamespaceSymbol>::AddInterface(
-    const std::wstring& name,
-    SymbolAccesibility access)
+SymbolBuilder<NamespaceSymbol> SymbolBuilder<NamespaceSymbol>::add_namespace(std::wstring_view name)
 {
-    SymbolBuilder<InterfaceSymbol> builder(Table, name, Symbol);
-    builder.Get()->Accesibility = access;
-    return builder;
-}
-
-SymbolBuilder<NamespaceSymbol> SymbolBuilder<NamespaceSymbol>::AddNamespace(
-    const std::wstring& name)
-{
-    SymbolBuilder<NamespaceSymbol> builder(Table, name, Symbol);
-    return builder;
-}
-
-// =========================================================================
-// TypeParameterSymbol
-// =========================================================================
-
-SymbolBuilder<TypeParameterSymbol>::SymbolBuilder(SymbolTable* table,
-    const std::wstring& name,
-    SyntaxSymbol* parent)
-    : SymbolBuilderBase(table)
-{
-    Symbol = Factory.TypeParameter(name, static_cast<MethodSymbol*>(nullptr));
-    Symbol->Parent = parent;
-
-    if (parent != nullptr)
-    {
-        Symbol->FullName = parent->FullName + L"." + name;
-        parent->OnSymbolDeclared(Symbol);
-    }
-    else
-    {
-        Symbol->FullName = name;
-    }
-}
-
-SymbolBuilder<TypeParameterSymbol>::SymbolBuilder(CompilationContext& ctx,
-    const std::wstring& name,
-    SyntaxSymbol* parent)
-    : SymbolBuilder(ctx.GetSemanticModel().Table.get(), name, parent) { }
-
-SymbolBuilder<TypeParameterSymbol>& SymbolBuilder<TypeParameterSymbol>::AddConstraint(TypeSymbol* constraint)
-{
-    if (Symbol != nullptr && constraint != nullptr)
-        Symbol->Constraints.push_back(constraint);
-
-    return *this;
-}
-
-// =========================================================================
-// ClassSymbol
-// =========================================================================
-
-SymbolBuilder<ClassSymbol>::SymbolBuilder(
-    CompilationContext& ctx,
-    ClassSymbol* symbol)
-    : SymbolBuilderBase(ctx)
-{
-    Symbol = symbol;
-}
-
-SymbolBuilder<ClassSymbol>::SymbolBuilder(SymbolTable* table,
-    const std::wstring& name,
-    SyntaxSymbol* parent)
-    : SymbolBuilderBase(table)
-{
-    Symbol = Factory.Class(name);
-    Symbol->Accesibility = SymbolAccesibility::Public;
-    Symbol->Inlining = TypeInlining::ByReference;
-    Symbol->Parent = parent;
-
-    if (parent != nullptr)
-    {
-        Symbol->FullName = parent->FullName + L"." + name;
-        parent->OnSymbolDeclared(Symbol);
-    }
-    else
-    {
-        Symbol->FullName = name;
-    }
-}
-
-SymbolBuilder<ClassSymbol>::SymbolBuilder(SymbolTable* table,
-    ClassSymbol* symbol)
-    : SymbolBuilderBase(table)
-{
-    Symbol = symbol;
-}
-
-SymbolBuilder<ClassSymbol>::SymbolBuilder(CompilationContext& ctx,
-    const std::wstring& name,
-    SyntaxSymbol* parent)
-    : SymbolBuilder(ctx.GetSemanticModel().Table.get(), name, parent)
-{
-}
-
-SymbolBuilder<ConstructorSymbol> SymbolBuilder<ClassSymbol>::AddInit(
-    SymbolAccesibility access)
-{
-    SymbolBuilder<ConstructorSymbol> builder(Table, access, Symbol);
-    return builder;
-}
-
-SymbolBuilder<MethodSymbol> SymbolBuilder<ClassSymbol>::AddMethod(
-    const std::wstring& name,
-    TypeSymbol* returnType,
-    SymbolLinking linking,
-    SymbolAccesibility access)
-{
-    SymbolBuilder<MethodSymbol> builder(Table, name, returnType, linking, access, Symbol);
-    return builder;
-}
-
-SymbolBuilder<FieldSymbol> SymbolBuilder<ClassSymbol>::AddField(
-    const std::wstring& name,
-    TypeSymbol* type,
-    SymbolLinking linking,
-    SymbolAccesibility access)
-{
-    SymbolBuilder<FieldSymbol> builder(Table, name, type, linking, access, Symbol);
-    return builder;
-}
-
-SymbolBuilder<PropertySymbol> SymbolBuilder<ClassSymbol>::AddProperty(
-    const std::wstring& name,
-    TypeSymbol* type,
-    SymbolLinking linking,
-    SymbolAccesibility access)
-{
-    SymbolBuilder<PropertySymbol> builder(Table, name, type, linking, access, Symbol);
-    return builder;
-}
-
-SymbolBuilder<IndexatorSymbol> SymbolBuilder<ClassSymbol>::AddIndexer(
-    TypeSymbol* type,
-    SymbolLinking linking,
-    SymbolAccesibility access)
-{
-    SymbolBuilder<IndexatorSymbol> builder(Table, L"indexer", type, linking, access, Symbol);
-    return builder;
-}
-
-SymbolBuilder<TypeParameterSymbol> SymbolBuilder<ClassSymbol>::AddTypeParameter(const std::wstring& name)
-{
-    SymbolBuilder<TypeParameterSymbol> builder(Table, name, Symbol);
-    return builder;
-}
-
-SymbolBuilder<OperatorSymbol> SymbolBuilder<ClassSymbol>::AddOperator(
-    TokenType opToken,
-    TypeSymbol* returnType,
-    SymbolLinking linking,
-    SymbolAccesibility access)
-{
-    SymbolBuilder<OperatorSymbol> builder(Table, opToken, returnType, linking, access, Symbol);
-    return builder;
-}
-
-SymbolBuilder<OperatorSymbol> SymbolBuilder<ClassSymbol>::AddCastOperator(
-    TypeSymbol* targetType,
-    SymbolLinking linking,
-    SymbolAccesibility access)
-{
-    SymbolBuilder<OperatorSymbol> builder(Table, TokenType::AsOperator, targetType, linking, access, Symbol);
-    return builder;
-}
-
-SymbolBuilder<ClassSymbol>& SymbolBuilder<ClassSymbol>::Implements(
-    InterfaceSymbol* interface)
-{
-    Symbol->Interfaces.push_back(interface);
-    return *this;
-}
-
-SymbolBuilder<ClassSymbol>& SymbolBuilder<ClassSymbol>::Implements(
-    GenericTypeSymbol* interface)
-{
-    Symbol->Interfaces.push_back(interface);
-    return *this;
-}
-
-SymbolBuilder<ClassSymbol>& SymbolBuilder<ClassSymbol>::DeclareGlobal()
-{
-    SymbolTable::Global::Scope->DeclareSymbol(Symbol);
-    return *this;
-}
-
-SymbolBuilder<ClassSymbol>& SymbolBuilder<ClassSymbol>::SetFullName(const std::wstring& fullName)
-{
-    Symbol->FullName = fullName;
-    return *this;
+	return SymbolBuilder<NamespaceSymbol>(*m_table, name, m_symbol);
 }
 
 // =========================================================================
 // StructSymbol
 // =========================================================================
 
-SymbolBuilder<StructSymbol>::SymbolBuilder(CompilationContext& ctx,
-    StructSymbol* symbol)
-    : SymbolBuilderBase(ctx.GetSemanticModel().Table.get())
+SymbolBuilder<StructSymbol>::SymbolBuilder(SymbolTable& table, StructSymbol* symbol)
+	: SymbolBuilderBase(table)
 {
-    Symbol = symbol;
+	m_symbol = symbol;
 }
 
-SymbolBuilder<StructSymbol>::SymbolBuilder(SymbolTable* table,
-    const std::wstring& name,
-    SyntaxSymbol* parent)
-    : SymbolBuilderBase(table)
-{
-    Symbol = Factory.Struct(name);
-    Symbol->Accesibility = SymbolAccesibility::Public;
-    Symbol->Inlining = TypeInlining::ByReference;
-    Symbol->Parent = parent;
-
-    if (parent != nullptr)
-    {
-        Symbol->FullName = parent->FullName + L"." + name;
-        parent->OnSymbolDeclared(Symbol);
-    }
-    else
-    {
-        Symbol->FullName = name;
-    }
-}
-
-SymbolBuilder<StructSymbol>::SymbolBuilder(CompilationContext& ctx,
-    const std::wstring& name,
-    SyntaxSymbol* parent)
-    : SymbolBuilder(ctx.GetSemanticModel().Table.get(), name, parent)
-{
-    Symbol = Factory.Struct(name);
-    Symbol->Accesibility = SymbolAccesibility::Public;
-    Symbol->Inlining = TypeInlining::ByReference;
-    Symbol->Parent = parent;
-
-    if (parent != nullptr)
-    {
-        Symbol->FullName = parent->FullName + L"." + name;
-        parent->OnSymbolDeclared(Symbol);
-    }
-    else
-    {
-        Symbol->FullName = name;
-    }
-}
-
-SymbolBuilder<StructSymbol>::SymbolBuilder(SymbolTable* table,
-    StructSymbol* symbol)
-    : SymbolBuilderBase(table)
-{
-    Symbol = symbol;
-}
-
-SymbolBuilder<ConstructorSymbol> SymbolBuilder<StructSymbol>::AddInit(
-    SymbolAccesibility access)
-{
-    SymbolBuilder<ConstructorSymbol> builder(Table, access, Symbol);
-    return builder;
-}
-
-SymbolBuilder<MethodSymbol> SymbolBuilder<StructSymbol>::AddMethod(
-    const std::wstring& name,
-    TypeSymbol* returnType,
-    SymbolLinking linking,
-    SymbolAccesibility access)
-{
-    SymbolBuilder<MethodSymbol> builder(Table, name, returnType, linking, access, Symbol);
-    return builder;
-}
-
-SymbolBuilder<FieldSymbol> SymbolBuilder<StructSymbol>::AddField(
-    const std::wstring& name,
-    TypeSymbol* type,
-    SymbolLinking linking,
-    SymbolAccesibility access)
-{
-    SymbolBuilder<FieldSymbol> builder(Table, name, type, linking, access, Symbol);
-    return builder;
-}
-
-SymbolBuilder<PropertySymbol> SymbolBuilder<StructSymbol>::AddProperty(
-    const std::wstring& name,
-    TypeSymbol* type,
-    SymbolLinking linking,
-    SymbolAccesibility access)
-{
-    SymbolBuilder<PropertySymbol> builder(Table, name, type, linking, access, Symbol);
-    return builder;
-}
-
-SymbolBuilder<IndexatorSymbol> SymbolBuilder<StructSymbol>::AddIndexer(
-    TypeSymbol* type,
-    SymbolLinking linking,
-    SymbolAccesibility access)
-{
-    SymbolBuilder<IndexatorSymbol> builder(Table, L"indexer", type, linking, access, Symbol);
-    return builder;
-}
-
-SymbolBuilder<TypeParameterSymbol> SymbolBuilder<StructSymbol>::AddTypeParameter(const std::wstring& name)
-{
-    SymbolBuilder<TypeParameterSymbol> builder(Table, name, Symbol);
-    return builder;
-}
-
-SymbolBuilder<OperatorSymbol> SymbolBuilder<StructSymbol>::AddOperator(
-    TokenType opToken,
-    TypeSymbol* returnType,
-    SymbolLinking linking,
-    SymbolAccesibility access)
-{
-    SymbolBuilder<OperatorSymbol> builder(Table, opToken, returnType, linking, access, Symbol);
-    return builder;
-}
-
-SymbolBuilder<OperatorSymbol> SymbolBuilder<StructSymbol>::AddCastOperator(
-    TypeSymbol* targetType,
-    SymbolLinking linking,
-    SymbolAccesibility access)
-{
-    SymbolBuilder<OperatorSymbol> builder(Table, TokenType::AsOperator, targetType, linking, access, Symbol);
-    return builder;
-}
-
-SymbolBuilder<StructSymbol>& SymbolBuilder<StructSymbol>::Implements(
-    InterfaceSymbol* interface)
-{
-    Symbol->Interfaces.push_back(interface);
-    return *this;
-}
-
-SymbolBuilder<StructSymbol>& SymbolBuilder<StructSymbol>::Implements(
-    GenericTypeSymbol* interface)
-{
-    Symbol->Interfaces.push_back(interface);
-    return *this;
-}
-
-SymbolBuilder<StructSymbol>& SymbolBuilder<StructSymbol>::DeclareGlobal()
-{
-    SymbolTable::Global::Scope->DeclareSymbol(Symbol);
-    return *this;
-}
-
-SymbolBuilder<StructSymbol>& SymbolBuilder<StructSymbol>::SetFullName(const std::wstring& fullName)
-{
-    Symbol->FullName = fullName;
-    return *this;
-}
-
-// =========================================================================
-// EnumSymbol
-// =========================================================================
-
-SymbolBuilder<EnumSymbol>::SymbolBuilder(SymbolTable* table,
-    const std::wstring& name,
-    bool isFlags,
-    SyntaxSymbol* parent)
-    : SymbolBuilderBase(table)
-{
-    Symbol = Factory.Enum(name, isFlags);
-    Symbol->Accesibility = SymbolAccesibility::Public;
-    Symbol->Parent = parent;
-
-    if (parent != nullptr)
-    {
-        Symbol->FullName = parent->FullName + L"." + name;
-        parent->OnSymbolDeclared(Symbol);
-    }
-    else
-    {
-        Symbol->FullName = name;
-    }
-}
-
-SymbolBuilder<EnumSymbol>::SymbolBuilder(CompilationContext& ctx,
-    const std::wstring& name,
-    bool isFlags,
-    SyntaxSymbol* parent)
-    : SymbolBuilder(ctx.GetSemanticModel().Table.get(), name, isFlags, parent)
-{
-}
-
-SymbolBuilder<EnumSymbol>& SymbolBuilder<EnumSymbol>::SetFlags(bool value)
-{
-    Symbol->IsFlags = value;
-    return *this;
-}
-
-SymbolBuilder<EnumSymbol>& SymbolBuilder<EnumSymbol>::AddValue(
-    const std::wstring& name,
-    std::int64_t value)
-{
-    FieldSymbol* field = Factory.EnumField(name, Symbol, value);
-    Symbol->OnSymbolDeclared(field);
-    return *this;
-}
-
-// =========================================================================
-// MethodSymbol
-// =========================================================================
-
-SymbolBuilder<MethodSymbol>::SymbolBuilder(SymbolTable* table,
-    MethodSymbol* symbol)
-    : SymbolBuilderBase(table)
-{
-    Symbol = symbol;
-}
-
-SymbolBuilder<MethodSymbol>::SymbolBuilder(SymbolTable* table,
-    const std::wstring& name,
-    TypeSymbol* returnType,
-    SymbolLinking linking,
-    SymbolAccesibility access,
-    SyntaxSymbol* parent)
-    : SymbolBuilderBase(table)
-{
-    Symbol = Factory.Method(name, returnType, linking);
-    Symbol->Accesibility = access;
-    Symbol->Parent = parent;
-
-    if (parent != nullptr)
-    {
-        Symbol->FullName = parent->FullName + L"." + name;
-        parent->OnSymbolDeclared(Symbol);
-    }
-    else
-    {
-        Symbol->FullName = name;
-    }
-}
-
-SymbolBuilder<MethodSymbol>::SymbolBuilder(CompilationContext& ctx,
-    const std::wstring& name,
-    TypeSymbol* returnType,
-    SymbolLinking linking,
-    SymbolAccesibility access,
-    SyntaxSymbol* parent)
-    : SymbolBuilder(ctx.GetSemanticModel().Table.get(), name, returnType, linking, access, parent)
-{
-}
-
-SymbolBuilder<MethodSymbol>& SymbolBuilder<MethodSymbol>::AddParameter(
-    const std::wstring& name,
-    TypeSymbol* type)
-{
-    ParameterSymbol* parameter = Factory.Parameter(name, type);
-    parameter->Parent = Symbol;
-    Symbol->Parameters.push_back(parameter);
-    return *this;
-}
-
-SymbolBuilder<MethodSymbol>& SymbolBuilder<MethodSymbol>::SetCallback(MethodSymbolDelegate callback)
-{
-    if (callback == nullptr)
-        throw std::invalid_argument("Method callback cannot be null");
-
-    Symbol->FunctionPointer = callback;
-    Symbol->HandleType = MethodHandleType::External;
-    return *this;
-}
-
-SymbolBuilder<MethodSymbol>& SymbolBuilder<MethodSymbol>::IsImplementationOf(MethodSymbol* abstractMethod)
-{
-    if (abstractMethod == nullptr)
-        return *this;
-
-    SyntaxSymbol* parent = Symbol->Parent;
-    if (parent == nullptr || !parent->IsType())
-        return *this;
-
-    TypeSymbol* parentType = static_cast<TypeSymbol*>(parent);
-    parentType->InterfaceMethodMap[abstractMethod] = Symbol;
-    return *this;
-}
-
-SymbolBuilder<TypeParameterSymbol> SymbolBuilder<MethodSymbol>::AddTypeParameter(const std::wstring& name)
-{
-    SymbolBuilder<TypeParameterSymbol> builder(Table, name, Symbol);
-
-    TypeParameterSymbol* typeParam = builder.Get();
-    if (typeParam != nullptr)
-    {
-        std::uint16_t index = static_cast<std::uint16_t>(Symbol->TypeParameters.size() - 1);
-        if (Symbol->Parent != nullptr && Symbol->Parent->IsType())
-            index += static_cast<std::uint16_t>(static_cast<TypeSymbol*>(Symbol->Parent)->TypeParameters.size());
-
-        typeParam->TypeArgumentIndex = index;
-    }
-
-    return builder;
-}
-
-SymbolBuilder<MethodSymbol>& SymbolBuilder<MethodSymbol>::DeclareGlobal()
-{
-    SymbolTable::Global::Scope->DeclareSymbol(Symbol);
-    return *this;
-}
-
-SymbolBuilder<MethodSymbol>& SymbolBuilder<MethodSymbol>::SetMayThrow(bool value)
-{
-    if (Symbol != nullptr)
-        Symbol->EffectSummary.MayThrow = value;
-    return *this;
-}
-
-SymbolBuilder<MethodSymbol>& SymbolBuilder<MethodSymbol>::SetThrowsType(TypeSymbol* type)
-{
-    if (Symbol != nullptr && type != nullptr)
-    {
-        Symbol->EffectSummary.MayThrow = true;
-        Symbol->EffectSummary.ThrownTypes.insert(type);
-    }
-    return *this;
-}
-
-SymbolBuilder<MethodSymbol>& SymbolBuilder<MethodSymbol>::SetMutatesInstance(bool value)
-{
-    if (Symbol != nullptr)
-        Symbol->EffectSummary.MutatesInstance = value;
-    return *this;
-}
-
-SymbolBuilder<MethodSymbol>& SymbolBuilder<MethodSymbol>::SetMutatesStatic(bool value)
-{
-    if (Symbol != nullptr)
-        Symbol->EffectSummary.MutatesStatic = value;
-    return *this;
-}
-
-SymbolBuilder<MethodSymbol>& SymbolBuilder<MethodSymbol>::SetMutatesArguments(bool value)
-{
-    if (Symbol != nullptr)
-        Symbol->EffectSummary.MutatesArguments = value;
-    return *this;
-}
-
-SymbolBuilder<MethodSymbol>& SymbolBuilder<MethodSymbol>::SetHasUnknownSideEffects(bool value)
-{
-    if (Symbol != nullptr)
-        Symbol->EffectSummary.HasUnknownSideEffects = value;
-    return *this;
-}
-
-// =========================================================================
-// OperatorSymbol
-// =========================================================================
-
-SymbolBuilder<OperatorSymbol>::SymbolBuilder(SymbolTable* table,
-    TokenType opToken,
-    TypeSymbol* returnType,
-    SymbolLinking linking,
-    SymbolAccesibility access,
-    TypeSymbol* parent)
-    : SymbolBuilderBase(table)
-{
-    std::wstring name = GetOperatorMethodName(opToken);
-    Symbol = Factory.Operator(name, opToken, returnType, nullptr, {});
-    Symbol->Accesibility = access;
-    Symbol->Linking = linking;
-    Symbol->Parent = parent;
+SymbolBuilder<StructSymbol>::SymbolBuilder(CompilationContext& context, StructSymbol* symbol)
+	: SymbolBuilder(context.get_semantic_model().get_table(), symbol) { }
 
-    if (parent != nullptr)
-    {
-        Symbol->FullName = parent->FullName + L"." + name;
-        parent->OnSymbolDeclared(Symbol);
-    }
-    else
-    {
-        Symbol->FullName = name;
-    }
-}
-
-SymbolBuilder<OperatorSymbol>::SymbolBuilder(CompilationContext& ctx,
-    TokenType opToken,
-    TypeSymbol* returnType,
-    SymbolLinking linking,
-    SymbolAccesibility access,
-    TypeSymbol* parent)
-    : SymbolBuilder(ctx.GetSemanticModel().Table.get(), opToken, returnType, linking, access, parent)
-{
-}
-
-SymbolBuilder<OperatorSymbol>& SymbolBuilder<OperatorSymbol>::AddParameter(
-    const std::wstring& name,
-    TypeSymbol* type)
-{
-    ParameterSymbol* parameter = Factory.Parameter(name, type);
-    parameter->Parent = Symbol;
-    Symbol->Parameters.push_back(parameter);
-    return *this;
-}
-
-SymbolBuilder<OperatorSymbol>& SymbolBuilder<OperatorSymbol>::SetCallback(MethodSymbolDelegate callback)
-{
-    Symbol->FunctionPointer = callback;
-    Symbol->HandleType = MethodHandleType::External;
-    return *this;
-}
-
-SymbolBuilder<OperatorSymbol>& SymbolBuilder<OperatorSymbol>::SetMayThrow(bool value)
-{
-    if (Symbol != nullptr)
-        Symbol->EffectSummary.MayThrow = value;
-    return *this;
-}
-
-SymbolBuilder<OperatorSymbol>& SymbolBuilder<OperatorSymbol>::SetThrowsType(TypeSymbol* type)
-{
-    if (Symbol != nullptr && type != nullptr)
-    {
-        Symbol->EffectSummary.MayThrow = true;
-        Symbol->EffectSummary.ThrownTypes.insert(type);
-    }
-
-    return *this;
-}
-
-SymbolBuilder<OperatorSymbol>& SymbolBuilder<OperatorSymbol>::SetMutatesInstance(bool value)
-{
-    if (Symbol != nullptr)
-        Symbol->EffectSummary.MutatesInstance = value;
-    return *this;
-}
-
-SymbolBuilder<OperatorSymbol>& SymbolBuilder<OperatorSymbol>::SetMutatesStatic(bool value)
-{
-    if (Symbol != nullptr)
-        Symbol->EffectSummary.MutatesStatic = value;
-    return *this;
-}
-
-SymbolBuilder<OperatorSymbol>& SymbolBuilder<OperatorSymbol>::SetMutatesArguments(bool value)
-{
-    if (Symbol != nullptr)
-        Symbol->EffectSummary.MutatesArguments = value;
-    return *this;
-}
-
-SymbolBuilder<OperatorSymbol>& SymbolBuilder<OperatorSymbol>::SetHasUnknownSideEffects(bool value)
-{
-    if (Symbol != nullptr)
-        Symbol->EffectSummary.HasUnknownSideEffects = value;
-    return *this;
-}
-
-// =========================================================================
-// AccessorSymbol
-// =========================================================================
-
-SymbolBuilder<AccessorSymbol>::SymbolBuilder(
-    SymbolTable* table,
-    bool isGetter,
-    SymbolAccesibility access,
-    PropertySymbol* parent)
-    : SymbolBuilderBase(table)
-{
-    Symbol = isGetter ? Factory.Getter(parent) : Factory.Setter(parent);
-    Symbol->Accesibility = access;
-    Symbol->Parent = parent;
-
-    if (parent != nullptr)
-    {
-        Symbol->FullName = parent->FullName + L"." + Symbol->Name;
-        parent->OnSymbolDeclared(Symbol);
-    }
-    else
-    {
-        Symbol->FullName = Symbol->Name;
-    }
-}
-
-SymbolBuilder<AccessorSymbol>::SymbolBuilder(
-    CompilationContext& ctx,
-    bool isGetter,
-    SymbolAccesibility access,
-    PropertySymbol* parent)
-    : SymbolBuilder(ctx.GetSemanticModel().Table.get(), isGetter, access, parent)
-{
-}
-
-SymbolBuilder<AccessorSymbol>& SymbolBuilder<AccessorSymbol>::SetCallback(MethodSymbolDelegate callback)
-{
-    Symbol->FunctionPointer = callback;
-    Symbol->HandleType = MethodHandleType::External;
-    return *this;
-}
-
-SymbolBuilder<AccessorSymbol>& SymbolBuilder<AccessorSymbol>::IsImplementationOf(MethodSymbol* abstractMethod)
-{
-    if (abstractMethod == nullptr)
-        return *this;
-
-    SyntaxSymbol* parent = Symbol->Parent->Parent;
-    if (parent == nullptr || !parent->IsType())
-        return *this;
-
-    TypeSymbol* parentType = static_cast<TypeSymbol*>(parent);
-    parentType->InterfaceMethodMap[abstractMethod] = Symbol;
-    return *this;
-}
-
-SymbolBuilder<AccessorSymbol>& SymbolBuilder<AccessorSymbol>::SetMayThrow(bool value)
-{
-    if (Symbol != nullptr)
-        Symbol->EffectSummary.MayThrow = value;
-    return *this;
-}
-
-SymbolBuilder<AccessorSymbol>& SymbolBuilder<AccessorSymbol>::SetThrowsType(TypeSymbol* type)
-{
-    if (Symbol != nullptr && type != nullptr)
-    {
-        Symbol->EffectSummary.MayThrow = true;
-        Symbol->EffectSummary.ThrownTypes.insert(type);
-    }
-    return *this;
-}
-
-SymbolBuilder<AccessorSymbol>& SymbolBuilder<AccessorSymbol>::SetMutatesInstance(bool value)
-{
-    if (Symbol != nullptr)
-        Symbol->EffectSummary.MutatesInstance = value;
-    return *this;
-}
-
-SymbolBuilder<AccessorSymbol>& SymbolBuilder<AccessorSymbol>::SetMutatesStatic(bool value)
-{
-    if (Symbol != nullptr)
-        Symbol->EffectSummary.MutatesStatic = value;
-    return *this;
-}
-
-SymbolBuilder<AccessorSymbol>& SymbolBuilder<AccessorSymbol>::SetMutatesArguments(bool value)
-{
-    if (Symbol != nullptr)
-        Symbol->EffectSummary.MutatesArguments = value;
-    return *this;
-}
-
-SymbolBuilder<AccessorSymbol>& SymbolBuilder<AccessorSymbol>::SetHasUnknownSideEffects(bool value)
-{
-    if (Symbol != nullptr)
-        Symbol->EffectSummary.HasUnknownSideEffects = value;
-    return *this;
-}
-
-// =========================================================================
-// FieldSymbol
-// =========================================================================
-
-SymbolBuilder<FieldSymbol>::SymbolBuilder(SymbolTable* table,
-    const std::wstring& name,
-    TypeSymbol* type,
-    SymbolLinking linking,
-    SymbolAccesibility access,
-    TypeSymbol* parent)
-    : SymbolBuilderBase(table)
-{
-    Symbol = Factory.Field(name, type, linking);
-    Symbol->Accesibility = access;
-    Symbol->ReturnType = type;
-    Symbol->Parent = parent;
-
-    if (parent != nullptr)
-    {
-        Symbol->FullName = parent->FullName + L"." + name;
-        parent->OnSymbolDeclared(Symbol);
-    }
-    else
-    {
-        Symbol->FullName = name;
-    }
-}
-
-SymbolBuilder<FieldSymbol>::SymbolBuilder(CompilationContext& ctx,
-    const std::wstring& name,
-    TypeSymbol* type,
-    SymbolLinking linking,
-    SymbolAccesibility access,
-    TypeSymbol* parent)
-    : SymbolBuilder(ctx.GetSemanticModel().Table.get(), name, type, linking, access, parent)
-{
-}
-
-SymbolBuilder<FieldSymbol>::SymbolBuilder(SymbolTable* table,
-    PropertySymbol* parent)
-    : SymbolBuilderBase(table)
-{
-    Symbol = Factory.BackingField(parent);
-    if (parent != nullptr && parent->Parent != nullptr)
-    {
-        parent->Parent->OnSymbolDeclared(Symbol);
-    }
-}
-
-SymbolBuilder<FieldSymbol>::SymbolBuilder(CompilationContext& ctx,
-    PropertySymbol* parent)
-    : SymbolBuilder(ctx.GetSemanticModel().Table.get(), parent)
-{
-}
-
-// =========================================================================
-// PropertySymbol
-// =========================================================================
-
-SymbolBuilder<PropertySymbol>::SymbolBuilder(SymbolTable* table,
-    const std::wstring& name,
-    TypeSymbol* type,
-    SymbolLinking linking,
-    SymbolAccesibility access,
-    TypeSymbol* parent)
-    : SymbolBuilderBase(table)
-{
-    Symbol = Factory.Property(name, type, linking);
-    Symbol->Accesibility = access;
-    Symbol->ReturnType = type;
-    Symbol->Parent = parent;
-
-    if (parent != nullptr)
-    {
-        Symbol->FullName = parent->FullName + L"." + name;
-        parent->OnSymbolDeclared(Symbol);
-    }
-    else
-    {
-        Symbol->FullName = name;
-    }
-}
-
-SymbolBuilder<PropertySymbol>::SymbolBuilder(CompilationContext& ctx,
-    const std::wstring& name,
-    TypeSymbol* type,
-    SymbolLinking linking,
-    SymbolAccesibility access,
-    TypeSymbol* parent)
-    : SymbolBuilder(ctx.GetSemanticModel().Table.get(), name, type, linking, access, parent)
-{
-}
-
-SymbolBuilder<FieldSymbol> SymbolBuilder<PropertySymbol>::AddBackingField()
-{
-    SymbolBuilder<FieldSymbol> builder(Table, Symbol);
-    return builder;
-}
-
-SymbolBuilder<AccessorSymbol> SymbolBuilder<PropertySymbol>::AddGetter(SymbolAccesibility access)
-{
-    SymbolBuilder<AccessorSymbol> builder(Table, true, access, Symbol);
-    return builder;
-}
-
-SymbolBuilder<AccessorSymbol> SymbolBuilder<PropertySymbol>::AddSetter(SymbolAccesibility access)
-{
-    SymbolBuilder<AccessorSymbol> builder(Table, false, access, Symbol);
-    return builder;
-}
-
-// =========================================================================
-// IndexatorSymbol
-// =========================================================================
-
-SymbolBuilder<IndexatorSymbol>::SymbolBuilder(SymbolTable* table,
-    const std::wstring& name,
-    TypeSymbol* type,
-    SymbolLinking linking,
-    SymbolAccesibility access,
-    TypeSymbol* parent)
-    : SymbolBuilderBase(table)
-{
-    Symbol = Factory.Indexator(name, type);
-    Symbol->Linking = linking;
-    Symbol->Accesibility = access;
-    Symbol->ReturnType = type;
-    Symbol->Parent = parent;
-
-    if (parent != nullptr)
-    {
-        Symbol->FullName = parent->FullName + L"." + name;
-        parent->OnSymbolDeclared(Symbol);
-    }
-    else
-    {
-        Symbol->FullName = name;
-    }
-}
-
-SymbolBuilder<IndexatorSymbol>::SymbolBuilder(CompilationContext& ctx,
-    const std::wstring& name,
-    TypeSymbol* type,
-    SymbolLinking linking,
-    SymbolAccesibility access,
-    TypeSymbol* parent)
-    : SymbolBuilder(ctx.GetSemanticModel().Table.get(), name, type, linking, access, parent)
-{
-}
-
-SymbolBuilder<IndexatorSymbol>& SymbolBuilder<IndexatorSymbol>::AddParameter(
-    const std::wstring& name,
-    TypeSymbol* type)
+SymbolBuilder<StructSymbol>::SymbolBuilder(SymbolTable& table, std::wstring_view name, SyntaxSymbol* parent)
+	: SymbolBuilderBase(table)
 {
-    ParameterSymbol* parameter = Factory.Parameter(name, type);
-    parameter->Parent = Symbol;
-    Symbol->Parameters.push_back(parameter);
-
-    if (Symbol->Getter != nullptr)
-        Symbol->Getter->Parameters.push_back(parameter);
-
-    if (Symbol->Setter != nullptr)
-        Symbol->Setter->Parameters.push_back(parameter);
-
-    return *this;
-}
+	m_symbol = m_factory.create_struct(name, parent);
+	m_symbol->set_accesibility(ACS_PUBLIC);
 
-SymbolBuilder<FieldSymbol> SymbolBuilder<IndexatorSymbol>::AddBackingField()
-{
-    SymbolBuilder<FieldSymbol> builder(Table, Symbol);
-    builder.Get()->Parent = Symbol->Parent;
-    return builder;
+	if (parent != nullptr)
+		parent->on_symbol_declared(m_symbol);
 }
 
-SymbolBuilder<AccessorSymbol> SymbolBuilder<IndexatorSymbol>::AddGetter(SymbolAccesibility access)
-{
-    SymbolBuilder<AccessorSymbol> builder(Table, true, access, Symbol);
-    builder.Get()->Parameters = Symbol->Parameters;
-    return builder;
-}
+SymbolBuilder<StructSymbol>::SymbolBuilder(CompilationContext& context, std::wstring_view name, SyntaxSymbol* parent)
+	: SymbolBuilder(context.get_semantic_model().get_table(), name, parent) { }
 
-SymbolBuilder<AccessorSymbol> SymbolBuilder<IndexatorSymbol>::AddSetter(SymbolAccesibility access)
+SymbolBuilder<ConstructorSymbol> SymbolBuilder<StructSymbol>::add_constructor(SymbolAccesibility access)
 {
-    SymbolBuilder<AccessorSymbol> builder(Table, false, access, Symbol);
-    AccessorSymbol* setter = builder.Get();
-
-    // The factory creates the setter with the implicit 'value' parameter already
-    // appended. Preserve it after copying the indexer parameters.
-    ParameterSymbol* valueParam = setter->Parameters.empty() ? nullptr : setter->Parameters.back();
-    setter->Parameters = Symbol->Parameters;
-    if (valueParam != nullptr)
-        setter->Parameters.push_back(valueParam);
-
-    return builder;
+	return SymbolBuilder<ConstructorSymbol>(*m_table, access, m_symbol);
 }
 
-// =========================================================================
-// ConstructorSymbol
-// =========================================================================
-
-SymbolBuilder<ConstructorSymbol>::SymbolBuilder(
-    SymbolTable* table,
-    SymbolAccesibility access,
-    TypeSymbol* parent)
-    : SymbolBuilderBase(table)
+SymbolBuilder<MethodSymbol> SymbolBuilder<StructSymbol>::add_method(std::wstring_view name, StructSymbol* returnType, SymbolLinking linking, SymbolAccesibility access)
 {
-    Symbol = Factory.Constructor(parent, access);
-
-    if (parent != nullptr)
-    {
-        Symbol->FullName = parent->FullName + L".init";
-        parent->OnSymbolDeclared(Symbol);
-    }
-    else
-    {
-        Symbol->FullName = L"init";
-    }
+	return SymbolBuilder<MethodSymbol>(*m_table, name, returnType, linking, access, m_symbol);
 }
 
-SymbolBuilder<ConstructorSymbol>::SymbolBuilder(
-    CompilationContext& ctx,
-    SymbolAccesibility access,
-    TypeSymbol* parent)
-    : SymbolBuilder(ctx.GetSemanticModel().Table.get(), access, parent)
+SymbolBuilder<FieldSymbol> SymbolBuilder<StructSymbol>::add_field(std::wstring_view name, StructSymbol* type, SymbolLinking linking, SymbolAccesibility access)
 {
+	return SymbolBuilder<FieldSymbol>(*m_table, name, type, linking, access, m_symbol);
 }
 
-SymbolBuilder<ConstructorSymbol>& SymbolBuilder<ConstructorSymbol>::AddParameter(
-    const std::wstring & name,
-    TypeSymbol * type)
+SymbolBuilder<PropertySymbol> SymbolBuilder<StructSymbol>::add_property(std::wstring_view name, StructSymbol* type, SymbolLinking linking, SymbolAccesibility access)
 {
-    ParameterSymbol* parameter = Factory.Parameter(name, type);
-    parameter->Parent = Symbol;
-    Symbol->Parameters.push_back(parameter);
-    return *this;
+	return SymbolBuilder<PropertySymbol>(*m_table, name, type, linking, access, m_symbol);
 }
 
-SymbolBuilder<ConstructorSymbol>& SymbolBuilder<ConstructorSymbol>::SetCallback(MethodSymbolDelegate callback)
+SymbolBuilder<IndexatorSymbol> SymbolBuilder<StructSymbol>::add_indexator(StructSymbol* type, SymbolLinking linking, SymbolAccesibility access)
 {
-    Symbol->FunctionPointer = callback;
-    Symbol->HandleType = MethodHandleType::External;
-    return *this;
+	return SymbolBuilder<IndexatorSymbol>(*m_table, L"index", type, linking, access, m_symbol);
 }
 
-SymbolBuilder<ConstructorSymbol>& SymbolBuilder<ConstructorSymbol>::SetMayThrow(bool value)
+SymbolBuilder<TypeParameterSymbol> SymbolBuilder<StructSymbol>::add_type_parameter(std::wstring_view name)
 {
-    if (Symbol != nullptr)
-        Symbol->EffectSummary.MayThrow = value;
-    return *this;
+	return SymbolBuilder<TypeParameterSymbol>(*m_table, name, m_symbol);
 }
 
-SymbolBuilder<ConstructorSymbol>& SymbolBuilder<ConstructorSymbol>::SetThrowsType(TypeSymbol* type)
+SymbolBuilder<DelegateTypeSymbol> SymbolBuilder<StructSymbol>::add_delegate(std::wstring_view name, StructSymbol* returnType, SymbolAccesibility access)
 {
-    if (Symbol != nullptr && type != nullptr)
-    {
-        Symbol->EffectSummary.MayThrow = true;
-        Symbol->EffectSummary.ThrownTypes.insert(type);
-    }
-    return *this;
+	SymbolBuilder<DelegateTypeSymbol> builder(*m_table, name, returnType, m_symbol);
+	builder.get()->set_accesibility(access);
+	return builder;
 }
 
-SymbolBuilder<ConstructorSymbol>& SymbolBuilder<ConstructorSymbol>::SetMutatesInstance(bool value)
+SymbolBuilder<OperatorSymbol> SymbolBuilder<StructSymbol>::add_operator(TokenType operatorToken, StructSymbol* returnType, SymbolLinking linking, SymbolAccesibility access)
 {
-    if (Symbol != nullptr)
-        Symbol->EffectSummary.MutatesInstance = value;
-    return *this;
+	return SymbolBuilder<OperatorSymbol>(*m_table, operatorToken, returnType, linking, access, m_symbol);
 }
 
-SymbolBuilder<ConstructorSymbol>& SymbolBuilder<ConstructorSymbol>::SetMutatesStatic(bool value)
+SymbolBuilder<OperatorSymbol> SymbolBuilder<StructSymbol>::add_cast_operator(StructSymbol* targetType, SymbolLinking linking, SymbolAccesibility access)
 {
-    if (Symbol != nullptr)
-        Symbol->EffectSummary.MutatesStatic = value;
-    return *this;
+	return SymbolBuilder<OperatorSymbol>(*m_table, TokenType::AsOperator, targetType, linking, access, m_symbol);
 }
 
-SymbolBuilder<ConstructorSymbol>& SymbolBuilder<ConstructorSymbol>::SetMutatesArguments(bool value)
+SymbolBuilder<StructSymbol>& SymbolBuilder<StructSymbol>::implements(StructSymbol* interface)
 {
-    if (Symbol != nullptr)
-        Symbol->EffectSummary.MutatesArguments = value;
-    return *this;
+	m_symbol->interfaces.push_back(interface);
+	return *this;
 }
 
-SymbolBuilder<ConstructorSymbol>& SymbolBuilder<ConstructorSymbol>::SetHasUnknownSideEffects(bool value)
+SymbolBuilder<StructSymbol>& SymbolBuilder<StructSymbol>::declare_global()
 {
-    if (Symbol != nullptr)
-        Symbol->EffectSummary.HasUnknownSideEffects = value;
-    return *this;
+	m_table->get_root_namespace()->on_symbol_declared(m_symbol);
+	return *this;
 }
 
 // =========================================================================
 // InterfaceSymbol
 // =========================================================================
 
-SymbolBuilder<InterfaceSymbol>::SymbolBuilder(SymbolTable* table,
-    const std::wstring& name,
-    SyntaxSymbol* parent)
-    : SymbolBuilderBase(table)
+SymbolBuilder<InterfaceSymbol>::SymbolBuilder(SymbolTable& table, std::wstring_view name, SyntaxSymbol* parent)
+	: SymbolBuilderBase(table)
 {
-    SyntaxSymbol* actualParent = parent != nullptr ? parent : SymbolTable::Global::Namespace;
-    Symbol = Factory.Interface(name, SymbolAccesibility::Public, actualParent);
-    Symbol->Inlining = TypeInlining::ByReference;
+	m_symbol = m_factory.create_interface(name, parent, ACS_PUBLIC);
 
-    if (actualParent != nullptr)
-    {
-        Symbol->FullName = actualParent->FullName + L"." + name;
-        actualParent->OnSymbolDeclared(Symbol);
-    }
-    else
-    {
-        Symbol->FullName = name;
-    }
+	if (parent != nullptr)
+		parent->on_symbol_declared(m_symbol);
 }
 
-SymbolBuilder<InterfaceSymbol>::SymbolBuilder(CompilationContext& ctx,
-    const std::wstring& name,
-    SyntaxSymbol* parent)
-    : SymbolBuilder(ctx.GetSemanticModel().Table.get(), name, parent)
+SymbolBuilder<InterfaceSymbol>::SymbolBuilder(CompilationContext& context, std::wstring_view name, SyntaxSymbol* parent)
+	: SymbolBuilder(context.get_semantic_model().get_table(), name, parent) { }
+
+SymbolBuilder<MethodSymbol> SymbolBuilder<InterfaceSymbol>::add_method(std::wstring_view name, StructSymbol* returnType, SymbolLinking linking, SymbolAccesibility access)
 {
+	return SymbolBuilder<MethodSymbol>(*m_table, name, returnType, linking, access, m_symbol);
 }
 
-SymbolBuilder<MethodSymbol> SymbolBuilder<InterfaceSymbol>::AddMethod(
-    const std::wstring& name,
-    TypeSymbol* returnType,
-    SymbolLinking linking,
-    SymbolAccesibility access)
+SymbolBuilder<PropertySymbol> SymbolBuilder<InterfaceSymbol>::add_property(std::wstring_view name, StructSymbol* type, SymbolLinking linking, SymbolAccesibility access)
 {
-    SymbolBuilder<MethodSymbol> builder(Table, name, returnType, linking, access, Symbol);
-    builder.Get()->IsAbstract = true;
-    return builder;
+	return SymbolBuilder<PropertySymbol>(*m_table, name, type, linking, access, m_symbol);
 }
 
-SymbolBuilder<PropertySymbol> SymbolBuilder<InterfaceSymbol>::AddProperty(
-    const std::wstring& name,
-    TypeSymbol* type,
-    SymbolLinking linking,
-    SymbolAccesibility access)
+SymbolBuilder<IndexatorSymbol> SymbolBuilder<InterfaceSymbol>::add_indexator(StructSymbol* type, SymbolLinking linking, SymbolAccesibility access)
 {
-    SymbolBuilder<PropertySymbol> builder(Table, name, type, linking, access, Symbol);
-    return builder;
+	return SymbolBuilder<IndexatorSymbol>(*m_table, L"index", type, linking, access, m_symbol);
 }
 
-SymbolBuilder<IndexatorSymbol> SymbolBuilder<InterfaceSymbol>::AddIndexer(
-    TypeSymbol* type,
-    SymbolLinking linking,
-    SymbolAccesibility access)
+SymbolBuilder<TypeParameterSymbol> SymbolBuilder<InterfaceSymbol>::add_type_parameter(std::wstring_view name)
 {
-    SymbolBuilder<IndexatorSymbol> builder(Table, L"indexer", type, linking, access, Symbol);
-    return builder;
+	return SymbolBuilder<TypeParameterSymbol>(*m_table, name, m_symbol);
 }
 
-SymbolBuilder<TypeParameterSymbol> SymbolBuilder<InterfaceSymbol>::AddTypeParameter(const std::wstring& name)
+SymbolBuilder<InterfaceSymbol>& SymbolBuilder<InterfaceSymbol>::implements(StructSymbol* interface)
 {
-    SymbolBuilder<TypeParameterSymbol> builder(Table, name, Symbol);
-    return builder;
+	m_symbol->interfaces.push_back(interface);
+	return *this;
 }
 
-SymbolBuilder<InterfaceSymbol>& SymbolBuilder<InterfaceSymbol>::DeclareGlobal()
+SymbolBuilder<InterfaceSymbol>& SymbolBuilder<InterfaceSymbol>::declare_global()
 {
-    SymbolTable::Global::Scope->DeclareSymbol(Symbol);
-    return *this;
+	m_table->get_root_namespace()->on_symbol_declared(m_symbol);
+	return *this;
 }
 
-SymbolBuilder<InterfaceSymbol>& SymbolBuilder<InterfaceSymbol>::SetFullName(const std::wstring& fullName)
+// =========================================================================
+// EnumSymbol
+// =========================================================================
+
+SymbolBuilder<EnumSymbol>::SymbolBuilder(SymbolTable& table, std::wstring_view name, bool isFlags, SyntaxSymbol* parent)
+	: SymbolBuilderBase(table)
 {
-    Symbol->FullName = fullName;
-    return *this;
+	m_symbol = m_factory.create_enum(name, parent, isFlags);
+	m_symbol->set_accesibility(ACS_PUBLIC);
+
+	if (parent != nullptr)
+		parent->on_symbol_declared(m_symbol);
 }
 
-SymbolBuilder<InterfaceSymbol>& SymbolBuilder<InterfaceSymbol>::Implements(InterfaceSymbol* interface)
+SymbolBuilder<EnumSymbol>::SymbolBuilder(CompilationContext& context, std::wstring_view name, bool isFlags, SyntaxSymbol* parent)
+	: SymbolBuilder(context.get_semantic_model().get_table(), name, isFlags, parent) { }
+
+SymbolBuilder<EnumSymbol>& SymbolBuilder<EnumSymbol>::set_flags(bool value)
 {
-    Symbol->Interfaces.push_back(interface);
-    return *this;
+	m_symbol->set_is_flags(value);
+	return *this;
 }
 
-SymbolBuilder<InterfaceSymbol>& SymbolBuilder<InterfaceSymbol>::Implements(GenericTypeSymbol* interface)
+SymbolBuilder<EnumSymbol>& SymbolBuilder<EnumSymbol>::add_value(std::wstring_view name, std::int64_t value)
 {
-    Symbol->Interfaces.push_back(interface);
-    return *this;
+	FieldSymbol* field = m_factory.create_enum_field(name, m_symbol, m_symbol, value);
+	m_symbol->on_symbol_declared(field);
+	return *this;
+}
+
+// =========================================================================
+// DelegateTypeSymbol
+// =========================================================================
+
+SymbolBuilder<DelegateTypeSymbol>::SymbolBuilder(SymbolTable& table, std::wstring_view name, StructSymbol* returnType, SyntaxSymbol* parent)
+	: SymbolBuilderBase(table)
+{
+	m_symbol = m_factory.create_delegate(name, parent, returnType, {});
+	m_symbol->set_accesibility(ACS_PUBLIC);
+	m_symbol->set_return_type(returnType);
+
+	if (parent != nullptr)
+		parent->on_symbol_declared(m_symbol);
+}
+
+SymbolBuilder<DelegateTypeSymbol>::SymbolBuilder(CompilationContext& context, std::wstring_view name, StructSymbol* returnType, SyntaxSymbol* parent)
+	: SymbolBuilder(context.get_semantic_model().get_table(), name, returnType, parent) { }
+
+SymbolBuilder<DelegateTypeSymbol>& SymbolBuilder<DelegateTypeSymbol>::add_parameter(std::wstring_view name, StructSymbol* type)
+{
+	ParameterSymbol* parameter = m_factory.create_parameter(name, m_symbol, type, EscapeContract::GLOBAL);
+	m_symbol->on_symbol_declared(parameter);
+	return *this;
+}
+
+SymbolBuilder<TypeParameterSymbol> SymbolBuilder<DelegateTypeSymbol>::add_type_parameter(std::wstring_view name)
+{
+	return SymbolBuilder<TypeParameterSymbol>(*m_table, name, m_symbol);
+}
+
+SymbolBuilder<DelegateTypeSymbol>& SymbolBuilder<DelegateTypeSymbol>::set_is_async(bool value)
+{
+	m_symbol->set_is_async(value);
+	return *this;
+}
+
+SymbolBuilder<DelegateTypeSymbol>& SymbolBuilder<DelegateTypeSymbol>::declare_global()
+{
+	m_table->get_root_namespace()->on_symbol_declared(m_symbol);
+	return *this;
+}
+
+// =========================================================================
+// FieldSymbol
+// =========================================================================
+
+SymbolBuilder<FieldSymbol>::SymbolBuilder(SymbolTable& table, FieldSymbol* symbol)
+	: SymbolBuilderBase(table)
+{
+	m_symbol = symbol;
+}
+
+SymbolBuilder<FieldSymbol>::SymbolBuilder(CompilationContext& context, FieldSymbol* symbol)
+	: SymbolBuilder(context.get_semantic_model().get_table(), symbol) { }
+
+SymbolBuilder<FieldSymbol>::SymbolBuilder(SymbolTable& table, std::wstring_view name, StructSymbol* type, SymbolLinking linking, SymbolAccesibility access, SyntaxSymbol* parent)
+	: SymbolBuilderBase(table)
+{
+	m_symbol = m_factory.create_field(name, parent, type, linking);
+	m_symbol->set_accesibility(access);
+
+	if (parent != nullptr)
+		parent->on_symbol_declared(m_symbol);
+}
+
+SymbolBuilder<FieldSymbol>::SymbolBuilder(CompilationContext& context, std::wstring_view name, StructSymbol* type, SymbolLinking linking, SymbolAccesibility access, SyntaxSymbol* parent)
+	: SymbolBuilder(context.get_semantic_model().get_table(), name, type, linking, access, parent) { }
+
+// =========================================================================
+// MethodSymbol
+// =========================================================================
+
+SymbolBuilder<MethodSymbol>::SymbolBuilder(SymbolTable& table, MethodSymbol* symbol)
+	: SymbolBuilderBase(table)
+{
+	m_symbol = symbol;
+}
+
+SymbolBuilder<MethodSymbol>::SymbolBuilder(CompilationContext& context, MethodSymbol* symbol)
+	: SymbolBuilder(context.get_semantic_model().get_table(), symbol) { }
+
+SymbolBuilder<MethodSymbol>::SymbolBuilder(SymbolTable& table, std::wstring_view name, StructSymbol* returnType, SymbolLinking linking, SymbolAccesibility access, SyntaxSymbol* parent)
+	: SymbolBuilderBase(table)
+{
+	m_symbol = m_factory.create_method(name, parent, returnType, linking);
+	m_symbol->set_accesibility(access);
+
+	if (parent != nullptr)
+		parent->on_symbol_declared(m_symbol);
+}
+
+SymbolBuilder<MethodSymbol>::SymbolBuilder(CompilationContext& context, std::wstring_view name, StructSymbol* returnType, SymbolLinking linking, SymbolAccesibility access, SyntaxSymbol* parent)
+	: SymbolBuilder(context.get_semantic_model().get_table(), name, returnType, linking, access, parent) { }
+
+SymbolBuilder<MethodSymbol>& SymbolBuilder<MethodSymbol>::add_parameter(std::wstring_view name, StructSymbol* type, EscapeContract escapeContract)
+{
+	ParameterSymbol* parameter = m_factory.create_parameter(name, m_symbol, type, escapeContract);
+	m_symbol->on_symbol_declared(parameter);
+	return *this;
+}
+
+SymbolBuilder<MethodSymbol>& SymbolBuilder<MethodSymbol>::set_callback(FuncHandler callback)
+{
+	if (callback == nullptr)
+		throw std::invalid_argument("method callback cannot be null");
+
+	m_symbol->set_calling_convention(CallingConvention::NativeSync);
+	m_symbol->set_function_pointer(reinterpret_cast<void*>(callback));
+	m_symbol->set_effects_computed(true);
+	return *this;
+}
+
+SymbolBuilder<MethodSymbol>& SymbolBuilder<MethodSymbol>::set_callback(AsyncFuncHandler callback)
+{
+	return set_async_handler(callback);
+}
+
+SymbolBuilder<MethodSymbol>& SymbolBuilder<MethodSymbol>::set_handler(FuncHandler handler)
+{
+	return set_callback(handler);
+}
+
+SymbolBuilder<MethodSymbol>& SymbolBuilder<MethodSymbol>::set_async_handler(AsyncFuncHandler handler)
+{
+	if (handler == nullptr)
+		throw std::invalid_argument("async method handler cannot be null");
+
+	m_symbol->set_calling_convention(CallingConvention::NativeAsync);
+	m_symbol->set_function_pointer(reinterpret_cast<void*>(handler));
+	m_symbol->set_is_async(true);
+	m_symbol->set_effects_computed(true);
+	return *this;
+}
+
+SymbolBuilder<TypeParameterSymbol> SymbolBuilder<MethodSymbol>::add_type_parameter(std::wstring_view name)
+{
+	return SymbolBuilder<TypeParameterSymbol>(*m_table, name, m_symbol);
+}
+
+SymbolBuilder<MethodSymbol>& SymbolBuilder<MethodSymbol>::declare_global()
+{
+	m_table->get_root_namespace()->on_symbol_declared(m_symbol);
+	return *this;
+}
+
+SymbolBuilder<MethodSymbol>& SymbolBuilder<MethodSymbol>::set_may_throw(bool value)
+{
+	m_symbol->get_effect_summary().mayThrow = value;
+	return *this;
+}
+
+SymbolBuilder<MethodSymbol>& SymbolBuilder<MethodSymbol>::set_throws_type(StructSymbol* type)
+{
+	if (type != nullptr)
+	{
+		MethodEffectSummary& summary = m_symbol->get_effect_summary();
+		summary.mayThrow = true;
+		summary.thrownTypes.insert(type);
+	}
+
+	return *this;
+}
+
+SymbolBuilder<MethodSymbol>& SymbolBuilder<MethodSymbol>::set_mutates_instance(bool value)
+{
+	m_symbol->get_effect_summary().mutatesInstance = value;
+	return *this;
+}
+
+SymbolBuilder<MethodSymbol>& SymbolBuilder<MethodSymbol>::set_mutates_static(bool value)
+{
+	m_symbol->get_effect_summary().mutatesStatic = value;
+	return *this;
+}
+
+SymbolBuilder<MethodSymbol>& SymbolBuilder<MethodSymbol>::set_mutates_arguments(bool value)
+{
+	m_symbol->get_effect_summary().mutatesArguments = value;
+	return *this;
+}
+
+SymbolBuilder<MethodSymbol>& SymbolBuilder<MethodSymbol>::set_has_unknown_side_effects(bool value)
+{
+	m_symbol->get_effect_summary().hasUnknownSideEffects = value;
+	return *this;
+}
+
+SymbolBuilder<MethodSymbol>& SymbolBuilder<MethodSymbol>::set_instance_escape(EscapeContract escapeContract)
+{
+	m_symbol->set_instance_escape_contract(escapeContract);
+	return *this;
+}
+
+SymbolBuilder<MethodSymbol>& SymbolBuilder<MethodSymbol>::promise_pure_function(bool value)
+{
+	apply_pure_promise(m_symbol, value);
+	return *this;
+}
+
+// =========================================================================
+// ConstructorSymbol
+// =========================================================================
+
+SymbolBuilder<ConstructorSymbol>::SymbolBuilder(SymbolTable& table, SymbolAccesibility access, SyntaxSymbol* parent)
+	: SymbolBuilderBase(table)
+{
+	m_symbol = m_factory.create_constructor(parent, access);
+
+	if (parent != nullptr)
+		parent->on_symbol_declared(m_symbol);
+}
+
+SymbolBuilder<ConstructorSymbol>::SymbolBuilder(CompilationContext& context, SymbolAccesibility access, SyntaxSymbol* parent)
+	: SymbolBuilder(context.get_semantic_model().get_table(), access, parent) { }
+
+SymbolBuilder<ConstructorSymbol>& SymbolBuilder<ConstructorSymbol>::add_parameter(std::wstring_view name, StructSymbol* type, EscapeContract escapeContract)
+{
+	ParameterSymbol* parameter = m_factory.create_parameter(name, m_symbol, type, escapeContract);
+	m_symbol->on_symbol_declared(parameter);
+	return *this;
+}
+
+SymbolBuilder<ConstructorSymbol>& SymbolBuilder<ConstructorSymbol>::set_callback(FuncHandler callback)
+{
+	if (callback == nullptr)
+		throw std::invalid_argument("constructor callback cannot be null");
+
+	m_symbol->set_calling_convention(CallingConvention::NativeSync);
+	m_symbol->set_function_pointer(reinterpret_cast<void*>(callback));
+	m_symbol->set_effects_computed(true);
+	return *this;
+}
+
+SymbolBuilder<ConstructorSymbol>& SymbolBuilder<ConstructorSymbol>::set_may_throw(bool value)
+{
+	m_symbol->get_effect_summary().mayThrow = value;
+	return *this;
+}
+
+SymbolBuilder<ConstructorSymbol>& SymbolBuilder<ConstructorSymbol>::set_throws_type(StructSymbol* type)
+{
+	if (type != nullptr)
+	{
+		MethodEffectSummary& summary = m_symbol->get_effect_summary();
+		summary.mayThrow = true;
+		summary.thrownTypes.insert(type);
+	}
+
+	return *this;
+}
+
+SymbolBuilder<ConstructorSymbol>& SymbolBuilder<ConstructorSymbol>::set_mutates_instance(bool value)
+{
+	m_symbol->get_effect_summary().mutatesInstance = value;
+	return *this;
+}
+
+SymbolBuilder<ConstructorSymbol>& SymbolBuilder<ConstructorSymbol>::set_mutates_static(bool value)
+{
+	m_symbol->get_effect_summary().mutatesStatic = value;
+	return *this;
+}
+
+SymbolBuilder<ConstructorSymbol>& SymbolBuilder<ConstructorSymbol>::set_mutates_arguments(bool value)
+{
+	m_symbol->get_effect_summary().mutatesArguments = value;
+	return *this;
+}
+
+SymbolBuilder<ConstructorSymbol>& SymbolBuilder<ConstructorSymbol>::set_has_unknown_side_effects(bool value)
+{
+	m_symbol->get_effect_summary().hasUnknownSideEffects = value;
+	return *this;
+}
+
+SymbolBuilder<ConstructorSymbol>& SymbolBuilder<ConstructorSymbol>::set_instance_escape(EscapeContract escapeContract)
+{
+	m_symbol->set_instance_escape_contract(escapeContract);
+	return *this;
+}
+
+SymbolBuilder<ConstructorSymbol>& SymbolBuilder<ConstructorSymbol>::promise_pure_function(bool value)
+{
+	apply_pure_promise(m_symbol, value);
+	return *this;
+}
+
+// =========================================================================
+// OperatorSymbol
+// =========================================================================
+
+SymbolBuilder<OperatorSymbol>::SymbolBuilder(SymbolTable& table, TokenType operatorToken, StructSymbol* returnType, SymbolLinking linking, SymbolAccesibility access, SyntaxSymbol* parent)
+	: SymbolBuilderBase(table)
+{
+	m_symbol = m_table->emplace<OperatorSymbol>(get_operator_method_name(operatorToken), operatorToken, parent);
+	m_symbol->set_return_type(returnType);
+	m_symbol->set_linking(linking);
+	m_symbol->set_accesibility(access);
+
+	if (parent != nullptr)
+		parent->on_symbol_declared(m_symbol);
+}
+
+SymbolBuilder<OperatorSymbol>::SymbolBuilder(CompilationContext& context, TokenType operatorToken, StructSymbol* returnType, SymbolLinking linking, SymbolAccesibility access, SyntaxSymbol* parent)
+	: SymbolBuilder(context.get_semantic_model().get_table(), operatorToken, returnType, linking, access, parent) { }
+
+SymbolBuilder<OperatorSymbol>& SymbolBuilder<OperatorSymbol>::add_parameter(std::wstring_view name, StructSymbol* type, EscapeContract escapeContract)
+{
+	ParameterSymbol* parameter = m_factory.create_parameter(name, m_symbol, type, escapeContract);
+	m_symbol->on_symbol_declared(parameter);
+	return *this;
+}
+
+SymbolBuilder<OperatorSymbol>& SymbolBuilder<OperatorSymbol>::set_callback(FuncHandler callback)
+{
+	if (callback == nullptr)
+		throw std::invalid_argument("operator callback cannot be null");
+
+	m_symbol->set_calling_convention(CallingConvention::NativeSync);
+	m_symbol->set_function_pointer(reinterpret_cast<void*>(callback));
+	m_symbol->set_effects_computed(true);
+	return *this;
+}
+
+SymbolBuilder<OperatorSymbol>& SymbolBuilder<OperatorSymbol>::set_may_throw(bool value)
+{
+	m_symbol->get_effect_summary().mayThrow = value;
+	return *this;
+}
+
+SymbolBuilder<OperatorSymbol>& SymbolBuilder<OperatorSymbol>::set_throws_type(StructSymbol* type)
+{
+	if (type != nullptr)
+	{
+		MethodEffectSummary& summary = m_symbol->get_effect_summary();
+		summary.mayThrow = true;
+		summary.thrownTypes.insert(type);
+	}
+
+	return *this;
+}
+
+SymbolBuilder<OperatorSymbol>& SymbolBuilder<OperatorSymbol>::set_mutates_instance(bool value)
+{
+	m_symbol->get_effect_summary().mutatesInstance = value;
+	return *this;
+}
+
+SymbolBuilder<OperatorSymbol>& SymbolBuilder<OperatorSymbol>::set_mutates_static(bool value)
+{
+	m_symbol->get_effect_summary().mutatesStatic = value;
+	return *this;
+}
+
+SymbolBuilder<OperatorSymbol>& SymbolBuilder<OperatorSymbol>::set_mutates_arguments(bool value)
+{
+	m_symbol->get_effect_summary().mutatesArguments = value;
+	return *this;
+}
+
+SymbolBuilder<OperatorSymbol>& SymbolBuilder<OperatorSymbol>::set_has_unknown_side_effects(bool value)
+{
+	m_symbol->get_effect_summary().hasUnknownSideEffects = value;
+	return *this;
+}
+
+SymbolBuilder<OperatorSymbol>& SymbolBuilder<OperatorSymbol>::set_instance_escape(EscapeContract escapeContract)
+{
+	m_symbol->set_instance_escape_contract(escapeContract);
+	return *this;
+}
+
+SymbolBuilder<OperatorSymbol>& SymbolBuilder<OperatorSymbol>::promise_pure_function(bool value)
+{
+	apply_pure_promise(m_symbol, value);
+	return *this;
+}
+
+// =========================================================================
+// PropertySymbol
+// =========================================================================
+
+SymbolBuilder<PropertySymbol>::SymbolBuilder(SymbolTable& table, std::wstring_view name, StructSymbol* type, SymbolLinking linking, SymbolAccesibility access, SyntaxSymbol* parent)
+	: SymbolBuilderBase(table)
+{
+	m_symbol = m_factory.create_property(name, parent, type, linking);
+	m_symbol->set_accesibility(access);
+
+	if (parent != nullptr)
+		parent->on_symbol_declared(m_symbol);
+}
+
+SymbolBuilder<PropertySymbol>::SymbolBuilder(CompilationContext& context, std::wstring_view name, StructSymbol* type, SymbolLinking linking, SymbolAccesibility access, SyntaxSymbol* parent)
+	: SymbolBuilder(context.get_semantic_model().get_table(), name, type, linking, access, parent) { }
+
+SymbolBuilder<FieldSymbol> SymbolBuilder<PropertySymbol>::add_backing_field()
+{
+	SyntaxSymbol* parent = const_cast<SyntaxSymbol*>(m_symbol->get_parent());
+	FieldSymbol* field = m_factory.create_backing_field(m_symbol, parent);
+
+	if (parent != nullptr)
+		parent->on_symbol_declared(field);
+
+	return SymbolBuilder<FieldSymbol>(*m_table, field);
+}
+
+SymbolBuilder<AccessorSymbol> SymbolBuilder<PropertySymbol>::add_getter(SymbolAccesibility access)
+{
+	return SymbolBuilder<AccessorSymbol>(*m_table, true, access, m_symbol);
+}
+
+SymbolBuilder<AccessorSymbol> SymbolBuilder<PropertySymbol>::add_setter(SymbolAccesibility access)
+{
+	return SymbolBuilder<AccessorSymbol>(*m_table, false, access, m_symbol);
+}
+
+// =========================================================================
+// IndexatorSymbol
+// =========================================================================
+
+SymbolBuilder<IndexatorSymbol>::SymbolBuilder(SymbolTable& table, std::wstring_view name, StructSymbol* type, SymbolLinking linking, SymbolAccesibility access, SyntaxSymbol* parent)
+	: SymbolBuilderBase(table)
+{
+	m_symbol = m_factory.create_indexator(name, parent, type);
+	m_symbol->set_linking(linking);
+	m_symbol->set_accesibility(access);
+
+	if (parent != nullptr)
+		parent->on_symbol_declared(m_symbol);
+}
+
+SymbolBuilder<IndexatorSymbol>::SymbolBuilder(CompilationContext& context, std::wstring_view name, StructSymbol* type, SymbolLinking linking, SymbolAccesibility access, SyntaxSymbol* parent)
+	: SymbolBuilder(context.get_semantic_model().get_table(), name, type, linking, access, parent) { }
+
+SymbolBuilder<IndexatorSymbol>& SymbolBuilder<IndexatorSymbol>::add_parameter(std::wstring_view name, StructSymbol* type, EscapeContract escapeContract)
+{
+	ParameterSymbol* parameter = m_factory.create_parameter(name, m_symbol, type, escapeContract);
+	m_symbol->on_symbol_declared(parameter);
+	return *this;
+}
+
+SymbolBuilder<AccessorSymbol> SymbolBuilder<IndexatorSymbol>::add_getter(SymbolAccesibility access)
+{
+	AccessorSymbol* accessor = m_table->emplace<AccessorSymbol>(L"get", m_symbol);
+	accessor->set_return_type(m_symbol->get_return_type());
+	accessor->set_linking(m_symbol->get_linking());
+	accessor->set_accesibility(access);
+
+	for (ParameterSymbol* parameter : m_symbol->get_parameters())
+	{
+		ParameterSymbol* copy = m_factory.create_parameter(parameter->get_name(), accessor, parameter->get_type());
+		accessor->on_symbol_declared(copy);
+	}
+
+	m_symbol->set_getter(accessor);
+	return SymbolBuilder<AccessorSymbol>(*m_table, accessor);
+}
+
+SymbolBuilder<AccessorSymbol> SymbolBuilder<IndexatorSymbol>::add_setter(SymbolAccesibility access)
+{
+	AccessorSymbol* accessor = m_table->emplace<AccessorSymbol>(L"set", m_symbol);
+	accessor->set_return_type(m_table->get_void_primitive());
+	accessor->set_linking(m_symbol->get_linking());
+	accessor->set_accesibility(access);
+
+	for (ParameterSymbol* parameter : m_symbol->get_parameters())
+	{
+		ParameterSymbol* copy = m_factory.create_parameter(parameter->get_name(), accessor, parameter->get_type());
+		accessor->on_symbol_declared(copy);
+	}
+
+	ParameterSymbol* value = m_factory.create_parameter(L"value", accessor, m_symbol->get_return_type());
+	accessor->on_symbol_declared(value);
+
+	m_symbol->set_setter(accessor);
+	return SymbolBuilder<AccessorSymbol>(*m_table, accessor);
+}
+
+// =========================================================================
+// AccessorSymbol
+// =========================================================================
+
+SymbolBuilder<AccessorSymbol>::SymbolBuilder(SymbolTable& table, AccessorSymbol* symbol)
+	: SymbolBuilderBase(table)
+{
+	m_symbol = symbol;
+}
+
+SymbolBuilder<AccessorSymbol>::SymbolBuilder(CompilationContext& context, AccessorSymbol* symbol)
+	: SymbolBuilder(context.get_semantic_model().get_table(), symbol) { }
+
+SymbolBuilder<AccessorSymbol>::SymbolBuilder(SymbolTable& table, bool isGetter, SymbolAccesibility access, PropertySymbol* property)
+	: SymbolBuilderBase(table)
+{
+	m_symbol = isGetter
+		? m_factory.create_getter(property)
+		: m_factory.create_setter(property);
+
+	m_symbol->set_accesibility(access);
+}
+
+SymbolBuilder<AccessorSymbol>::SymbolBuilder(CompilationContext& context, bool isGetter, SymbolAccesibility access, PropertySymbol* property)
+	: SymbolBuilder(context.get_semantic_model().get_table(), isGetter, access, property) { }
+
+SymbolBuilder<AccessorSymbol>& SymbolBuilder<AccessorSymbol>::add_parameter(std::wstring_view name, StructSymbol* type, EscapeContract escapeContract)
+{
+	ParameterSymbol* parameter = m_factory.create_parameter(name, m_symbol, type, escapeContract);
+	m_symbol->on_symbol_declared(parameter);
+	return *this;
+}
+
+SymbolBuilder<AccessorSymbol>& SymbolBuilder<AccessorSymbol>::set_callback(FuncHandler callback)
+{
+	if (callback == nullptr)
+		throw std::invalid_argument("accessor callback cannot be null");
+
+	m_symbol->set_calling_convention(CallingConvention::NativeSync);
+	m_symbol->set_function_pointer(reinterpret_cast<void*>(callback));
+	m_symbol->set_effects_computed(true);
+	return *this;
+}
+
+SymbolBuilder<AccessorSymbol>& SymbolBuilder<AccessorSymbol>::set_may_throw(bool value)
+{
+	m_symbol->get_effect_summary().mayThrow = value;
+	return *this;
+}
+
+SymbolBuilder<AccessorSymbol>& SymbolBuilder<AccessorSymbol>::set_throws_type(StructSymbol* type)
+{
+	if (type != nullptr)
+	{
+		MethodEffectSummary& summary = m_symbol->get_effect_summary();
+		summary.mayThrow = true;
+		summary.thrownTypes.insert(type);
+	}
+
+	return *this;
+}
+
+SymbolBuilder<AccessorSymbol>& SymbolBuilder<AccessorSymbol>::set_mutates_instance(bool value)
+{
+	m_symbol->get_effect_summary().mutatesInstance = value;
+	return *this;
+}
+
+SymbolBuilder<AccessorSymbol>& SymbolBuilder<AccessorSymbol>::set_mutates_static(bool value)
+{
+	m_symbol->get_effect_summary().mutatesStatic = value;
+	return *this;
+}
+
+SymbolBuilder<AccessorSymbol>& SymbolBuilder<AccessorSymbol>::set_mutates_arguments(bool value)
+{
+	m_symbol->get_effect_summary().mutatesArguments = value;
+	return *this;
+}
+
+SymbolBuilder<AccessorSymbol>& SymbolBuilder<AccessorSymbol>::set_has_unknown_side_effects(bool value)
+{
+	m_symbol->get_effect_summary().hasUnknownSideEffects = value;
+	return *this;
+}
+
+SymbolBuilder<AccessorSymbol>& SymbolBuilder<AccessorSymbol>::set_instance_escape(EscapeContract escapeContract)
+{
+	m_symbol->set_instance_escape_contract(escapeContract);
+	return *this;
+}
+
+SymbolBuilder<AccessorSymbol>& SymbolBuilder<AccessorSymbol>::promise_pure_function(bool value)
+{
+	apply_pure_promise(m_symbol, value);
+	return *this;
+}
+
+// =========================================================================
+// TypeParameterSymbol
+// =========================================================================
+
+SymbolBuilder<TypeParameterSymbol>::SymbolBuilder(SymbolTable& table, std::wstring_view name, SyntaxSymbol* parent)
+	: SymbolBuilderBase(table)
+{
+	bool isMethodParent = parent != nullptr && parent->get_kind() == SyntaxKind::FunctionDeclaration;
+	bool isTypeParent = parent != nullptr && parent->is_type();
+
+	if (isMethodParent)
+		m_symbol = m_factory.create_type_parameter(name, static_cast<MethodSymbol*>(parent));
+	else if (isTypeParent)
+		m_symbol = m_factory.create_type_parameter(name, static_cast<StructSymbol*>(parent));
+
+	if (m_symbol != nullptr && parent != nullptr)
+		parent->on_symbol_declared(m_symbol);
+}
+
+SymbolBuilder<TypeParameterSymbol>::SymbolBuilder(CompilationContext& context, std::wstring_view name, SyntaxSymbol* parent)
+	: SymbolBuilder(context.get_semantic_model().get_table(), name, parent) { }
+
+SymbolBuilder<TypeParameterSymbol>& SymbolBuilder<TypeParameterSymbol>::add_constraint(StructSymbol* constraint)
+{
+	if (constraint != nullptr)
+		m_symbol->add_constraint(constraint);
+
+	return *this;
 }

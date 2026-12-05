@@ -1,0 +1,102 @@
+using stdio;
+using streams;
+using collections;
+using linq;
+
+// Stresses every native fill loop that allocates a cell per element: under
+// --gc-stress each of those allocations reconciles, so an unpinned array would
+// be reclaimed while it is still being filled.
+
+func Main() -> void
+{
+	source: byte[] = new byte[512];
+
+	// BinaryReader over a memory stream, many reads
+	total: int = 0;
+	i: int = 0;
+	while i < 40
+	{
+		stream: ReadOnlyMemoryStream = new ReadOnlyMemoryStream(source);
+		reader: BinaryReader = new BinaryReader(stream);
+		bytes: byte[] = reader.ReadBytes(256);
+		total = total + bytes.Length;
+		i = i + 1;
+	}
+	println(total);
+
+	// MemoryStream writes that grow the backing array repeatedly
+	writer: MemoryStream = new MemoryStream();
+	bw: BinaryWriter = new BinaryWriter(writer);
+	i = 0;
+	while i < 200
+	{
+		bw.WriteInt32(i);
+		i = i + 1;
+	}
+	println(writer.Length);
+
+	// Slice over the stream, copy_to
+	writer.Position = 0;
+	slice: SliceStream = new SliceStream(writer, 0, 400);
+	drained: MemoryStream = new MemoryStream();
+	slice.CopyTo(drained);
+	println(drained.Length);
+
+	// List<int>: every Add may grow and allocate a value cell per element
+	numbers: List<int> = new List<int>();
+	i = 0;
+	while i < 200
+	{
+		numbers.Add(i * 3);
+		i = i + 1;
+	}
+	println(numbers.Count);
+	println(numbers[199]);
+
+	// ToArray: allocate then fill with a cell per element
+	copied: int[] = numbers.ToArray();
+	println(copied.Length);
+	println(copied[100]);
+
+	// GetRange, which appends into a growing list
+	window: List<int> = numbers.GetRange(10, 30);
+	println(window.Count);
+	numbers.Capacity = 400;
+	println(numbers.Capacity);
+	numbers.TrimExcess();
+	println(numbers.Capacity);
+
+	// LINQ: sort, chunks, windows, distinct over inputs large enough to grow
+	// the seen table and to refill the window buffer many times
+	values: int[] = new int[120];
+	i = 0;
+	while i < 120
+	{
+		values[i] = (i * 37) % 89;
+		i = i + 1;
+	}
+
+	sorted: int[] = values.Sort().Collect();
+	println(sorted.Length);
+	println(sorted[0]);
+	println(sorted[119]);
+
+	chunks: int[][] = values.Chunks(7).Collect();
+	println(chunks.Length);
+
+	windows: int[][] = values.Windows(9).Collect();
+	println(windows.Length);
+	println(windows[111].Length);
+
+	distinct: int[] = values.Distinct().Collect();
+	println(distinct.Length);
+
+	byParity: int[] = values.DistinctBy(|x| => x % 2).Collect();
+	println(byParity.Length);
+
+	pair: Pair<int[], int[]> = values.Partition(|x| => x % 3 == 0);
+	println(pair.First.Length);
+	println(pair.Second.Length);
+
+	println("gc stress done");
+}

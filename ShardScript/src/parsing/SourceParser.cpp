@@ -1,3564 +1,3267 @@
+#include <shard/lexical/SyntaxFacts.hpp>
 #include <shard/parsing/SourceParser.hpp>
-#include <shard/lexical/SourceProvider.hpp>
-#include <shard/parsing/MemberDeclarationInfo.hpp>
 
-#include <string>
-#include <shard/parsing/SyntaxTree.hpp>
+#include <gmt/InlineVector.hpp>
 
-#include <shard/analysis/TextLocation.hpp>
-#include <shard/analysis/DiagnosticsContext.hpp>
-
-#include <shard/parsing/SyntaxToken.hpp>
-#include <shard/lexical/TokenType.hpp>
-#include <shard/parsing/SyntaxFacts.hpp>
-#include <shard/parsing/SyntaxKind.hpp>
-#include <shard/parsing/SyntaxNode.hpp>
-
-#include <shard/parsing/nodes/CompilationUnitSyntax.hpp>
-#include <shard/parsing/nodes/TypeDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/AttributeSyntax.hpp>
-#include <shard/parsing/nodes/ParametersListSyntax.hpp>
-#include <shard/parsing/nodes/BodyDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/StatementSyntax.hpp>
-#include <shard/parsing/nodes/ArgumentsListSyntax.hpp>
-#include <shard/parsing/nodes/ExpressionSyntax.hpp>
-#include <shard/parsing/nodes/StatementsBlockSyntax.hpp>
-#include <shard/parsing/nodes/TypeSyntax.hpp>
-
-#include <shard/parsing/nodes/TypeArgumentsListSyntax.hpp>
-#include <shard/parsing/nodes/TypeParametersListSyntax.hpp>
-#include <shard/parsing/nodes/WhereClauseSyntax.hpp>
-
-#include <shard/parsing/nodes/Loops/ForStatementSyntax.hpp>
-#include <shard/parsing/nodes/Loops/WhileStatementSyntax.hpp>
-#include <shard/parsing/nodes/Loops/UntilStatementSyntax.hpp>
-
-#include <shard/parsing/nodes/MemberDeclarations/MethodDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/OperatorDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/FieldDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/PropertyDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/NamespaceDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/EnumDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/EnumFieldDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/ClassDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/StructDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/AccessorDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/ConstructorDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/IndexatorDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/DelegateDeclarationSyntax.hpp>
-
-#include <shard/parsing/nodes/Directives/UsingDirectiveSyntax.hpp>
-
-#include <shard/parsing/nodes/Statements/ConditionalClauseSyntax.hpp>
-#include <shard/parsing/nodes/Statements/ReturnStatementSyntax.hpp>
-#include <shard/parsing/nodes/Statements/DeferStatementSyntax.hpp>
-#include <shard/parsing/nodes/Statements/ThrowStatementSyntax.hpp>
-#include <shard/parsing/nodes/Statements/VariableStatementSyntax.hpp>
-#include <shard/parsing/nodes/Statements/ExpressionStatementSyntax.hpp>
-#include <shard/parsing/nodes/Statements/BreakStatementSyntax.hpp>
-#include <shard/parsing/nodes/Statements/ContinueStatementSyntax.hpp>
-#include <shard/parsing/nodes/Statements/TryStatementSyntax.hpp>
-#include <shard/parsing/nodes/Statements/SwitchStatementSyntax.hpp>
-#include <shard/parsing/nodes/Statements/SwitchCaseClauseSyntax.hpp>
-
-#include <shard/parsing/nodes/Expressions/LiteralExpressionSyntax.hpp>
-#include <shard/parsing/nodes/Expressions/BinaryExpressionSyntax.hpp>
-#include <shard/parsing/nodes/Expressions/UnaryExpressionSyntax.hpp>
-#include <shard/parsing/nodes/Expressions/AwaitExpressionSyntax.hpp>
-#include <shard/parsing/nodes/Expressions/ObjectExpressionSyntax.hpp>
-#include <shard/parsing/nodes/Expressions/LinkedExpressionSyntax.hpp>
-#include <shard/parsing/nodes/Expressions/CollectionExpressionSyntax.hpp>
-#include <shard/parsing/nodes/Expressions/LambdaExpressionSyntax.hpp>
-#include <shard/parsing/nodes/Expressions/TypeExpressionSyntax.hpp>
-#include <shard/parsing/nodes/Expressions/TernaryExpressionSyntax.hpp>
-#include <shard/parsing/nodes/Expressions/CastExpressionSyntax.hpp>
-#include <shard/parsing/nodes/Expressions/IsExpressionSyntax.hpp>
-#include <shard/parsing/nodes/Expressions/IsPatternSyntax.hpp>
-
-#include <shard/parsing/nodes/Types/ArrayTypeSyntax.hpp>
-#include <shard/parsing/nodes/Types/IdentifierNameTypeSyntax.hpp>
-#include <shard/parsing/nodes/Types/QualifiedNameTypeSyntax.hpp>
-#include <shard/parsing/nodes/Types/NullableTypeSyntax.hpp>
-#include <shard/parsing/nodes/Types/PredefinedTypeSyntax.hpp>
-#include <shard/parsing/nodes/Types/GenericTypeSyntax.hpp>
-#include <shard/parsing/nodes/Types/DelegateTypeSyntax.hpp>
-
-#include <vector>
-#include <initializer_list>
-#include <set>
-#include <new>
-#include <cwctype>
+#include <iterator>
+#include <unordered_set>
 
 using namespace shard;
 
-static bool CanStartCompilationUnit(const SyntaxToken& token)
+namespace detail
 {
-	return token.Type == TokenType::UsingKeyword
-		|| token.Type == TokenType::NamespaceKeyword
-		|| token.Type == TokenType::FunctionKeyword
-		|| token.Type == TokenType::InitKeyword
-		|| token.Type == TokenType::OpenSquare
-	    || IsModifier(token.Type)
-	    || IsMemberKeyword(token.Type)
-	    || IsTypeKeyword(token.Type);
+	template<typename T>
+	std::span<T> commit_array(gmt::Arena& arena, const std::pmr::vector<T>& list)
+	{
+		std::span<T> span = arena.emplace_array<T>(list.size());
+		std::copy(list.begin(), list.end(), span.data());
+		return span;
+	}
+
+	static bool try_consume_generic_closer(SourceProvider& reader, SyntaxToken& closerToken)
+	{
+		if (!reader.can_consume())
+			return false;
+
+		TokenType type = reader.current().get_type();
+		if (type == TokenType::GreaterOperator)
+		{
+			closerToken = reader.current();
+			reader.consume();
+			return true;
+		}
+
+		if (type == TokenType::RightShiftOperator)
+		{
+			// '>>' closes two levels at once
+			SyntaxToken shiftToken = reader.current();
+			reader.consume();
+
+			SyntaxToken syntheticGreater(TokenType::GreaterOperator, L">", shiftToken.get_location(), shiftToken.is_missing());
+			closerToken = syntheticGreater;
+			reader.put_back(syntheticGreater);
+			return true;
+		}
+
+		return false;
+	}
+
+	static bool can_follow_type(TokenType type) noexcept
+	{
+		switch (type)
+		{
+			case TokenType::Delimeter:			// member access
+			case TokenType::OpenCurl:			// invocation
+			case TokenType::CloseCurl:
+			case TokenType::CloseSquare:
+			case TokenType::CloseBrace:
+			case TokenType::Colon:
+			case TokenType::Semicolon:
+			case TokenType::Comma:
+			case TokenType::Question:
+			case TokenType::EqualsOperator:
+			case TokenType::NotEqualsOperator:
+			case TokenType::OrOperator:
+			case TokenType::AndOperator:
+			case TokenType::PipeOperator:
+			case TokenType::AmpersandOperator:
+			case TokenType::IsOperator:
+			case TokenType::AsOperator:
+				return true;
+
+			default:
+				return false;
+		}
+	}
 }
 
-static void SynchronizeToNextTopLevel(SourceProvider& reader)
+SourceParser::RecoveryContext::Guard::Guard(
+	SourceParser& parser,
+	SyntaxKind kind
+) :
+	m_parser(parser)
 {
-	int braceDepth = 0;
-	int parenDepth = 0;
+	m_parser.m_recovery.parseStack.push_back(kind);
+}
 
-	while (reader.CanConsume())
+SourceParser::RecoveryContext::Guard::~Guard()
+{
+	m_parser.m_recovery.parseStack.pop_back();
+}
+
+void SourceParser::RecoveryContext::Guard::set_state(SyntaxKind state)
+{
+	m_parser.m_recovery.parseStack.back() = state;
+}
+
+SourceParser::DepthGuard::DepthGuard(int& depth)
+	: m_depth(depth)
+{
+	++m_depth;
+}
+
+SourceParser::DepthGuard::~DepthGuard()
+{
+	--m_depth;
+}
+
+SourceParser::ProgressGuard::ProgressGuard(SourceProvider& reader)
+	: m_reader(reader)
+{ }
+
+bool SourceParser::ProgressGuard::progressed()
+{
+	if (!m_reader.can_consume())
+		return true;
+
+	const TextLocation location = m_reader.current().get_location();
+	if (location.get_line() == m_line && location.get_offset() == m_offset)
+		return ++m_stalled < max_stalled_iterations;
+
+	m_line = location.get_line();
+	m_offset = location.get_offset();
+	m_stalled = 0;
+	return true;
+}
+
+SourceParser::AnchorClass SourceParser::anchor_class_of(SyntaxKind kind) noexcept
+{
+	switch (kind)
 	{
-		SyntaxToken token = reader.Current();
-		if (braceDepth == 0 && parenDepth == 0 && CanStartCompilationUnit(token))
-			return;
+		case SyntaxKind::CompilationUnit:
+			return AnchorCompilationUnit;
 
-		switch (token.Type)
+		case SyntaxKind::StructDeclaration:
+		case SyntaxKind::InterfaceDeclaration:
+			return AnchorMemberList;
+
+		case SyntaxKind::StatementsBlock:
+			return AnchorStatementList;
+
+		case SyntaxKind::EnumDeclaration:
+		case SyntaxKind::EnumFieldDeclaration:
+			return AnchorEnumBody;
+
+		// every list-shaped construct resumes at its own separators
+		default:
+			return AnchorDelimitedList;
+	}
+}
+
+bool SourceParser::is_resume_anchor(std::uint32_t anchors, TokenType type) noexcept
+{
+	// '}' ends whatever construct is being recovered, so every frame stops there
+	if (type == TokenType::CloseBrace)
+		return true;
+
+	if ((anchors & AnchorCompilationUnit) != 0 && can_start_compilation_unit(type))
+		return true;
+
+	if ((anchors & AnchorMemberList) != 0 && can_start_member_declaration(type))
+		return true;
+
+	if ((anchors & AnchorStatementList) != 0 && can_start_statement(type))
+		return true;
+
+	if ((anchors & AnchorEnumBody) != 0 && (type == TokenType::Comma || type == TokenType::Identifier))
+		return true;
+
+	if ((anchors & AnchorDelimitedList) != 0)
+	{
+		switch (type)
 		{
-			case TokenType::OpenBrace:
-			{
-				++braceDepth;
-				break;
-			}
-
-			case TokenType::CloseBrace:
-			{
-				if (braceDepth > 0)
-					--braceDepth;
-			
-				break;
-			}
-
-			case TokenType::OpenCurl:
-			{
-				++parenDepth;
-				break;
-			}
-
 			case TokenType::CloseCurl:
-			{
-				if (parenDepth > 0)
-					--parenDepth;
-			
-				break;
-			}
+			case TokenType::CloseSquare:
+			case TokenType::CloseBrace:
+			case TokenType::Comma:
+			case TokenType::Semicolon:
+			case TokenType::GreaterOperator:
+			case TokenType::RightShiftOperator:
+			case TokenType::ArrowOperator:
+			case TokenType::LambdaOperator:
+			case TokenType::PipeOperator:
+				return true;
 
 			default:
 				break;
 		}
-
-		reader.Consume();
 	}
+
+	return false;
 }
 
-void SourceParser::FromSourceProvider(SyntaxTree& syntaxTree, SourceProvider& reader)
+std::uint32_t SourceParser::active_anchor_mask() const
 {
-	auto unit = ReadCompilationUnit(reader);
-	syntaxTree.CompilationUnits.push_back(std::move(unit));
+	// a frame only widens the resume set of the frames around it, so duplicate
+	// classes collapse into one bit
+	std::uint32_t mask = 0;
+	for (const SyntaxKind& kind : m_recovery.parseStack)
+		mask |= static_cast<std::uint32_t>(anchor_class_of(kind));
+
+	if (mask == 0)
+		mask = static_cast<std::uint32_t>(AnchorDelimitedList);
+
+	return mask;
 }
 
-std::unique_ptr<CompilationUnitSyntax> SourceParser::ReadCompilationUnit(SourceProvider& reader)
-{
-	ExpressionDepth = 0;
-	OperatorsInExpression = 0;
-	BlockDepth = 0;
-	LinkedExpressionDepth = 0;
-	auto unit = std::make_unique<CompilationUnitSyntax>();
-	CompilationUnitSyntax* rawUnit = unit.get();
+SourceParser::SourceParser(SyntaxTree& syntaxTree, DiagnosticsContext& diagnostics) :
+	m_syntaxTree(syntaxTree),
+	m_diagnostics(diagnostics),
+	m_recovery()
+{ }
 
-	int loopGuard = 0;
-	while (reader.CanConsume())
+SourceParser::~SourceParser() = default;
+
+SyntaxToken SourceParser::expect(SourceProvider& reader, TokenType type, const wchar_t* message)
+{
+	if (!reader.can_consume())
 	{
-		if (++loopGuard > 10000)
+		if (message != nullptr)
 		{
-			Diagnostics.ReportError(reader.Current(), L"Parser loop detected - aborting compilation unit");
-			return unit;
+			SyntaxToken eofToken(TokenType::EndOfFile, L"", TextLocation());
+			m_diagnostics.report_error(eofToken, message);
 		}
 
-		SyntaxToken token = reader.Current();
-		switch (token.Type)
+		return SyntaxToken(type, L"", TextLocation(), true);
+	}
+
+	SyntaxToken current = reader.current();
+	if (current.get_type() == type)
+	{
+		reader.consume();
+		return current;
+	}
+
+	if (message != nullptr)
+		m_diagnostics.report_error(current, message);
+
+	// try to synchronize - skip until we find the expected token or a sync point
+	if (skip_towards(reader, { type }, 5))
+	{
+		current = reader.current();
+		reader.consume();
+		return current;
+	}
+
+	// return missing token
+	return SyntaxToken(type, L"", current.get_location(), true);
+}
+
+bool SourceParser::matches(SourceProvider& reader, std::initializer_list<TokenType> types)
+{
+	if (!reader.can_consume())
+		return false;
+
+	SyntaxToken current = reader.current();
+	for (const TokenType& type : types)
+	{
+		if (current.get_type() == type)
+			return true;
+	}
+
+	return false;
+}
+
+bool SourceParser::try_match(SourceProvider& reader, std::initializer_list<TokenType> types, const wchar_t* errorMessage, int maxSkips)
+{
+	if (!reader.can_consume())
+		return false;
+
+	if (matches(reader, types))
+		return true;
+
+	if (errorMessage != nullptr)
+		m_diagnostics.report_error(reader.current(), errorMessage);
+
+	// try to synchronize to one of expected tokens
+	return skip_towards(reader, types, maxSkips);
+}
+
+bool SourceParser::skip_towards(SourceProvider& reader, std::initializer_list<TokenType> expectedTokens, int maxSkips)
+{
+	// local recovery tier: skip a bounded run of foreign tokens looking for an
+	// expected one; structural recovery is try_synchronize's job
+	int skipped = 0;
+	while (reader.can_consume() && skipped < maxSkips)
+	{
+		SyntaxToken current = reader.current();
+
+		for (TokenType expected : expectedTokens)
+		{
+			if (current.get_type() == expected)
+				return true;
+		}
+
+		if (is_synchronization_token(current.get_type()))
+			return false;
+
+		reader.consume();
+		++skipped;
+	}
+
+	return false;
+}
+
+bool SourceParser::try_match_identifier(SourceProvider& reader, int maxSkips)
+{
+	if (!reader.can_consume())
+		return false;
+
+	SyntaxToken current = reader.current();
+	if (is_identifier_like(current.get_type()))
+		return true;
+
+	if (is_reserved_identifier(current.get_type()))
+	{
+		m_diagnostics.report_error(current, L"Identifier cannot be a reserved keyword.");
+		return false;
+	}
+
+	// skip a bounded run of foreign tokens looking for an identifier
+	return skip_towards(reader, { TokenType::Identifier }, maxSkips);
+}
+
+void SourceParser::FromSourceProvider(SourceProvider& reader)
+{
+	auto unit = read_compilation_unit(reader);
+	m_syntaxTree.add_unit(unit);
+}
+
+TranslationUnitSyntax* SourceParser::read_compilation_unit(SourceProvider& reader)
+{
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto unit = arena.emplace_obj<TranslationUnitSyntax>();
+
+	gmt::inline_ref_vector<UsingDirectiveSyntax, 10> usings{};
+	gmt::inline_ref_vector<MemberDeclarationSyntax, 10> members{};
+
+	RecoveryContext::Guard parseContext(*this, SyntaxKind::CompilationUnit);
+
+	ProgressGuard progress(reader);
+	while (reader.can_consume())
+	{
+		if (!progress.progressed())
+		{
+			m_diagnostics.report_error(reader.current(), L"Parser made no progress - aborting compilation unit");
+			break;
+		}
+
+		SyntaxToken token = reader.current();
+		switch (token.get_type())
 		{
 			case TokenType::UsingKeyword:
 			{
-				if (rawUnit->Namespace != nullptr || !rawUnit->Members.empty())
-				{
-					Diagnostics.ReportError(token, L"Using directive must be declared at the top of the compilation unit");
-				}
+				if (unit->has_namespace() || unit->get_members().size() != 0)
+					m_diagnostics.report_error(token, L"Using directive must be declared at the top of the compilation unit");
 
-				auto pDirective = ReadUsingDirective(reader, rawUnit);
-				pDirective->Parent = rawUnit;
-				rawUnit->Usings.push_back(std::move(pDirective));
+				usings.push_back(read_using_directive(reader, unit));
 				break;
 			}
 
 			case TokenType::NamespaceKeyword:
 			{
-				if (!rawUnit->Members.empty())
-				{
-					Diagnostics.ReportError(token, L"Namespace directive must be declared before any member declarations");
-				}
+				if (unit->get_members().size() != 0)
+					m_diagnostics.report_error(token, L"Namespace directive must be declared before any member declarations");
 
-				if (rawUnit->Namespace != nullptr)
+				if (unit->has_namespace())
 				{
-					Diagnostics.ReportError(token, L"Only one namespace declaration is allowed per compilation unit");
-					reader.Consume();
-					
-					while (reader.CanConsume() && reader.Current().Type != TokenType::Semicolon)
-						reader.Consume();
+					m_diagnostics.report_error(token, L"Only one namespace declaration is allowed per compilation unit");
+					reader.consume();
 
-					if (reader.CanConsume())
-						reader.Consume();
-					
+					while (reader.can_consume() && reader.current().get_type() != TokenType::Semicolon)
+						reader.consume();
+
+					if (reader.can_consume())
+						reader.consume();
+
 					break;
 				}
 
-				auto pNamespace = ReadNamespaceDeclaration(reader, rawUnit);
-				pNamespace->Parent = rawUnit;
-				rawUnit->Namespace = std::move(pNamespace);
+				auto directive = read_namespace_directive(reader, unit);
+				unit->set_namespace(directive);
 				break;
 			}
 
 			default:
 			{
-				SyntaxToken peek = reader.Peek();
-				if (IsMemberDeclaration(token.Type, peek.Type))
+				if (can_start_member_declaration(token.get_type()))
 				{
-					auto pMember = ReadMemberDeclaration(reader, rawUnit);
-					if (pMember == nullptr)
-					{
-						SynchronizeToNextTopLevel(reader);
-						break;
-					}
+					MemberDeclarationSyntax* member = read_member_declaration(reader, unit);
+					if (member != nullptr)
+						members.push_back(member);
 
-					pMember->Parent = rawUnit;
-					rawUnit->Members.push_back(std::move(pMember));
 					break;
 				}
 
-				Diagnostics.ReportError(token, L"Unknown token in compilation unit declaration");
-				reader.Consume();
+				m_diagnostics.report_error(token, L"Unknown token in compilation unit declaration");
+				reader.consume();
+				try_synchronize(reader);
 				break;
 			}
 		}
 	}
 
+	unit->set_usings(usings.commit_array(arena));
+	unit->set_members(members.commit_array(arena));
 	return unit;
 }
 
-std::unique_ptr<UsingDirectiveSyntax> SourceParser::ReadUsingDirective(SourceProvider& reader, SyntaxNode* parent)
+UsingDirectiveSyntax* SourceParser::read_using_directive(SourceProvider& reader, SyntaxNode* parent)
 {
-	auto syntax = std::make_unique<UsingDirectiveSyntax>(parent);
-	syntax->UsingKeywordToken = Expect(reader, TokenType::UsingKeyword, L"Exprected 'using' keyword");
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<UsingDirectiveSyntax>(parent);
+	syntax->set_using_keyword(expect(reader, TokenType::UsingKeyword, L"Expected 'using' keyword"));
 
-	while (reader.CanConsume())
+	gmt::inline_vector<SyntaxToken, 10> qualifier{};
+	while (reader.can_consume())
 	{
-		if (!TryMatchIdentifier(reader, 3))
+		if (!try_match_identifier(reader, 3))
 		{
-			if (TryMatch(reader, { TokenType::Semicolon }, nullptr, 10))
+			if (try_match(reader, { TokenType::Semicolon }, nullptr, 10))
 			{
-				syntax->SemicolonToken = reader.Current();
-				reader.Consume();
+				syntax->set_semicolon(reader.current());
+				reader.consume();
 			}
 
 			break;
 		}
 
-		SyntaxToken identifier = reader.Current();
-		syntax->TokensList.push_back(identifier);
-		reader.Consume();
+		qualifier.push_back(reader.current());
+		reader.consume();
 
-		if (!TryMatch(reader, { TokenType::Delimeter, TokenType::Semicolon }, L"Expected separator token '.' or closing token ';'", 3))
-		{
+		if (!try_match(reader, { TokenType::Delimeter, TokenType::Semicolon }, L"Expected separator token '.' or closing token ';'", 3))
 			break;
-		}
 
-		SyntaxToken separatorToken = reader.Current();
-		reader.Consume();
+		SyntaxToken separatorToken = reader.current();
+		reader.consume();
 
-		if (separatorToken.Type == TokenType::Semicolon)
+		if (separatorToken.get_type() == TokenType::Semicolon)
 		{
-			syntax->SemicolonToken = separatorToken;
+			syntax->set_semicolon(separatorToken);
 			break;
 		}
 	}
 
+	syntax->set_qualifier(qualifier.commit_array(arena));
 	return syntax;
 }
 
-std::unique_ptr<NamespaceDeclarationSyntax> SourceParser::ReadNamespaceDeclaration(SourceProvider& reader, SyntaxNode* parent)
+NamespaceDirectiveSyntax* SourceParser::read_namespace_directive(SourceProvider& reader, SyntaxNode* parent)
 {
-	auto syntax = std::make_unique<NamespaceDeclarationSyntax>(parent);
-	syntax->DeclareToken = Expect(reader, TokenType::NamespaceKeyword, L"Expected 'namespace' keyword");
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<NamespaceDirectiveSyntax>(parent);
+	syntax->set_namespace_keyword(expect(reader, TokenType::NamespaceKeyword, L"Expected 'namespace' keyword"));
 
-	if (!TryMatchIdentifier(reader, 5))
+	gmt::inline_vector<SyntaxToken, 10> qualifier{};
+
+	if (!try_match_identifier(reader, 5))
 	{
-		// Create missing identifier if we couldn't recover
-		syntax->IdentifierToken = SyntaxToken(TokenType::Identifier, L"", TextLocation(), true);
-		syntax->IdentifierTokens.push_back(syntax->IdentifierToken);
+		// create missing identifier if we couldn't recover
+		qualifier.push_back(SyntaxToken(TokenType::Identifier, L"", TextLocation(), true));
 	}
 	else
 	{
-		syntax->IdentifierToken = reader.Current();
-		syntax->IdentifierTokens.push_back(syntax->IdentifierToken);
-		reader.Consume();
+		qualifier.push_back(reader.current());
+		reader.consume();
 	}
 
-	SyntaxToken current = reader.Current();
-	while (current.Type == TokenType::Delimeter)
+	while (reader.can_consume() && reader.current().get_type() == TokenType::Delimeter)
 	{
-		reader.Consume(); // consume '.'
-		if (!TryMatchIdentifier(reader, 5))
-		{
-			// Error recovery: expected identifier after '.'
-			break;
-		}
+		reader.consume(); // consume '.'
+		if (!try_match_identifier(reader, 5))
+			break; // error recovery: expected identifier after '.'
 
-		SyntaxToken identifier = reader.Current();
-		syntax->IdentifierTokens.push_back(identifier);
-		reader.Consume();
-		current = reader.Current();
+		qualifier.push_back(reader.current());
+		reader.consume();
 	}
 
-	syntax->SemicolonToken = Expect(reader, TokenType::Semicolon, L"Expected ';' after namespace declaration");
+	syntax->set_semicolon(expect(reader, TokenType::Semicolon, L"Expected ';' after namespace declaration"));
+	syntax->set_qualifier(qualifier.commit_array(arena));
 	return syntax;
 }
 
-std::unique_ptr<MemberDeclarationSyntax> SourceParser::ReadMemberDeclaration(SourceProvider& reader, SyntaxNode* parent)
+MemberDeclarationSyntax* SourceParser::read_member_declaration(SourceProvider& reader, SyntaxNode* parent)
 {
-	MemberDeclarationInfo info;
-	info.Attributes = ReadAttributeList(reader, parent);
-	info.Modifiers = ReadMemberModifiers(reader);
+	DepthGuard depthGuard(m_expressionDepth);
+	if (m_expressionDepth > max_expression_depth)
+	{
+		m_diagnostics.report_error(reader.current(), L"Declaration is too deeply nested");
 
-	if (!reader.CanConsume())
+		// skip only to the next boundary of the enclosing construct; consuming the
+		// rest of the file here threw away every declaration that followed
+		try_synchronize(reader);
 		return nullptr;
-
-	SyntaxToken current = reader.Current();
-
-	// Declaration prediction: class, struct, interface, delegate
-	if (IsTypeKeyword(current.Type))
-	{
-		info.DeclareType = current;
-		reader.Consume();
-
-		switch (current.Type)
-		{
-			case TokenType::ClassKeyword:
-				return ReadClassDeclaration(reader, info, parent);
-
-			case TokenType::StructKeyword:
-				return ReadStructDeclaration(reader, info, parent);
-
-			case TokenType::InterfaceKeyword:
-				return ReadInterfaceDeclaration(reader, info, parent);
-
-			case TokenType::DelegateKeyword:
-				return ReadDelegateDeclaration(reader, info, parent);
-
-			case TokenType::EnumKeyword:
-				return ReadEnumDeclaration(reader, info, parent);
-
-			default:
-				Diagnostics.ReportError(info.DeclareType, L"Unsupported member keyword");
-				return nullptr;
-		}
 	}
 
-	// Declaration prediction: func name<T>(params) -> type { }
-	if (current.Type == TokenType::FunctionKeyword)
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+
+	AttributesListSyntax* attributes = read_attributes_list(reader, parent);
+
+	gmt::inline_vector<SyntaxToken, 10> modifiers{};
+	read_member_modifiers(reader, modifiers.get_vector());
+
+	if (!reader.can_consume())
 	{
-		reader.Consume(); // fn
-		if (!TryMatchIdentifier(reader, 3))
-		{
-			info.Identifier = SyntaxToken(TokenType::Identifier, L"", TextLocation(), true);
-		}
-		else
-		{
-			info.Identifier = reader.Current();
-			reader.Consume();
-		}
-
-		if (reader.Current().Type == TokenType::LessOperator)
-			info.Generics = ReadTypeParametersList(reader, parent);
-
-		return ReadMethodDeclaration(reader, info, parent);
+		SyntaxToken eofToken(TokenType::EndOfFile, L"", TextLocation());
+		m_diagnostics.report_error(eofToken, L"Expected member declaration");
+		return nullptr;
 	}
 
-	// Declaration prediction: operator +(params) -> type { }
-	if (current.Type == TokenType::OperatorKeyword)
-	{
-		reader.Consume(); // operator
-		return ReadOperatorDeclaration(reader, info, parent);
-	}
+	SyntaxToken current = reader.current();
+	MemberDeclarationSyntax* member = nullptr;
 
-	// Declaration prediction: init(params) { }
-	if (current.Type == TokenType::InitKeyword)
+	switch (current.get_type())
 	{
-		reader.Consume(); // init
-		info.Identifier = SyntaxToken(TokenType::InitKeyword, L"init", TextLocation(), false);
-		return ReadConstructorDeclaration(reader, info, parent);
-	}
-
-	// Declaration prediction: indexer[params]: type { }
-	if (current.Type == TokenType::IndexerKeyword)
-	{
-		reader.Consume(); // indexer
-		info.Identifier = current;
-		return ReadIndexatorDeclaration(reader, info, parent);
-	}
-
-	// Declaration prediction: Identifier: type ...
-	if (current.Type == TokenType::Identifier)
-	{
-		info.Identifier = current;
-		reader.Consume();
-
-		SyntaxToken next = reader.Current();
-		if (next.Type == TokenType::OpenCurl)
+		case TokenType::StructKeyword:
 		{
-			Diagnostics.ReportError(info.Identifier, L"Missed 'fn' keyword");
-			return ReadMethodDeclaration(reader, info, parent);
+			member = read_struct_declaration(reader, parent);
+			break;
 		}
 
-		if (!TryMatch(reader, { TokenType::Colon }, L"Expected ':' after identifier", 3))
-			return nullptr;
-
-		reader.Consume(); // :
-		info.ReturnType = ReadType(reader, parent);
-		if (info.ReturnType == nullptr)
+		case TokenType::InterfaceKeyword:
 		{
-			Diagnostics.ReportError(reader.Current(), L"Expected type after ':'");
-			return nullptr;
+			member = read_interface_declaration(reader, parent);
+			break;
 		}
 
-		next = reader.Current();
-		if (next.Type == TokenType::OpenBrace)
+		case TokenType::EnumKeyword:
 		{
-			return ReadPropertyDeclaration(reader, info, parent);
+			member = read_enum_declaration(reader, parent);
+			break;
 		}
-		else if (next.Type == TokenType::ArrowOperator) // =>
+
+		case TokenType::FunctionKeyword:
 		{
-			return ReadComputedPropertyDeclaration(reader, info, parent);
+			member = read_function_declaration(reader, parent);
+			break;
 		}
-		else if (next.Type == TokenType::AssignOperator || next.Type == TokenType::Semicolon)
+
+		case TokenType::NewKeyword:
 		{
-			if (parent->Kind == SyntaxKind::InterfaceDeclaration)
+			member = read_constructor_declaration(reader, parent);
+			break;
+		}
+
+		case TokenType::DropKeyword:
+		{
+			member = read_drop_declaration(reader, parent);
+			break;
+		}
+
+		case TokenType::OperatorKeyword:
+		{
+			member = read_operator_declaration(reader, parent);
+			break;
+		}
+
+		case TokenType::DelegateKeyword:
+		{
+			member = read_delegate_declaration(reader, parent);
+			break;
+		}
+
+		case TokenType::Identifier:
+		{
+			TokenType nextType = reader.peek(0).get_type();
+			if (nextType == TokenType::LessOperator)
 			{
-				if (next.Type == TokenType::AssignOperator)
+				int offset = 0;
+				int depth = 0;
+
+				while (offset < max_scan_distance)
 				{
-					Diagnostics.ReportError(next, L"Interfaces cannot contain fields");
-					return nullptr;
+					TokenType scanType = reader.peek(offset).get_type();
+					switch (scanType)
+					{
+						case TokenType::LessOperator:
+						case TokenType::LeftShiftOperator:
+						{
+							depth += (scanType == TokenType::LeftShiftOperator) ? 2 : 1;
+							break;
+						}
+
+						case TokenType::GreaterOperator:
+						case TokenType::RightShiftOperator:
+						{
+							depth -= (scanType == TokenType::RightShiftOperator) ? 2 : 1;
+							break;
+						}
+
+						default:
+							break;
+					}
+
+					if (scanType != TokenType::Identifier &&
+						scanType != TokenType::Comma &&
+						!is_predefined_type(scanType))
+					{
+						break;
+					}
+
+					++offset;
+					if (depth <= 0)
+						break;
 				}
 
-				auto syntax = std::make_unique<PropertyDeclarationSyntax>(info, parent);
-				syntax->SemicolonToken = next;
-				reader.Consume();
-
-				auto getter = std::make_unique<AccessorDeclarationSyntax>(syntax.get());
-				getter->KeywordToken = SyntaxToken(TokenType::GetKeyword, L"get", info.Identifier.Location, false);
-				syntax->Getter = std::move(getter);
-
-				return syntax;
+				nextType = reader.peek(offset).get_type();
 			}
 
-			return ReadFieldDeclaration(reader, info, parent);
-		}
-		else
-		{
-			Diagnostics.ReportError(next, L"Expected '{', '=>', '=' or ';' after type");
+			if (nextType == TokenType::Colon)
+			{
+				member = read_field_declaration(reader, parent);
+				break;
+			}
+
+			if (nextType == TokenType::ArrowOperator)
+			{
+				member = read_property_declaration(reader, parent);
+				break;
+			}
+
+			if (nextType == TokenType::OpenSquare)
+			{
+				member = read_indexator_declaration(reader, parent);
+				break;
+			}
+
+			m_diagnostics.report_error(current, L"Expected member declaration");
+
+			if (reader.can_consume())
+				reader.consume();
+
+			try_synchronize(reader);
 			return nullptr;
-		}
-	}
-
-	if (IsPredefinedType(current.Type))
-	{
-		Diagnostics.ReportError(current, L"Expected 'func' keyword. In ShardScript methods are declared as 'func Name() -> Type'");
-		return nullptr;
-	}
-
-	Diagnostics.ReportError(current, L"Expected member declaration");
-	reader.Consume();
-	return nullptr;
-}
-
-std::unique_ptr<ClassDeclarationSyntax> SourceParser::ReadClassDeclaration(SourceProvider& reader, MemberDeclarationInfo& info, SyntaxNode* parent)
-{
-	auto syntax = std::make_unique<ClassDeclarationSyntax>(info, parent);
-	if (TryMatchIdentifier(reader, 5))
-	{
-		syntax->IdentifierToken = reader.Current();
-		reader.Consume();
-	}
-	else
-	{
-		syntax->IdentifierToken = SyntaxToken(TokenType::Identifier, L"", TextLocation(), true);
-	}
-
-	SyntaxToken current = reader.Current();
-	if (current.Type == TokenType::LessOperator)
-	{
-		syntax->TypeParameters = ReadTypeParametersList(reader, syntax.get());
-	}
-
-	while (reader.CanConsume() && reader.Current().Type == TokenType::WhereKeyword)
-	{
-		auto whereClause = ReadWhereClause(reader, syntax.get());
-		if (whereClause != nullptr)
-			syntax->WhereClauses.push_back(std::move(whereClause));
-	}
-
-	current = reader.Current();
-	if (current.Type == TokenType::Colon)
-	{
-		reader.Consume();
-		syntax->BaseInterfaces = ReadBaseInterfacesList(reader, syntax.get());
-	}
-
-	if (TryMatch(reader, { TokenType::OpenBrace, TokenType::Semicolon }, L"Expected class body '{' or semicolon ';'", 5))
-	{
-		current = reader.Current();
-		if (current.Type == TokenType::OpenBrace)
-		{
-			ReadTypeBody(reader, syntax.get());
-		}
-	}
-
-	return syntax;
-}
-
-std::unique_ptr<StructDeclarationSyntax> SourceParser::ReadStructDeclaration(SourceProvider& reader, MemberDeclarationInfo& info, SyntaxNode* parent)
-{
-	auto syntax = std::make_unique<StructDeclarationSyntax>(info, parent);
-
-	if (TryMatchIdentifier(reader, 5))
-	{
-		syntax->IdentifierToken = reader.Current();
-		reader.Consume();
-	}
-	else
-	{
-		syntax->IdentifierToken = SyntaxToken(TokenType::Identifier, L"", TextLocation(), true);
-	}
-
-	SyntaxToken current = reader.Current();
-	if (current.Type == TokenType::LessOperator)
-	{
-		syntax->TypeParameters = ReadTypeParametersList(reader, syntax.get());
-	}
-
-	while (reader.CanConsume() && reader.Current().Type == TokenType::WhereKeyword)
-	{
-		auto whereClause = ReadWhereClause(reader, syntax.get());
-		if (whereClause != nullptr)
-			syntax->WhereClauses.push_back(std::move(whereClause));
-	}
-
-	current = reader.Current();
-	if (current.Type == TokenType::Colon)
-	{
-		reader.Consume();
-		syntax->BaseInterfaces = ReadBaseInterfacesList(reader, syntax.get());
-	}
-
-	if (TryMatch(reader, { TokenType::OpenBrace, TokenType::Semicolon }, L"Expected struct body '{' or semicolon ';'", 5))
-	{
-		current = reader.Current();
-		if (current.Type == TokenType::OpenBrace)
-		{
-			ReadTypeBody(reader, syntax.get());
-		}
-	}
-
-	return syntax;
-}
-
-std::unique_ptr<ConstructorDeclarationSyntax> SourceParser::ReadConstructorDeclaration(SourceProvider& reader, MemberDeclarationInfo& info, SyntaxNode* parent)
-{
-	auto syntax = std::make_unique<ConstructorDeclarationSyntax>(info, parent);
-	syntax->ParametersList = ReadParametersList(reader, syntax.get());
-
-	SyntaxToken current = reader.Current();
-	if (current.Type == TokenType::ArrowOperator)
-	{
-		Diagnostics.ReportError(current, L"Constructors cannot declare a return type");
-		reader.Consume(); // ->
-
-		current = reader.Current();
-		if (current.Type != TokenType::OpenBrace && current.Type != TokenType::Semicolon)
-		{
-			ReadType(reader, syntax.get());
-		}
-	}
-
-	current = reader.Current();
-	if (current.Type == TokenType::Semicolon)
-	{
-		syntax->Semicolon = current;
-		reader.Consume();
-		return syntax;
-	}
-
-	syntax->Body = ReadMethodBody(reader, syntax.get());
-
-	// Expression-bodied constructors require a trailing semicolon
-	if (syntax->Body != nullptr && syntax->Body->OpenBraceToken.Type != TokenType::OpenBrace)
-		syntax->Semicolon = Expect(reader, TokenType::Semicolon, L"Missing ';' token");
-
-	return syntax;
-}
-
-std::unique_ptr<MethodDeclarationSyntax> SourceParser::ReadMethodDeclaration(SourceProvider& reader, MemberDeclarationInfo& info, SyntaxNode* parent)
-{
-	auto syntax = std::make_unique<MethodDeclarationSyntax>(info, parent);
-
-	for (const SyntaxToken& modifier : info.Modifiers)
-	{
-		if (modifier.Type == TokenType::AsyncKeyword)
-		{
-			syntax->AsyncModifierToken = modifier;
-			break;
-		}
-	}
-
-	syntax->ParametersList = ReadParametersList(reader, syntax.get());
-
-	SyntaxToken current = reader.Current();
-	if (current.Type == TokenType::ArrowOperator)
-	{
-		reader.Consume(); // ->
-		syntax->ReturnType = ReadType(reader, syntax.get());
-	}
-	else
-	{
-		//syntax->ReturnType = new PredefinedTypeSyntax(SyntaxToken(TokenType::VoidKeyword, L"void", TextLocation(), false), syntax);
-		if (current.Type == TokenType::Identifier)
-		{
-			Diagnostics.ReportError(current, L"Expected '->' before return type.");
-		}
-		else if (current.Type == TokenType::OpenBrace)
-		{
-			Diagnostics.ReportError(current, L"Expected arrow and defined return type before block.");
-		}
-		else
-		{
-			Diagnostics.ReportError(current, L"Function must have a return type.");
-		}
-	}
-
-	while (reader.CanConsume() && reader.Current().Type == TokenType::WhereKeyword)
-	{
-		auto whereClause = ReadWhereClause(reader, syntax.get());
-		if (whereClause != nullptr)
-			syntax->WhereClauses.push_back(std::move(whereClause));
-	}
-
-	current = reader.Current();
-	if (current.Type == TokenType::Semicolon)
-	{
-		syntax->Semicolon = current;
-		reader.Consume();
-		return syntax;
-	}
-
-	syntax->Body = ReadMethodBody(reader, syntax.get());
-
-	// Expression-bodied methods require a trailing semicolon
-	if (syntax->Body != nullptr && syntax->Body->OpenBraceToken.Type != TokenType::OpenBrace)
-		syntax->Semicolon = Expect(reader, TokenType::Semicolon, L"Missing ';' token");
-
-	return syntax;
-}
-
-std::unique_ptr<OperatorDeclarationSyntax> SourceParser::ReadOperatorDeclaration(SourceProvider& reader, MemberDeclarationInfo& info, SyntaxNode* parent)
-{
-	SyntaxToken operatorToken = reader.Current();
-	if (operatorToken.Type == TokenType::Identifier)
-	{
-		TokenType mapped = GetTokenTypeFromOperatorName(operatorToken.Word);
-		if (mapped != TokenType::Unknown)
-			operatorToken = SyntaxToken(mapped, operatorToken.Word, operatorToken.Location, operatorToken.IsMissing);
-	}
-
-	if (!IsOverloadableOperator(operatorToken.Type))
-	{
-		Diagnostics.ReportError(operatorToken, L"Expected overloadable operator token");
-		operatorToken = SyntaxToken(TokenType::Unknown, L"", TextLocation(), true);
-	}
-	reader.Consume();
-
-	auto syntax = std::make_unique<OperatorDeclarationSyntax>(info, operatorToken, parent);
-
-	syntax->ParametersList = ReadParametersList(reader, syntax.get());
-
-	SyntaxToken current = reader.Current();
-	if (current.Type == TokenType::ArrowOperator)
-	{
-		reader.Consume(); // ->
-		syntax->ReturnType = ReadType(reader, syntax.get());
-	}
-	else
-	{
-		if (current.Type == TokenType::Identifier)
-		{
-			Diagnostics.ReportError(current, L"Expected '->' before return type.");
-		}
-		else if (current.Type == TokenType::OpenBrace)
-		{
-			Diagnostics.ReportError(current, L"Expected arrow and defined return type before block.");
-		}
-		else
-		{
-			Diagnostics.ReportError(current, L"Operator must have a return type.");
-		}
-	}
-
-	while (reader.CanConsume() && reader.Current().Type == TokenType::WhereKeyword)
-	{
-		auto whereClause = ReadWhereClause(reader, syntax.get());
-		if (whereClause != nullptr)
-			syntax->WhereClauses.push_back(std::move(whereClause));
-	}
-
-	current = reader.Current();
-	if (current.Type == TokenType::Semicolon)
-	{
-		syntax->Semicolon = current;
-		reader.Consume();
-		return syntax;
-	}
-
-	syntax->Body = ReadMethodBody(reader, syntax.get());
-
-	// Expression-bodied operators require a trailing semicolon
-	if (syntax->Body != nullptr && syntax->Body->OpenBraceToken.Type != TokenType::OpenBrace)
-		syntax->Semicolon = Expect(reader, TokenType::Semicolon, L"Missing ';' token");
-
-	return syntax;
-}
-
-std::unique_ptr<FieldDeclarationSyntax> SourceParser::ReadFieldDeclaration(SourceProvider& reader, MemberDeclarationInfo& info, SyntaxNode* parent)
-{
-	auto syntax = std::make_unique<FieldDeclarationSyntax>(info, parent);
-
-	SyntaxToken current = reader.Current();
-	switch (current.Type)
-	{
-		case TokenType::AssignOperator:
-		{
-			syntax->InitializerAssignToken = current;
-			reader.Consume();
-
-			syntax->InitializerExpression = std::move(ReadExpression(reader, syntax.get(), 0, true));
-			syntax->SemicolonToken = Expect(reader, TokenType::Semicolon, L"Expected ';' token");
-			return syntax;
-		}
-
-		case TokenType::Semicolon:
-		{
-			syntax->SemicolonToken = current;
-			reader.Consume();
-			return syntax;
 		}
 
 		default:
 		{
-			syntax->SemicolonToken = Expect(reader, TokenType::Semicolon, L"Expected ';' token");
-			return syntax;
+			m_diagnostics.report_error(current, L"Expected member declaration");
+
+			if (reader.can_consume())
+				reader.consume();
+
+			try_synchronize(reader);
+			return nullptr;
 		}
 	}
 
-	return nullptr;
+	member->set_attributes(attributes);
+	member->set_modifiers(modifiers.commit_array(arena));
+	return member;
 }
 
-std::unique_ptr<PropertyDeclarationSyntax> SourceParser::ReadComputedPropertyDeclaration(SourceProvider& reader, MemberDeclarationInfo& info, SyntaxNode* parent)
+StructDeclarationSyntax* SourceParser::read_struct_declaration(SourceProvider& reader, SyntaxNode* parent)
 {
-	auto property = std::make_unique<PropertyDeclarationSyntax>(info, parent);
-	property->ArrowToken = Expect(reader, TokenType::ArrowOperator, L"Expected '=>'");
-	property->InitializerExpression = std::move(ReadExpression(reader, property.get(), 0, true));
-	property->SemicolonToken = Expect(reader, TokenType::Semicolon, L"Expected ';' token");
-	return property;
-}
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<StructDeclarationSyntax>(parent);
+	RecoveryContext::Guard parseContext(*this, SyntaxKind::StructDeclaration);
+	syntax->set_declare_token(expect(reader, TokenType::StructKeyword, L"Expected 'struct' keyword"));
 
-std::vector<std::unique_ptr<TypeSyntax>> SourceParser::ReadBaseInterfacesList(SourceProvider& reader, SyntaxNode* parent)
-{
-    std::vector<std::unique_ptr<TypeSyntax>> interfaces;
-
-    while (reader.CanConsume())
-    {
-        SyntaxToken current = reader.Current();
-        if (current.Type != TokenType::Identifier)
-        {
-            Diagnostics.ReportError(current, L"Expected interface name");
-            break;
-        }
-
-        auto type = ReadType(reader, parent);
-        if (type != nullptr)
-            interfaces.push_back(std::move(type));
-
-        current = reader.Current();
-        if (current.Type == TokenType::Comma)
-        {
-            reader.Consume();
-            continue;
-        }
-
-        break;
-    }
-
-    return interfaces;
-}
-
-std::unique_ptr<InterfaceDeclarationSyntax> SourceParser::ReadInterfaceDeclaration(SourceProvider& reader, MemberDeclarationInfo& info, SyntaxNode* parent)
-{
-	auto syntax = std::make_unique<InterfaceDeclarationSyntax>(info, parent);
-
-	if (TryMatchIdentifier(reader, 5))
+	if (try_match_identifier(reader, 5))
 	{
-		syntax->IdentifierToken = reader.Current();
-		reader.Consume();
+		syntax->set_identifier(reader.current());
+		reader.consume();
 	}
 	else
 	{
-		syntax->IdentifierToken = SyntaxToken(TokenType::Identifier, L"", TextLocation(), true);
+		syntax->set_identifier(SyntaxToken(TokenType::Identifier, L"", TextLocation(), true));
 	}
 
-	SyntaxToken current = reader.Current();
-	if (current.Type == TokenType::LessOperator)
+	if (reader.can_consume() && reader.current().get_type() == TokenType::LessOperator)
+		syntax->set_type_parameters(read_generic_type_parameters(reader, syntax));
+
+	if (reader.can_consume() && reader.current().get_type() == TokenType::WhereKeyword)
+		syntax->set_where_clauses(read_where_clauses(reader, syntax));
+
+	if (reader.can_consume() && reader.current().get_type() == TokenType::Colon)
 	{
-		syntax->TypeParameters = ReadTypeParametersList(reader, syntax.get());
+		syntax->set_base_type_colon(reader.current());
+		reader.consume();
+		syntax->set_base_types(read_base_types(reader, syntax));
 	}
 
-	while (reader.CanConsume() && reader.Current().Type == TokenType::WhereKeyword)
+	if (try_match(reader, { TokenType::OpenBrace, TokenType::Semicolon }, L"Expected struct body '{' or semicolon ';'", 5))
 	{
-		auto whereClause = ReadWhereClause(reader, syntax.get());
-		if (whereClause != nullptr)
-			syntax->WhereClauses.push_back(std::move(whereClause));
-	}
-
-	if (TryMatch(reader, { TokenType::OpenBrace, TokenType::Semicolon }, L"Expected interface body '{' or semicolon ';'", 5))
-	{
-		current = reader.Current();
-		if (current.Type == TokenType::OpenBrace)
+		if (reader.current().get_type() == TokenType::OpenBrace)
 		{
-			ReadTypeBody(reader, syntax.get());
-		}
-	}
+			syntax->set_open_bracket(reader.current());
+			reader.consume();
 
-	return syntax;
-}
+			gmt::inline_ref_vector<MemberDeclarationSyntax, 10> members{};
 
-std::unique_ptr<DelegateDeclarationSyntax> SourceParser::ReadDelegateDeclaration(SourceProvider& reader, MemberDeclarationInfo& info, SyntaxNode* parent)
-{
-	auto syntax = std::make_unique<DelegateDeclarationSyntax>(info, parent);
-
-	if (TryMatchIdentifier(reader, 5))
-	{
-		syntax->IdentifierToken = reader.Current();
-		reader.Consume();
-	}
-	else
-	{
-		syntax->IdentifierToken = SyntaxToken(TokenType::Identifier, L"", TextLocation(), true);
-	}
-
-	SyntaxToken current = reader.Current();
-	if (current.Type == TokenType::LessOperator)
-	{
-		syntax->TypeParameters = ReadTypeParametersList(reader, syntax.get());
-	}
-
-	while (reader.CanConsume() && reader.Current().Type == TokenType::WhereKeyword)
-	{
-		auto whereClause = ReadWhereClause(reader, syntax.get());
-		if (whereClause != nullptr)
-			syntax->WhereClauses.push_back(std::move(whereClause));
-	}
-
-	syntax->ParametersList = ReadParametersList(reader, syntax.get());
-
-	if (reader.Current().Type == TokenType::ArrowOperator)
-	{
-		reader.Consume();
-		syntax->ReturnType = ReadType(reader, syntax.get());
-	}
-
-	syntax->Semicolon = Expect(reader, TokenType::Semicolon, L"Expected ';' token");
-	return syntax;
-}
-
-std::unique_ptr<EnumDeclarationSyntax> SourceParser::ReadEnumDeclaration(SourceProvider& reader, MemberDeclarationInfo& info, SyntaxNode* parent)
-{
-	auto syntax = std::make_unique<EnumDeclarationSyntax>(info, parent);
-
-	if (TryMatchIdentifier(reader, 5))
-	{
-		syntax->IdentifierToken = reader.Current();
-		reader.Consume();
-	}
-	else
-	{
-		syntax->IdentifierToken = SyntaxToken(TokenType::Identifier, L"", TextLocation(), true);
-	}
-
-	SyntaxToken current = reader.Current();
-	if (current.Type == TokenType::Colon)
-	{
-		syntax->ColonToken = current;
-		reader.Consume();
-
-		SyntaxToken next = reader.Current();
-		if (next.Type == TokenType::Identifier && next.Word == L"flags")
-		{
-			syntax->IsFlags = true;
-			syntax->UnderlyingTypeToken = next;
-			reader.Consume();
-		}
-		else if (next.Type == TokenType::IntegerKeyword || next.Type == TokenType::LongKeyword)
-		{
-			syntax->UnderlyingTypeToken = next;
-			reader.Consume();
-		}
-		else
-		{
-			Diagnostics.ReportError(next, L"Expected 'flags', 'int' or 'long' after ':' in enum declaration");
-		}
-	}
-
-	if (TryMatch(reader, { TokenType::OpenBrace, TokenType::Semicolon }, L"Expected enum body '{' or semicolon ';'", 5))
-	{
-		current = reader.Current();
-		if (current.Type == TokenType::OpenBrace)
-		{
-			ReadEnumBody(reader, syntax.get());
-		}
-	}
-
-	return syntax;
-}
-
-void SourceParser::ReadEnumBody(SourceProvider& reader, EnumDeclarationSyntax* syntax)
-{
-	syntax->OpenBraceToken = Expect(reader, TokenType::OpenBrace, L"Expected '{'");
-
-	while (reader.CanConsume())
-	{
-		SyntaxToken current = reader.Current();
-		if (current.Type == TokenType::EndOfFile)
-		{
-			Diagnostics.ReportError(current, L"Unexpected end of file in enum body - expected '}'");
-			syntax->CloseBraceToken = SyntaxToken(TokenType::CloseBrace, L"", current.Location, true);
-			break;
-		}
-
-		if (current.Type == TokenType::CloseBrace)
-		{
-			syntax->CloseBraceToken = current;
-			reader.Consume();
-			break;
-		}
-
-		if (current.Type == TokenType::Identifier)
-		{
-			auto field = ReadEnumFieldDeclaration(reader, syntax);
-			if (field != nullptr)
+			ProgressGuard progress(reader);
+			while (reader.can_consume())
 			{
-				field->Parent = syntax;
-				syntax->Fields.push_back(std::move(field));
+				if (!progress.progressed())
+				{
+					m_diagnostics.report_error(reader.current(), L"Parser made no progress - aborting struct body");
+					break;
+				}
+
+				if (reader.current().get_type() == TokenType::CloseBrace)
+					break;
+
+				if (!can_start_member_declaration(reader.current().get_type()))
+				{
+					m_diagnostics.report_error(reader.current(), L"Unexpected token in struct body");
+					reader.consume();
+					try_synchronize(reader);
+					continue;
+				}
+
+				MemberDeclarationSyntax* member = read_member_declaration(reader, syntax);
+				if (member != nullptr)
+					members.push_back(member);
 			}
 
+			syntax->set_close_bracket(expect(reader, TokenType::CloseBrace, L"Expected '}'"));
+			syntax->set_members(members.commit_array(arena));
 		}
 		else
 		{
-			Diagnostics.ReportError(current, L"Expected enum field identifier");
-			reader.Consume();
+			syntax->set_semicolon(reader.current());
+			reader.consume();
 		}
-
-		current = reader.Current();
-		if (current.Type == TokenType::Comma)
-		{
-			reader.Consume();
-			continue;
-		}
-		else if (current.Type == TokenType::CloseBrace)
-		{
-			syntax->CloseBraceToken = current;
-			reader.Consume();
-			break;
-		}
-		else if (current.Type == TokenType::EndOfFile)
-		{
-			Diagnostics.ReportError(current, L"Unexpected end of file in enum body - expected '}'");
-			syntax->CloseBraceToken = SyntaxToken(TokenType::CloseBrace, L"", current.Location, true);
-			break;
-		}
-		else
-		{
-			Diagnostics.ReportError(current, L"Expected ',' or '}' after enum field");
-			break;
-		}
-	}
-}
-
-std::unique_ptr<EnumFieldDeclarationSyntax> SourceParser::ReadEnumFieldDeclaration(SourceProvider& reader, SyntaxNode* parent)
-{
-	auto syntax = std::make_unique<EnumFieldDeclarationSyntax>(parent);
-
-	SyntaxToken current = reader.Current();
-	if (current.Type == TokenType::Identifier)
-	{
-		syntax->IdentifierToken = current;
-		reader.Consume();
-	}
-	else
-	{
-		syntax->IdentifierToken = SyntaxToken(TokenType::Identifier, L"", TextLocation(), true);
-	}
-
-	current = reader.Current();
-	if (current.Type == TokenType::AssignOperator)
-	{
-		syntax->AssignToken = current;
-		reader.Consume();
-		syntax->InitializerExpression = std::move(ReadExpression(reader, syntax.get(), 0, true));
 	}
 
 	return syntax;
 }
 
-std::unique_ptr<PropertyDeclarationSyntax> SourceParser::ReadPropertyDeclaration(SourceProvider& reader, MemberDeclarationInfo& info, SyntaxNode* parent)
+InterfaceDeclarationSyntax* SourceParser::read_interface_declaration(SourceProvider& reader, SyntaxNode* parent)
 {
-	auto syntax = std::make_unique<PropertyDeclarationSyntax>(info, parent);
-	syntax->OpenBraceToken = Expect(reader, TokenType::OpenBrace, L"Expected '{' for property accessors");
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<InterfaceDeclarationSyntax>(parent);
+	RecoveryContext::Guard parseContext(*this, SyntaxKind::InterfaceDeclaration);
+	syntax->set_declare_token(expect(reader, TokenType::InterfaceKeyword, L"Expected 'interface' keyword"));
 
-	while (reader.CanConsume())
+	if (try_match_identifier(reader, 5))
 	{
-		SyntaxToken current = reader.Current();
-		if (current.Type == TokenType::CloseBrace)
-		{
-			syntax->CloseBraceToken = current;
-			reader.Consume();
-			break;
-		}
+		syntax->set_identifier(reader.current());
+		reader.consume();
+	}
+	else
+	{
+		syntax->set_identifier(SyntaxToken(TokenType::Identifier, L"", TextLocation(), true));
+	}
 
-		if (current.Type == TokenType::EndOfFile)
-		{
-			Diagnostics.ReportError(current, L"Unexpected end of file in property - expected '}'");
-			syntax->CloseBraceToken = SyntaxToken(TokenType::CloseBrace, L"", current.Location, true);
-			break;
-		}
+	if (reader.can_consume() && reader.current().get_type() == TokenType::LessOperator)
+		syntax->set_type_parameters(read_generic_type_parameters(reader, syntax));
 
-		if (IsModifier(current.Type) || current.Type == TokenType::GetKeyword || current.Type == TokenType::SetKeyword || current.Type == TokenType::OpenSquare)
+	if (reader.can_consume() && reader.current().get_type() == TokenType::WhereKeyword)
+		syntax->set_where_clauses(read_where_clauses(reader, syntax));
+
+	if (try_match(reader, { TokenType::OpenBrace, TokenType::Semicolon }, L"Expected interface body '{' or semicolon ';'", 5))
+	{
+		if (reader.current().get_type() == TokenType::OpenBrace)
 		{
-			auto accessor = ReadAccessorDeclaration(reader, syntax.get());
-			switch (accessor->KeywordToken.Type)
+			syntax->set_open_bracket(reader.current());
+			reader.consume();
+
+			gmt::inline_ref_vector<MemberDeclarationSyntax, 10> members{};
+
+			ProgressGuard progress(reader);
+			while (reader.can_consume())
 			{
-				case TokenType::GetKeyword:
+				if (!progress.progressed())
 				{
-					if (syntax->Getter != nullptr)
-					{
-						Diagnostics.ReportError(current, L"Duplicate get accessor");
-						break;
-					}
-
-					syntax->Getter = std::move(accessor);
+					m_diagnostics.report_error(reader.current(), L"Parser made no progress - aborting interface body");
 					break;
 				}
 
-				case TokenType::SetKeyword:
+				if (reader.current().get_type() == TokenType::CloseBrace)
+					break;
+
+				if (!can_start_member_declaration(reader.current().get_type()))
 				{
-					if (syntax->Setter != nullptr)
-					{
-						Diagnostics.ReportError(current, L"Duplicate set accessor");
-						break;
-					}
-					
-					syntax->Setter = std::move(accessor);
+					m_diagnostics.report_error(reader.current(), L"Unexpected token in interface body");
+					reader.consume();
+					try_synchronize(reader);
+					continue;
+				}
+
+				MemberDeclarationSyntax* member = read_member_declaration(reader, syntax);
+				if (member != nullptr)
+					members.push_back(member);
+			}
+
+			syntax->set_close_bracket(expect(reader, TokenType::CloseBrace, L"Expected '}'"));
+			syntax->set_members(members.commit_array(arena));
+		}
+		else
+		{
+			syntax->set_semicolon(reader.current());
+			reader.consume();
+		}
+	}
+
+	return syntax;
+}
+
+EnumDeclarationSyntax* SourceParser::read_enum_declaration(SourceProvider& reader, SyntaxNode* parent)
+{
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<EnumDeclarationSyntax>(parent);
+	RecoveryContext::Guard parseContext(*this, SyntaxKind::EnumDeclaration);
+	syntax->set_declare_token(expect(reader, TokenType::EnumKeyword, L"Expected 'enum' keyword"));
+
+	if (try_match_identifier(reader, 5))
+	{
+		syntax->set_identifier(reader.current());
+		reader.consume();
+	}
+	else
+	{
+		syntax->set_identifier(SyntaxToken(TokenType::Identifier, L"", TextLocation(), true));
+	}
+
+	reject_generic_type_parameters(reader, L"Enums cannot declare generic type parameters");
+
+	if (reader.can_consume() && reader.current().get_type() == TokenType::Colon)
+	{
+		syntax->set_colon(reader.current());
+		reader.consume();
+
+		SyntaxToken next = reader.current();
+		if (next.get_type() == TokenType::FlagsKeyword)
+		{
+			syntax->set_is_flags(true);
+			syntax->set_underlying_type(next);
+			reader.consume();
+		}
+		else if (next.get_type() == TokenType::IntegerKeyword)
+		{
+			syntax->set_underlying_type(next);
+			reader.consume();
+		}
+		else
+		{
+			m_diagnostics.report_error(next, L"Expected 'flags' or 'int' after ':' in enum declaration");
+		}
+	}
+
+	if (try_match(reader, { TokenType::OpenBrace, TokenType::Semicolon }, L"Expected enum body '{' or semicolon ';'", 5))
+	{
+		if (reader.current().get_type() == TokenType::OpenBrace)
+		{
+			syntax->set_open_bracket(reader.current());
+			reader.consume();
+
+			gmt::inline_ref_vector<EnumFieldDeclarationSyntax, 10> fields{};
+
+			ProgressGuard progress(reader);
+			while (reader.can_consume())
+			{
+				if (!progress.progressed())
+				{
+					m_diagnostics.report_error(reader.current(), L"Parser made no progress - aborting enum body");
 					break;
 				}
 
-				default:
+				SyntaxToken current = reader.current();
+				if (current.get_type() == TokenType::CloseBrace)
+					break;
+
+				if (current.get_type() == TokenType::EndOfFile)
 				{
-					Diagnostics.ReportError(current, L"Expected 'get' or 'set' keyword for property accessor");
+					m_diagnostics.report_error(current, L"Unexpected end of file in enum body - expected '}'");
+					break;
+				}
+
+				if (current.get_type() == TokenType::Identifier)
+				{
+					EnumFieldDeclarationSyntax* field = read_enum_field_declaration(reader, syntax);
+					if (field != nullptr)
+						fields.push_back(field);
+				}
+				else
+				{
+					m_diagnostics.report_error(current, L"Expected enum field identifier");
+					reader.consume();
+					try_synchronize(reader);
+				}
+
+				current = reader.current();
+				if (current.get_type() == TokenType::Comma)
+				{
+					reader.consume();
+					continue;
+				}
+				else if (current.get_type() == TokenType::CloseBrace)
+				{
+					break;
+				}
+				else if (current.get_type() == TokenType::EndOfFile)
+				{
+					m_diagnostics.report_error(current, L"Unexpected end of file in enum body - expected '}'");
+					break;
+				}
+				else
+				{
+					m_diagnostics.report_error(current, L"Expected ',' or '}' after enum field");
 					break;
 				}
 			}
 
-			continue;
+			syntax->set_close_bracket(expect(reader, TokenType::CloseBrace, L"Expected '}'"));
+			syntax->set_fields(fields.commit_array(arena));
 		}
-
-		Diagnostics.ReportError(current, L"Expected accessor declaration or '}'");
-		if (!TryMatch(reader, { TokenType::GetKeyword, TokenType::SetKeyword, TokenType::CloseBrace }, nullptr, 5))
-			reader.Consume();
+		else
+		{
+			syntax->set_semicolon(reader.current());
+			reader.consume();
+		}
 	}
-
-	if (syntax->Getter == nullptr && syntax->Setter == nullptr)
-		Diagnostics.ReportError(syntax->IdentifierToken, L"Property must have at least one accessor (get or set)");
 
 	return syntax;
 }
 
-std::unique_ptr<IndexatorDeclarationSyntax> SourceParser::ReadIndexatorDeclaration(SourceProvider& reader, MemberDeclarationInfo& info, SyntaxNode* parent)
+EnumFieldDeclarationSyntax* SourceParser::read_enum_field_declaration(SourceProvider& reader, SyntaxNode* parent)
 {
-	auto syntax = std::make_unique<IndexatorDeclarationSyntax>(info, parent);
-	//syntax->IndexKeyword = Expect(reader, TokenType::IndexerKeyword, L"Expected 'index' keyword");
-	syntax->IndexKeyword = info.Identifier;
-	syntax->ParametersList = ReadIndexerParametersList(reader, syntax.get());
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<EnumFieldDeclarationSyntax>(parent);
+	RecoveryContext::Guard parseContext(*this, SyntaxKind::EnumFieldDeclaration);
 
-	SyntaxToken current = reader.Current();
-	if (current.Type == TokenType::Colon)
+	if (reader.can_consume() && reader.current().get_type() == TokenType::Identifier)
 	{
-		reader.Consume(); // :
-		syntax->ReturnType = ReadType(reader, syntax.get());
+		syntax->set_identifier(reader.current());
+		reader.consume();
 	}
 	else
 	{
-		//syntax->ReturnType = new PredefinedTypeSyntax(SyntaxToken(TokenType::VoidKeyword, L"void", TextLocation(), false), syntax);
-		if (current.Type == TokenType::Identifier)
-		{
-			Diagnostics.ReportError(current, L"Expected ':' before return type.");
-		}
-		else
-		{
-			Diagnostics.ReportError(current, L"Indexer must have a return type.");
-		}
+		syntax->set_identifier(SyntaxToken(TokenType::Identifier, L"", TextLocation(), true));
 	}
 
-	syntax->OpenBraceToken = Expect(reader, TokenType::OpenBrace, L"Expected '{' for indexer accessors");
-	while (reader.CanConsume())
+	if (reader.can_consume() && reader.current().get_type() == TokenType::AssignOperator)
 	{
-		SyntaxToken current = reader.Current();
+		syntax->set_assign_token(reader.current());
+		reader.consume();
+		syntax->set_expression(read_expression(reader, syntax, 0));
+	}
 
-		if (current.Type == TokenType::CloseBrace)
+	return syntax;
+}
+
+void SourceParser::reject_generic_type_parameters(SourceProvider& reader, const wchar_t* message)
+{
+	if (!reader.can_consume() || reader.current().get_type() != TokenType::LessOperator)
+		return;
+
+	m_diagnostics.report_error(reader.current(), message);
+	reader.consume(); // consume '<'
+
+	int depth = 1;
+	int loopGuard = 0;
+	while (reader.can_consume() && ++loopGuard <= max_scan_distance)
+	{
+		TokenType type = reader.current().get_type();
+
+		if (type == TokenType::GreaterOperator || type == TokenType::RightShiftOperator)
 		{
-			syntax->CloseBraceToken = current;
-			reader.Consume();
-			break;
-		}
+			// '>>' closes two levels at once
+			depth -= (type == TokenType::RightShiftOperator) ? 2 : 1;
+			reader.consume();
 
-		if (current.Type == TokenType::EndOfFile)
-		{
-			Diagnostics.ReportError(current, L"Unexpected end of file in indexer - expected '}'");
-			syntax->CloseBraceToken = SyntaxToken(TokenType::CloseBrace, L"", current.Location, true);
-			break;
-		}
-
-		if (IsModifier(current.Type) || current.Type == TokenType::GetKeyword || current.Type == TokenType::SetKeyword || current.Type == TokenType::OpenSquare)
-		{
-			auto accessor = ReadAccessorDeclaration(reader, syntax.get());
-			switch (accessor->KeywordToken.Type)
-			{
-				case TokenType::GetKeyword:
-				{
-					if (syntax->Getter != nullptr)
-					{
-						Diagnostics.ReportError(current, L"Duplicate get accessor");
-						break;
-					}
-
-					syntax->Getter = std::move(accessor);
-					break;
-				}
-
-				case TokenType::SetKeyword:
-				{
-					if (syntax->Setter != nullptr)
-					{
-						Diagnostics.ReportError(current, L"Duplicate set accessor");
-						break;
-					}
-
-					syntax->Setter = std::move(accessor);
-					break;
-				}
-
-				default:
-				{
-					Diagnostics.ReportError(current, L"Expected 'get' or 'set' keyword for property accessor");
-					break;
-				}
-			}
+			if (depth <= 0)
+				break;
 
 			continue;
 		}
 
-		Diagnostics.ReportError(current, L"Expected accessor declaration or '}'");
-		if (!TryMatch(reader, { TokenType::GetKeyword, TokenType::SetKeyword, TokenType::CloseBrace }, nullptr, 5))
-			reader.Consume();
-	}
-
-	if (syntax->Getter == nullptr && syntax->Setter == nullptr)
-		Diagnostics.ReportError(syntax->IdentifierToken, L"Indexer must have at least one accessor (get or set)");
-
-	return syntax;
-}
-
-std::unique_ptr<AccessorDeclarationSyntax> SourceParser::ReadAccessorDeclaration(SourceProvider& reader, SyntaxNode* parent)
-{
-	auto syntax = std::make_unique<AccessorDeclarationSyntax>(parent);
-	syntax->Attributes = ReadAttributeList(reader, syntax.get());
-
-	if (!reader.CanConsume())
-	{
-		Diagnostics.ReportError(SyntaxToken(TokenType::EndOfFile, L"", TextLocation()), L"Unexpected end of file after accessor attributes");
-		return syntax;
-	}
-
-	SyntaxToken current = reader.Current();
-	if (IsModifier(current.Type))
-		syntax->Modifiers = ReadMemberModifiers(reader);
-
-	if (!TryMatch(reader, { TokenType::SetKeyword, TokenType::GetKeyword }, L"Expected 'get' or 'set' keywprd"))
-		return syntax;
-
-	syntax->KeywordToken = reader.Current();
-	reader.Consume();
-	current = reader.Current();
-
-	if (!TryMatch(reader, { TokenType::Semicolon, TokenType::OpenBrace, TokenType::LambdaOperator }, L"Expected ';', '{' or '=>' after accessor keyword"))
-		return syntax;
-
-	switch (current.Type)
-	{
-		case TokenType::Semicolon:
+		if (type == TokenType::LessOperator || type == TokenType::LeftShiftOperator)
 		{
-			syntax->SemicolonToken = current;
-			reader.Consume();
-			break;
-		}
-
-		case TokenType::OpenBrace:
-		{
-			syntax->Body = ReadMethodBody(reader, syntax.get());
-			break;
-		}
-
-		case TokenType::LambdaOperator:
-		{
-			syntax->Body = ReadMethodBody(reader, syntax.get());
-			syntax->SemicolonToken = Expect(reader, TokenType::Semicolon, L"Missing ';' token");
-			break;
-		}
-
-		default:
-		{
-			Diagnostics.ReportError(current, L"Expected ';', '{' or '=>' after accessor keyword");
-			reader.Consume();
-		}
-	}
-
-	return syntax;
-}
-
-std::vector<SyntaxToken> SourceParser::ReadMemberModifiers(SourceProvider& reader)
-{
-	std::vector<SyntaxToken> modifiers;
-	std::set<TokenType> seenModifiers;
-
-	// Expected order: access -> static -> abstract -> sealed -> partial
-	static const std::vector<TokenType> expectedOrder =
-	{
-		TokenType::PublicKeyword,
-		TokenType::PrivateKeyword,
-		TokenType::ProtectedKeyword,
-		TokenType::InternalKeyword,
-		TokenType::ExportKeyword,
-		TokenType::StaticKeyword,
-		TokenType::AsyncKeyword,
-		TokenType::ExternKeyword,
-		/*
-		TokenType::AbstractKeyword,
-		TokenType::SealedKeyword,
-		TokenType::PartialKeyword,
-		*/
-	};
-
-	int currentOrderIndex = 0;
-	while (reader.CanConsume())
-	{
-		SyntaxToken current = reader.Current();
-		TokenType currentType = current.Type;
-
-		// Check if this is a valid modifier
-		bool isValidModifier = false;
-		for (TokenType expectedType : expectedOrder)
-		{
-			if (currentType == expectedType)
-			{
-				isValidModifier = true;
-				break;
-			}
-		}
-
-		if (!isValidModifier)
-		{
-			// Not a modifier, stop parsing modifiers
-			break;
-		}
-
-		// Check for duplicate modifiers
-		if (seenModifiers.count(currentType) > 0)
-		{
-			Diagnostics.ReportError(current, L"Duplicate modifier");
-			reader.Consume();
+			depth += (type == TokenType::LeftShiftOperator) ? 2 : 1;
+			reader.consume();
 			continue;
 		}
 
-		// Check order
-		int modifierIndex = -1;
-		for (std::size_t i = 0; i < expectedOrder.size(); i++)
+		if (type == TokenType::Identifier || type == TokenType::Comma || is_predefined_type(type))
 		{
-			if (expectedOrder[i] == currentType)
-			{
-				modifierIndex = static_cast<int>(i);
-				break;
-			}
-		}
-
-		reader.Consume();
-		if (modifierIndex < currentOrderIndex)
-		{
-			// Modifier is out of order
-			Diagnostics.ReportError(current, L"Modifier out of order");
-			modifiers.push_back(current);
-			seenModifiers.insert(currentType);
-		}
-		else
-		{
-			// Valid modifier in correct order
-			modifiers.push_back(current);
-			seenModifiers.insert(currentType);
-			currentOrderIndex = modifierIndex + 1;
-		}
-	}
-
-	return modifiers;
-}
-
-std::unique_ptr<AttributeSyntax> SourceParser::ReadAttribute(SourceProvider& reader, SyntaxNode* parent)
-{
-	auto syntax = std::make_unique<AttributeSyntax>(parent);
-	syntax->OpenBracketToken = Expect(reader, TokenType::OpenSquare, L"Expected '['");
-	syntax->NameToken = Expect(reader, TokenType::Identifier, L"Expected attribute name");
-
-	if (reader.Current().Type == TokenType::OpenCurl)
-	{
-		syntax->OpenCurlToken = reader.Current();
-		reader.Consume(); // (
-
-		while (reader.CanConsume() && reader.Current().Type != TokenType::CloseCurl)
-		{
-			SyntaxToken arg = reader.Current();
-			if (arg.Type == TokenType::StringLiteral)
-			{
-				syntax->Arguments.push_back(arg);
-				reader.Consume();
-			}
-			else
-			{
-				Diagnostics.ReportError(arg, L"Expected string literal in attribute arguments");
-				reader.Consume();
-			}
-
-			if (reader.Current().Type == TokenType::Comma)
-			{
-				reader.Consume(); // ,
-			}
-			else if (reader.Current().Type != TokenType::CloseCurl)
-			{
-				Diagnostics.ReportError(reader.Current(), L"Expected ',' or ')' in attribute arguments");
-				break;
-			}
-		}
-
-		syntax->CloseCurlToken = Expect(reader, TokenType::CloseCurl, L"Expected ')'");
-	}
-
-	syntax->CloseBracketToken = Expect(reader, TokenType::CloseSquare, L"Expected ']'");
-	return syntax;
-}
-
-std::vector<std::unique_ptr<AttributeSyntax>> SourceParser::ReadAttributeList(SourceProvider& reader, SyntaxNode* parent)
-{
-	std::vector<std::unique_ptr<AttributeSyntax>> attributes;
-	while (reader.CanConsume() && reader.Current().Type == TokenType::OpenSquare)
-	{
-		auto attr = ReadAttribute(reader, parent);
-		if (attr != nullptr)
-			attributes.push_back(std::move(attr));
-	}
-
-	return attributes;
-}
-
-std::unique_ptr<ParametersListSyntax> SourceParser::ReadIndexerParametersList(SourceProvider& reader, SyntaxNode* parent)
-{
-	auto syntax = std::make_unique<ParametersListSyntax>(parent);
-	syntax->OpenToken = Expect(reader, TokenType::OpenSquare, L"Expected '[' token");
-
-	SyntaxToken checkCloser = reader.Current();
-	if (checkCloser.Type == TokenType::CloseSquare)
-	{
-		syntax->CloseToken = checkCloser;
-		reader.Consume();
-		return syntax;
-	}
-
-	while (reader.CanConsume())
-	{
-		SyntaxToken identifierToken;
-		if (!TryMatchIdentifier(reader, 3))
-		{
-			if (reader.CanConsume() && reader.Current().Type == TokenType::CloseSquare)
-			{
-				Diagnostics.ReportError(reader.Current(), L"Unexpected ']' - expected parameter name");
-				syntax->CloseToken = reader.Current();
-				reader.Consume();
-				break;
-			}
-
-			identifierToken = SyntaxToken(TokenType::Identifier, L"", TextLocation(), true);
-		}
-		else
-		{
-			identifierToken = reader.Current();
-			reader.Consume();
-		}
-
-		if (identifierToken.Type == TokenType::CloseSquare)
-		{
-			Diagnostics.ReportError(identifierToken, L"Unexpected ']' - expected parameter name");
-			syntax->CloseToken = identifierToken;
-			break;
-		}
-
-		Expect(reader, TokenType::Colon, L"Expected ':' after parameter name");
-		auto type = ReadType(reader, syntax.get());
-
-		auto param = std::make_unique<ParameterSyntax>(std::move(type), identifierToken, syntax.get());
-		syntax->Parameters.push_back(std::move(param));
-
-		// Try to match separator
-		if (!TryMatch(reader, { TokenType::Comma, TokenType::CloseSquare }, L"Expected ',' or ']'", 3))
-		{
-			break;
-		}
-
-		SyntaxToken separatorToken = reader.Current();
-		reader.Consume();
-
-		if (separatorToken.Type == TokenType::CloseSquare)
-		{
-			syntax->CloseToken = separatorToken;
-			break;
-		}
-	}
-
-	return syntax;
-}
-
-std::unique_ptr<ParametersListSyntax> SourceParser::ReadParametersList(SourceProvider& reader, SyntaxNode* parent)
-{
-	auto syntax = std::make_unique<ParametersListSyntax>(parent);
-	syntax->OpenToken = Expect(reader, TokenType::OpenCurl, L"Expected '(' token");
-
-	SyntaxToken checkCloser = reader.Current();
-	if (checkCloser.Type == TokenType::CloseCurl)
-	{
-		syntax->CloseToken = checkCloser;
-		reader.Consume();
-		return syntax;
-	}
-
-	while (reader.CanConsume())
-	{
-		SyntaxToken identifierToken;
-		SyntaxToken currentToken = reader.Current();
-		if (currentToken.Type == TokenType::ValueKeyword)
-		{
-			// 'value' is a contextual keyword; allow it as a parameter name.
-			identifierToken = SyntaxToken(TokenType::Identifier, currentToken.Word, currentToken.Location, currentToken.IsMissing);
-			reader.Consume();
-		}
-		else if (!TryMatchIdentifier(reader, 3))
-		{
-			if (reader.CanConsume() && reader.Current().Type == TokenType::CloseCurl)
-			{
-				Diagnostics.ReportError(reader.Current(), L"Unexpected ')' - expected parameter name");
-				syntax->CloseToken = reader.Current();
-				reader.Consume();
-				break;
-			}
-
-			identifierToken = SyntaxToken(TokenType::Identifier, L"", TextLocation(), true);
-		}
-		else
-		{
-			identifierToken = reader.Current();
-			reader.Consume();
-		}
-
-		Expect(reader, TokenType::Colon, L"Expected ':' after parameter name");
-		auto type = ReadType(reader, syntax.get());
-
-		auto param = std::make_unique<ParameterSyntax>(std::move(type), identifierToken, syntax.get());
-		syntax->Parameters.push_back(std::move(param));
-
-		// Try to match separator
-		if (!TryMatch(reader, { TokenType::Comma, TokenType::CloseCurl }, L"Expected ',' or ')'", 3))
-		{
-			break;
-		}
-
-		SyntaxToken separatorToken = reader.Current();
-		reader.Consume();
-
-		if (separatorToken.Type == TokenType::CloseCurl)
-		{
-			syntax->CloseToken = separatorToken;
-			break;
-		}
-	}
-
-	return syntax;
-}
-
-std::unique_ptr<ParametersListSyntax> SourceParser::ReadDelegateParametersList(SourceProvider& reader, SyntaxNode* parent)
-{
-	auto syntax = std::make_unique<ParametersListSyntax>(parent);
-	syntax->OpenToken = Expect(reader, TokenType::OpenCurl, L"Expected '(' token");
-
-	SyntaxToken checkCloser = reader.Current();
-	if (checkCloser.Type == TokenType::CloseCurl)
-	{
-		syntax->CloseToken = checkCloser;
-		reader.Consume();
-		return syntax;
-	}
-
-	while (reader.CanConsume())
-	{
-		auto type = ReadType(reader, syntax.get());
-		auto param = std::make_unique<ParameterSyntax>(std::move(type), SyntaxToken(), syntax.get());
-		syntax->Parameters.push_back(std::move(param));
-
-		// Try to match separator
-		if (!TryMatch(reader, { TokenType::Comma, TokenType::CloseCurl }, L"Expected ',' or ')'", 3))
-		{
-			break;
-		}
-
-		SyntaxToken separatorToken = reader.Current();
-		reader.Consume();
-
-		if (separatorToken.Type == TokenType::CloseCurl)
-		{
-			syntax->CloseToken = separatorToken;
-			break;
-		}
-	}
-
-	return syntax;
-}
-
-std::unique_ptr<WhereClauseSyntax> SourceParser::ReadWhereClause(SourceProvider& reader, SyntaxNode* parent)
-{
-	auto syntax = std::make_unique<WhereClauseSyntax>(parent);
-	syntax->WhereKeywordToken = Expect(reader, TokenType::WhereKeyword, L"Expected 'where' keyword");
-	syntax->TypeParameterToken = Expect(reader, TokenType::Identifier, L"Expected type parameter identifier");
-	syntax->ColonToken = Expect(reader, TokenType::Colon, L"Expected ':' after type parameter");
-
-	while (reader.CanConsume())
-	{
-		SyntaxToken current = reader.Current();
-		if (current.Type != TokenType::Identifier
-		    && !IsPredefinedType(current.Type)
-		    && current.Type != TokenType::DelegateKeyword)
-		{
-			break;
-		}
-
-		auto constraint = ReadType(reader, syntax.get());
-		if (constraint != nullptr)
-			syntax->ConstraintTypes.push_back(std::move(constraint));
-
-		current = reader.Current();
-		if (current.Type == TokenType::Comma)
-		{
-			reader.Consume();
+			reader.consume();
 			continue;
 		}
 
 		break;
 	}
+}
 
-	if (syntax->ConstraintTypes.empty())
+bool SourceParser::try_synchronize(SourceProvider& reader)
+{
+	if (!reader.can_consume())
+		return false;
+
+	// one bounded forward pass over the token stream: the frames only decide which
+	// token kinds count as a resume point, so a junk run costs a single scan
+	const std::uint32_t anchors = active_anchor_mask();
+
+	int offset = 0;
+	while (offset < max_recovery_skip)
 	{
-		if (reader.CanConsume())
-			Diagnostics.ReportError(reader.Current(), L"Expected at least one constraint type after ':'");
-		else
-			Diagnostics.ReportError(SyntaxToken(TokenType::EndOfFile, L"", TextLocation()), L"Expected at least one constraint type after ':'");
+		const TokenType type = offset == 0
+			? reader.current().get_type()
+			: reader.peek(offset - 1).get_type();
+
+		if (type == TokenType::EndOfFile)
+			break;
+
+		if (is_resume_anchor(anchors, type))
+		{
+			for (int i = 0; i < offset; ++i)
+				reader.consume();
+
+			return true;
+		}
+
+		++offset;
 	}
 
+	// nothing to resume at: consume what was scanned so every recovery advances
+	for (int i = 0; i < offset && reader.can_consume(); ++i)
+		reader.consume();
+
+	return false;
+}
+
+FieldDeclarationSyntax* SourceParser::read_field_declaration(SourceProvider& reader, SyntaxNode* parent)
+{
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<FieldDeclarationSyntax>(parent);
+
+	// name: Type; / name: Type = expression;
+	syntax->set_identifier(reader.current());
+	reader.consume();
+
+	reject_generic_type_parameters(reader, L"Fields cannot declare generic type parameters");
+
+	syntax->set_colon(expect(reader, TokenType::Colon, L"Expected ':'"));
+	syntax->set_type(read_type(reader, syntax));
+
+	if (reader.can_consume() && reader.current().get_type() == TokenType::AssignOperator)
+	{
+		syntax->set_assign_token(reader.current());
+		reader.consume();
+		syntax->set_expression(read_expression(reader, syntax, 0));
+	}
+
+	syntax->set_semicolon(expect(reader, TokenType::Semicolon, L"Expected ';'"));
 	return syntax;
 }
 
-std::unique_ptr<TypeParametersListSyntax> SourceParser::ReadTypeParametersList(SourceProvider& reader, SyntaxNode* parent)
+PropertyDeclarationSyntax* SourceParser::read_property_declaration(SourceProvider& reader, SyntaxNode* parent)
 {
-	auto syntax = std::make_unique<TypeParametersListSyntax>(parent);
-	syntax->OpenToken = Expect(reader, TokenType::LessOperator, L"Expected '<' token");
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<PropertyDeclarationSyntax>(parent);
 
-	SyntaxToken checkCloser = reader.Current();
-	if (checkCloser.Type == TokenType::GreaterOperator)
+	// name -> Type { get; set; } [= expression;]
+	syntax->set_identifier(reader.current());
+	reader.consume();
+
+	reject_generic_type_parameters(reader, L"Properties cannot declare generic type parameters");
+
+	syntax->set_arrow(expect(reader, TokenType::ArrowOperator, L"Expected '->'"));
+	syntax->set_type(read_type(reader, syntax));
+
+	syntax->set_open_bracket(expect(reader, TokenType::OpenBrace, L"Expected '{' for property accessors"));
+
+	ProgressGuard progress(reader);
+	while (reader.can_consume())
 	{
-		Diagnostics.ReportError(checkCloser, L"Generic list cannot be empty");
-		syntax->CloseToken = checkCloser;
-		reader.Consume();
-		return syntax;
-	}
-
-	while (reader.CanConsume())
-	{
-		SyntaxToken param = Expect(reader, TokenType::Identifier, L"Expected type parameter identifier");
-		syntax->Types.push_back(param);
-
-		// Try to match separator with error recovery
-		if (!TryMatch(reader, { TokenType::Comma, TokenType::GreaterOperator }, L"Expected ',' or '>'", 3))
+		if (!progress.progressed())
 		{
+			m_diagnostics.report_error(reader.current(), L"Parser made no progress - aborting property accessors");
 			break;
 		}
 
-		SyntaxToken separatorToken = reader.Current();
-		reader.Consume();
-
-		if (separatorToken.Type == TokenType::GreaterOperator)
+		TokenType type = reader.current().get_type();
+		if (type == TokenType::CloseBrace)
 		{
-			syntax->CloseToken = separatorToken;
-			break;
-		}
-	}
-
-	return syntax;
-}
-
-std::unique_ptr<TypeArgumentsListSyntax> SourceParser::ReadTypeArgumentsList(SourceProvider& reader, SyntaxNode* parent)
-{
-	auto syntax = std::make_unique<TypeArgumentsListSyntax>(parent);
-	syntax->OpenToken = Expect(reader, TokenType::LessOperator, L"Expected '<' token");
-
-	SyntaxToken checkCloser = reader.Current();
-	if (checkCloser.Type == TokenType::GreaterOperator)
-	{
-		Diagnostics.ReportError(checkCloser, L"Generic list cannot be empty");
-		syntax->CloseToken = checkCloser;
-		reader.Consume();
-		return syntax;
-	}
-
-	if (checkCloser.Type == TokenType::RightShiftOperator)
-	{
-		// Split the >> operator into two closing > tokens so nested
-		// generic types like Container<Container<int>> parse correctly.
-		reader.Consume();
-		SyntaxToken firstGreater(TokenType::GreaterOperator, L">", checkCloser.Location, false);
-		SyntaxToken secondGreater(TokenType::GreaterOperator, L">", checkCloser.Location, false);
-		syntax->CloseToken = firstGreater;
-		reader.PutBackToken(secondGreater);
-		return syntax;
-	}
-
-	while (reader.CanConsume())
-	{
-		auto type = ReadType(reader, syntax.get());
-		syntax->Types.push_back(std::move(type));
-
-		SyntaxToken separatorToken = reader.Current();
-		if (separatorToken.Type == TokenType::RightShiftOperator)
-		{
-			reader.Consume();
-			SyntaxToken firstGreater(TokenType::GreaterOperator, L">", separatorToken.Location, false);
-			SyntaxToken secondGreater(TokenType::GreaterOperator, L">", separatorToken.Location, false);
-			syntax->CloseToken = firstGreater;
-			reader.PutBackToken(secondGreater);
+			syntax->set_close_bracket(reader.current());
+			reader.consume();
 			break;
 		}
 
-		// Try to match separator with error recovery
-		if (!TryMatch(reader, { TokenType::Comma, TokenType::GreaterOperator }, L"Expected ',' or '>'", 3))
+		if (type == TokenType::GetKeyword || type == TokenType::SetKeyword)
 		{
-			break;
-		}
-
-		separatorToken = reader.Current();
-		reader.Consume();
-
-		if (separatorToken.Type == TokenType::GreaterOperator)
-		{
-			syntax->CloseToken = separatorToken;
-			break;
-		}
-	}
-
-	return syntax;
-}
-
-void SourceParser::ReadTypeBody(SourceProvider& reader, TypeDeclarationSyntax* syntax)
-{
-	int loopGuard = 0;
-	syntax->OpenBraceToken = Expect(reader, TokenType::OpenBrace, L"Expected '{'");
-
-	while (reader.CanConsume())
-	{
-		if (++loopGuard > 10000)
-		{
-			Diagnostics.ReportError(reader.Current(), L"Type body parser loop detected");
-			break;
-		}
-
-		SyntaxToken current = reader.Current();
-		if (current.Type == TokenType::EndOfFile)
-		{
-			Diagnostics.ReportError(current, L"Unexpected end of file in type body - expected '}'");
-			syntax->CloseBraceToken = SyntaxToken(TokenType::CloseBrace, L"", current.Location, true);
-			break;
-		}
-
-		if (current.Type == TokenType::CloseBrace)
-		{
-			syntax->CloseBraceToken = current;
-			reader.Consume();
-			break;
-		}
-
-		SyntaxToken peek = reader.Peek();
-		if (IsMemberDeclaration(current.Type, peek.Type))
-		{
-			auto pMember = ReadMemberDeclaration(reader, syntax);
-			if (pMember != nullptr)
+			AccessorDeclarationSyntax* accessor = read_accessor_declaration(reader, syntax);
+			if (type == TokenType::GetKeyword)
 			{
-				pMember->Parent = syntax;
-				syntax->Members.push_back(std::move(pMember));
-				continue; // Continue reading more members
+				if (!(syntax->get_getter() == nullptr))
+				{
+					m_diagnostics.report_error(reader.current(), L"Duplicate 'get' accessor");
+					continue;
+				}
+
+				syntax->set_getter(accessor);
 			}
 			else
 			{
-				// If ReadMemberDeclaration returned nullptr, try to synchronize
-				if (!TryMatch(reader, { TokenType::CloseBrace }, nullptr, 10))
+				if (!(syntax->get_setter() == nullptr))
 				{
-					// Couldn't find closing brace - break to avoid infinite loop
-					break;
+					m_diagnostics.report_error(reader.current(), L"Duplicate 'set' accessor");
+					continue;
 				}
+
+				syntax->set_setter(accessor);
 			}
 
+			continue;
 		}
-		else
-		{
-			Diagnostics.ReportError(reader.Current(), L"Unexpected token in type declaration");
-			if (!TryMatch(reader, { TokenType::CloseBrace }, nullptr, 5))
-			{
-				reader.Consume();
-			}
-		}
+
+		m_diagnostics.report_error(reader.current(), L"Expected 'get', 'set' or '}' in property accessors");
+		reader.consume(); // error recovery: guarantee progress
+		try_synchronize(reader);
 	}
+
+	if ((syntax->get_getter() == nullptr) && (syntax->get_setter() == nullptr))
+		m_diagnostics.report_error(syntax->get_identifier(), L"Property must have at least one accessor (get or set)");
+
+	if (reader.can_consume() && reader.current().get_type() == TokenType::AssignOperator)
+	{
+		syntax->set_assign_token(reader.current());
+		reader.consume();
+		syntax->set_expression(read_expression(reader, syntax, 0));
+		syntax->set_semicolon(expect(reader, TokenType::Semicolon, L"Expected ';'"));
+	}
+
+	return syntax;
 }
 
-std::unique_ptr<StatementsBlockSyntax> SourceParser::ReadStatementsBlock(SourceProvider& reader, SyntaxNode* parent)
+IndexatorDeclarationSyntax* SourceParser::read_indexator_declaration(SourceProvider& reader, SyntaxNode* parent)
 {
-	struct BlockDepthGuard
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<IndexatorDeclarationSyntax>(parent);
+
+	// name[params] -> Type { get; set; }
+	syntax->set_identifier(reader.current());
+	reader.consume();
+
+	reject_generic_type_parameters(reader, L"Indexers cannot declare generic type parameters");
+
+	syntax->set_parameters_list(read_indexer_parameters(reader, syntax));
+
+	syntax->set_arrow(expect(reader, TokenType::ArrowOperator, L"Expected '->'"));
+	syntax->set_type(read_type(reader, syntax));
+
+	syntax->set_open_bracket(expect(reader, TokenType::OpenBrace, L"Expected '{' for indexer accessors"));
+
+	ProgressGuard progress(reader);
+	while (reader.can_consume())
 	{
-		int& depth;
-		BlockDepthGuard(int& d) : depth(d) { ++depth; }
-		~BlockDepthGuard() { --depth; }
-	};
-
-	BlockDepthGuard guard(BlockDepth);
-	if (BlockDepth > MaxBlockDepth)
-	{
-		Diagnostics.ReportError(reader.Current(), L"Statement nesting is too deep");
-		
-		// Skip the rest of this block to avoid stack overflow.
-		while (reader.CanConsume() && reader.Current().Type != TokenType::CloseBrace)
-			reader.Consume();
-
-		if (reader.CanConsume())
-			reader.Consume();
-
-		auto syntax = std::make_unique<StatementsBlockSyntax>(parent);
-		return syntax;
-	}
-
-	auto syntax = std::make_unique<StatementsBlockSyntax>(parent);
-	int loopGuard = 0;
-
-	if (!reader.CanConsume())
-	{
-		Diagnostics.ReportError(SyntaxToken(TokenType::EndOfFile, L"", TextLocation()), L"Unexpected end of file - expected statement block");
-		return syntax;
-	}
-
-	SyntaxToken current = reader.Current();
-	if (current.Type == TokenType::Semicolon)
-	{
-		// Empty block
-		syntax->SemicolonToken = current;
-		reader.Consume();
-	}
-	else if (current.Type == TokenType::OpenBrace)
-	{
-		syntax->OpenBraceToken = current;
-		reader.Consume();
-
-		while (reader.CanConsume())
+		if (!progress.progressed())
 		{
-			if (++loopGuard > 10000)
-			{
-				Diagnostics.ReportError(reader.Current(), L"Statement block parser loop detected");
-				break;
-			}
+			m_diagnostics.report_error(reader.current(), L"Parser made no progress - aborting indexer accessors");
+			break;
+		}
 
-			current = reader.Current();
-			if (current.Type == TokenType::CloseBrace)
-			{
-				syntax->CloseBraceToken = current;
-				reader.Consume();
-				break;
-			}
+		TokenType type = reader.current().get_type();
+		if (type == TokenType::CloseBrace)
+		{
+			syntax->set_close_bracket(reader.current());
+			reader.consume();
+			break;
+		}
 
-			if (current.Type == TokenType::EndOfFile)
+		if (type == TokenType::GetKeyword || type == TokenType::SetKeyword)
+		{
+			AccessorDeclarationSyntax* accessor = read_accessor_declaration(reader, syntax);
+			if (type == TokenType::GetKeyword)
 			{
-				Diagnostics.ReportError(current, L"Unexpected end of file in statement block - expected '}'");
-				syntax->CloseBraceToken = SyntaxToken(TokenType::CloseBrace, L"", current.Location, true);
-				break;
-			}
-
-			if (IsKeyword(current.Type))
-			{
-				auto statement = ReadKeywordStatement(reader, syntax.get());
-				if (statement != nullptr)
+				if (!(syntax->get_getter() == nullptr))
 				{
-					syntax->Statements.push_back(std::move(statement));
-					continue; // Continue reading more statements
+					m_diagnostics.report_error(reader.current(), L"Duplicate 'get' accessor");
+					continue;
 				}
-				else
-				{
-					// Couldn't read statement - try to synchronize
-					if (!TryMatch(reader, { TokenType::CloseBrace }, nullptr, 5))
-						break;
-				}
+
+				syntax->set_getter(accessor);
 			}
 			else
 			{
-				auto statement = ReadStatement(reader, syntax.get());
-				if (statement != nullptr)
+				if (!(syntax->get_setter() == nullptr))
 				{
-					statement->SemicolonToken = Expect(reader, TokenType::Semicolon, L"Missing ';' token");
-					syntax->Statements.push_back(std::move(statement));
-					continue; // Continue reading more statements
+					m_diagnostics.report_error(reader.current(), L"Duplicate 'set' accessor");
+					continue;
 				}
-				else
-				{
-					// Try to synchronize
-					if (!TryMatch(reader, { TokenType::CloseBrace }, nullptr, 5))
-						break;
-				}
+
+				syntax->set_setter(accessor);
 			}
+
+			continue;
 		}
 
-		if (syntax->CloseBraceToken.Type != TokenType::CloseBrace)
-		{
-			TextLocation location = reader.CanConsume() ? reader.Current().Location : syntax->OpenBraceToken.Location;
-			Diagnostics.ReportError(SyntaxToken(TokenType::EndOfFile, L"", location), L"Statement block opened here was not closed - expected '}'");
-		}
+		m_diagnostics.report_error(reader.current(), L"Expected 'get', 'set' or '}' in indexer accessors");
+		reader.consume(); // error recovery: guarantee progress
+		try_synchronize(reader);
+	}
+
+	if ((syntax->get_getter() == nullptr) && (syntax->get_setter() == nullptr))
+		m_diagnostics.report_error(syntax->get_identifier(), L"Indexer must have at least one accessor (get or set)");
+
+	return syntax;
+}
+
+AccessorDeclarationSyntax* SourceParser::read_accessor_declaration(SourceProvider& reader, SyntaxNode* parent)
+{
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<AccessorDeclarationSyntax>(parent);
+
+	// get; | get { ... } | get => expression;
+	TokenType type = reader.current().get_type();
+	if (type != TokenType::GetKeyword && type != TokenType::SetKeyword)
+	{
+		m_diagnostics.report_error(reader.current(), L"Expected 'get' or 'set' accessor");
+		return syntax;
+	}
+
+	syntax->set_keyword(reader.current());
+	reader.consume();
+
+	reject_generic_type_parameters(reader, L"Accessors cannot declare generic type parameters");
+
+	if (!reader.can_consume())
+	{
+		m_diagnostics.report_error(syntax->get_keyword(), L"Expected ';', '{' or '=>' after accessor keyword");
+		return syntax;
+	}
+
+	if (reader.current().get_type() == TokenType::Semicolon)
+	{
+		syntax->set_semicolon(reader.current());
+		reader.consume();
+		return syntax;
+	}
+
+	if (reader.current().get_type() != TokenType::OpenBrace && reader.current().get_type() != TokenType::LambdaOperator)
+	{
+		m_diagnostics.report_error(reader.current(), L"Expected ';', '{' or '=>' after accessor keyword");
+		return syntax;
+	}
+
+	syntax->set_body(read_body(reader, syntax));
+
+	// expression-bodied accessors require a trailing semicolon
+	if (!(syntax->get_body() == nullptr) && syntax->get_body()->get_kind() == SyntaxKind::ArrowClause)
+		syntax->set_semicolon(expect(reader, TokenType::Semicolon, L"Expected ';'"));
+
+	return syntax;
+}
+
+FunctionDeclarationSyntax* SourceParser::read_drop_declaration(SourceProvider& reader, SyntaxNode* parent)
+{
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<FunctionDeclarationSyntax>(parent);
+
+	// drop { } / drop => expression;  -- no parameters and no return type
+	syntax->set_declare_token(expect(reader, TokenType::DropKeyword, L"Expected 'drop' keyword"));
+	syntax->set_identifier(syntax->get_declare_token());
+
+	if (!reader.can_consume())
+	{
+		m_diagnostics.report_error(syntax->get_declare_token(), L"Expected drop body");
+		return syntax;
+	}
+
+	if (reader.current().get_type() == TokenType::OpenCurl)
+	{
+		m_diagnostics.report_error(reader.current(), L"'drop' takes no parameters");
+		syntax->set_parameters_list(read_method_parameters(reader, syntax));
+	}
+
+	if (reader.current().get_type() == TokenType::ArrowOperator)
+	{
+		m_diagnostics.report_error(reader.current(), L"'drop' declares no return type");
+		reader.consume();
+
+		if (reader.can_consume() && reader.current().get_type() != TokenType::OpenBrace && reader.current().get_type() != TokenType::Semicolon)
+			read_type(reader, syntax);
+	}
+
+	if (reader.can_consume() && reader.current().get_type() == TokenType::Semicolon)
+	{
+		m_diagnostics.report_error(reader.current(), L"'drop' needs a body");
+		syntax->set_semicolon(reader.current());
+		reader.consume();
+		return syntax;
+	}
+
+	syntax->set_body(read_body(reader, syntax));
+	if (!(syntax->get_body() == nullptr) && syntax->get_body()->get_kind() == SyntaxKind::ArrowClause)
+		syntax->set_semicolon(expect(reader, TokenType::Semicolon, L"Missing ';' token"));
+
+	return syntax;
+}
+
+ConstructorDeclarationSyntax* SourceParser::read_constructor_declaration(SourceProvider& reader, SyntaxNode* parent)
+{
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<ConstructorDeclarationSyntax>(parent);
+
+	// new(params); / new(params) { } / new(params) => expression;
+	syntax->set_declare_token(expect(reader, TokenType::NewKeyword, L"Expected 'new' keyword"));
+	syntax->set_identifier(syntax->get_declare_token());
+
+	reject_generic_type_parameters(reader, L"Constructors cannot declare generic type parameters");
+
+	syntax->set_parameters_list(read_method_parameters(reader, syntax));
+
+	if (reader.can_consume() && reader.current().get_type() == TokenType::ArrowOperator)
+	{
+		m_diagnostics.report_error(reader.current(), L"Constructors cannot declare a return type");
+		reader.consume(); // consume '->'
+
+		if (reader.can_consume() && reader.current().get_type() != TokenType::OpenBrace && reader.current().get_type() != TokenType::Semicolon)
+			read_type(reader, syntax);
+	}
+
+	if (!reader.can_consume())
+	{
+		m_diagnostics.report_error(syntax->get_declare_token(), L"Expected constructor body or ';'");
+		return syntax;
+	}
+
+	if (reader.current().get_type() == TokenType::Semicolon)
+	{
+		// no body
+		syntax->set_semicolon(reader.current());
+		reader.consume();
+		return syntax;
+	}
+
+	syntax->set_body(read_body(reader, syntax));
+
+	// expression-bodied constructors require a trailing semicolon
+	if (!(syntax->get_body() == nullptr) && syntax->get_body()->get_kind() == SyntaxKind::ArrowClause)
+		syntax->set_semicolon(expect(reader, TokenType::Semicolon, L"Expected ';'"));
+
+	return syntax;
+}
+
+OperatorDeclarationSyntax* SourceParser::read_operator_declaration(SourceProvider& reader, SyntaxNode* parent)
+{
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<OperatorDeclarationSyntax>(parent);
+
+	// operator +(other: Vector) -> Vector [; | { } | => expression;]
+	syntax->set_declare_token(expect(reader, TokenType::OperatorKeyword, L"Expected 'operator' keyword"));
+
+	SyntaxToken operatorToken = reader.current();
+	if (!is_overloadable_operator(operatorToken.get_type()))
+	{
+		m_diagnostics.report_error(operatorToken, L"Expected overloadable operator token");
+		operatorToken = SyntaxToken(TokenType::Unknown, L"", TextLocation(), true);
 	}
 	else
 	{
-		// Single statement block
-		if (IsKeyword(current.Type))
+		reader.consume();
+	}
+
+	syntax->set_operator_token(operatorToken);
+	syntax->set_identifier(operatorToken);
+
+	reject_generic_type_parameters(reader, L"Operators cannot declare generic type parameters");
+
+	syntax->set_parameters_list(read_method_parameters(reader, syntax));
+
+	if (reader.can_consume() && reader.current().get_type() == TokenType::ArrowOperator)
+	{
+		reader.consume(); // consume '->'
+		syntax->set_return_type(read_type(reader, syntax));
+	}
+	else
+	{
+		m_diagnostics.report_error(reader.current(), L"Operator must have a return type");
+	}
+
+	if (!reader.can_consume())
+	{
+		m_diagnostics.report_error(syntax->get_operator_token(), L"Expected operator body or ';'");
+		return syntax;
+	}
+
+	if (reader.current().get_type() == TokenType::Semicolon)
+	{
+		// no body
+		syntax->set_semicolon(reader.current());
+		reader.consume();
+		return syntax;
+	}
+
+	syntax->set_body(read_body(reader, syntax));
+
+	// expression-bodied operators require a trailing semicolon
+	if (!(syntax->get_body() == nullptr) && syntax->get_body()->get_kind() == SyntaxKind::ArrowClause)
+		syntax->set_semicolon(expect(reader, TokenType::Semicolon, L"Expected ';'"));
+
+	return syntax;
+}
+
+DelegateDeclarationSyntax* SourceParser::read_delegate_declaration(SourceProvider& reader, SyntaxNode* parent)
+{
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<DelegateDeclarationSyntax>(parent);
+	syntax->set_declare_token(expect(reader, TokenType::DelegateKeyword, L"Expected 'delegate' keyword"));
+
+	if (try_match_identifier(reader, 5))
+	{
+		syntax->set_identifier(reader.current());
+		reader.consume();
+	}
+	else
+	{
+		syntax->set_identifier(SyntaxToken(TokenType::Identifier, L"", TextLocation(), true));
+	}
+
+	if (reader.can_consume() && reader.current().get_type() == TokenType::LessOperator)
+		syntax->set_type_parameters(read_generic_type_parameters(reader, syntax));
+
+	syntax->set_parameters_list(read_method_parameters(reader, syntax));
+
+	if (reader.can_consume() && reader.current().get_type() == TokenType::ArrowOperator)
+	{
+		reader.consume(); // consume '->'
+		syntax->set_return_type(read_type(reader, syntax));
+	}
+	else
+	{
+		m_diagnostics.report_error(reader.current(), L"Delegate must have a return type");
+	}
+
+	if (reader.can_consume() && reader.current().get_type() == TokenType::WhereKeyword)
+		syntax->set_where_clauses(read_where_clauses(reader, syntax));
+
+	syntax->set_semicolon(expect(reader, TokenType::Semicolon, L"Expected ';'"));
+	return syntax;
+}
+
+FunctionDeclarationSyntax* SourceParser::read_function_declaration(SourceProvider& reader, SyntaxNode* parent)
+{
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<FunctionDeclarationSyntax>(parent);
+	syntax->set_declare_token(expect(reader, TokenType::FunctionKeyword, L"Expected 'func' keyword"));
+
+	if (try_match_identifier(reader, 5))
+	{
+		syntax->set_identifier(reader.current());
+		reader.consume();
+	}
+	else
+	{
+		syntax->set_identifier(SyntaxToken(TokenType::Identifier, L"", TextLocation(), true));
+	}
+
+	if (reader.can_consume() && reader.current().get_type() == TokenType::LessOperator)
+		syntax->set_type_parameters(read_generic_type_parameters(reader, syntax));
+
+	syntax->set_parameters_list(read_method_parameters(reader, syntax));
+
+	if (reader.can_consume() && reader.current().get_type() == TokenType::ArrowOperator)
+	{
+		reader.consume(); // consume '->'
+		syntax->set_return_type(read_type(reader, syntax));
+
+		if ((syntax->get_return_type() == nullptr))
+			m_diagnostics.report_error(reader.current(), L"Expected type after '->'");
+	}
+
+	if (reader.can_consume() && reader.current().get_type() == TokenType::WhereKeyword)
+		syntax->set_where_clauses(read_where_clauses(reader, syntax));
+
+	if (reader.can_consume() && reader.current().get_type() == TokenType::Semicolon)
+	{
+		syntax->set_semicolon(reader.current());
+		reader.consume();
+		return syntax;
+	}
+
+	syntax->set_body(read_body(reader, syntax));
+	if (!(syntax->get_body() == nullptr) && syntax->get_body()->get_kind() == SyntaxKind::ArrowClause)
+		syntax->set_semicolon(expect(reader, TokenType::Semicolon, L"Missing ';' token"));
+
+	return syntax;
+}
+
+TypeSyntax* SourceParser::read_type(SourceProvider& reader, SyntaxNode* parent)
+{
+	DepthGuard depthGuard(m_expressionDepth);
+	if (m_expressionDepth > max_expression_depth)
+	{
+		m_diagnostics.report_error(reader.current(), L"Type is too deeply nested");
+		return nullptr;
+	}
+
+	if (!reader.can_consume())
+		return nullptr;
+
+	TypeSyntax* base = nullptr;
+	SyntaxToken current = reader.current();
+
+	if (is_predefined_type(current.get_type()))
+	{
+		gmt::Arena& arena = m_syntaxTree.get_arena();
+		auto predefined = arena.emplace_obj<PredefinedTypeSyntax>(parent);
+		predefined->set_type_token(current);
+
+		reader.consume();
+		base = predefined;
+	}
+	else if (current.get_type() == TokenType::Identifier || current.get_type() == TokenType::SelfKeyword)
+	{
+		base = read_identifier_name_type(reader, parent);
+
+		// type context: '<' after a name is always a generic argument list
+		if (reader.can_consume() && reader.current().get_type() == TokenType::LessOperator)
+			base = read_generic_type(reader, parent, base);
+	}
+	else
+	{
+		m_diagnostics.report_error(current, L"Unexpected token in type syntax");
+		return nullptr;
+	}
+
+	// array and nullable suffixes
+	int suffixCount = 0;
+	while (reader.can_consume())
+	{
+		if (++suffixCount > max_expression_chain)
 		{
-			auto statement = ReadKeywordStatement(reader, syntax.get());
-			if (statement != nullptr)
-				syntax->Statements.push_back(std::move(statement));
+			m_diagnostics.report_error(reader.current(), L"Type is too long");
+			break;
+		}
+
+		gmt::Arena& arena = m_syntaxTree.get_arena();
+
+		if (reader.current().get_type() == TokenType::OpenSquare && reader.peek().get_type() == TokenType::CloseSquare)
+		{
+			auto arrayType = arena.emplace_obj<ArrayTypeSyntax>(parent);
+			arrayType->set_underlaying_type(base);
+			arrayType->set_open_bracket(reader.current());
+
+			reader.consume();
+			arrayType->set_close_bracket(reader.current());
+
+			reader.consume();
+			base = arrayType;
+		}
+		else if (reader.current().get_type() == TokenType::Question)
+		{
+			auto nullableType = arena.emplace_obj<NullableTypeSyntax>(parent);
+			nullableType->set_underlaying_type(base);
+			nullableType->set_question_token(reader.current());
+
+			reader.consume();
+			base = nullableType;
 		}
 		else
 		{
-			auto statement = ReadStatement(reader, syntax.get());
-			if (statement != nullptr)
+			break;
+		}
+	}
+
+	return base;
+}
+
+TypeSyntax* SourceParser::read_identifier_name_type(SourceProvider& reader, SyntaxNode* parent)
+{
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+
+	// current is expected to be the identifier token
+	auto name = arena.emplace_obj<IdentifierNameTypeSyntax>(parent);
+	name->set_identifier(reader.current());
+	reader.consume();
+
+	TypeSyntax* identifier = name;
+
+	// namespace-qualified name: Foo::Bar::Baz
+	int qualifierCount = 0;
+	while (reader.can_consume() && reader.current().get_type() == TokenType::NamespaceQualifier)
+	{
+		if (++qualifierCount > max_expression_chain)
+		{
+			m_diagnostics.report_error(reader.current(), L"Type is too long");
+			break;
+		}
+
+		auto qualified = arena.emplace_obj<QualifiedNameTypeSyntax>(parent);
+		qualified->set_qualifier_token(reader.current());
+		qualified->set_left(identifier);
+		reader.consume();
+
+		if (try_match_identifier(reader, 3))
+		{
+			qualified->set_identifier(reader.current());
+			reader.consume();
+		}
+		else
+		{
+			qualified->set_identifier(SyntaxToken(TokenType::Identifier, L"", TextLocation(), true));
+		}
+
+		identifier = qualified;
+	}
+
+	return identifier;
+}
+
+GenericTypeSyntax* SourceParser::read_generic_type(SourceProvider& reader, SyntaxNode* parent, TypeSyntax* underlayingType)
+{
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto generic = arena.emplace_obj<GenericTypeSyntax>(parent);
+	
+	generic->set_underlaying_type(underlayingType);
+	generic->set_type_arguments(read_type_arguments_list(reader, generic));
+	return generic;
+}
+
+int SourceParser::scan_type_argument_list_end(SourceProvider& reader)
+{
+	// current token is the opening '<'; returns the reader.peek offset of the
+	// token right after the matching '>', or -1 when the tokens ahead do not
+	// form a type argument list
+	int depth = 1;
+	int offset = 1;
+
+	// this scan runs for every '<' in expression context, so its bound is tight:
+	// a real type argument list is nowhere near this long
+	while (offset < max_type_argument_scan)
+	{
+		SyntaxToken token = reader.peek(offset - 1);
+		TokenType type = token.get_type();
+
+		if (type == TokenType::LessOperator)
+		{
+			++depth;
+			++offset;
+			continue;
+		}
+
+		if (type == TokenType::GreaterOperator || type == TokenType::RightShiftOperator)
+		{
+			// '>>' closes two levels at once
+			depth -= (type == TokenType::RightShiftOperator) ? 2 : 1;
+			if (depth <= 0)
+				return offset;
+
+			++offset;
+			continue;
+		}
+
+		if (is_valid_generic_type_token(type) || is_predefined_type(type))
+		{
+			// valid inside a type argument list
+			++offset;
+			continue;
+		}
+
+		return -1;
+	}
+
+	return -1;
+}
+
+bool SourceParser::scan_generic_type_arguments(SourceProvider& reader)
+{
+	int end = scan_type_argument_list_end(reader);
+	return end > 0 && detail::can_follow_type(reader.peek(end).get_type());
+}
+
+bool SourceParser::scan_generic_invokation(SourceProvider& reader)
+{
+	int end = scan_type_argument_list_end(reader);
+	return end > 0 && reader.peek(end).get_type() == TokenType::OpenCurl;
+}
+
+ParameterSyntax* SourceParser::read_parameter(SourceProvider& reader, SyntaxNode* parent)
+{
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<ParameterSyntax>(parent);
+
+	if (try_match_identifier(reader, 3))
+	{
+		syntax->set_identifier(reader.current());
+		reader.consume();
+	}
+	else
+	{
+		syntax->set_identifier(SyntaxToken(TokenType::Identifier, L"", TextLocation(), true));
+	}
+
+	if (!try_match(reader, { TokenType::Colon }, L"Expected ':' after parameter name", 3))
+		return syntax;
+
+	reader.consume(); // consume ':'
+	syntax->set_type(read_type(reader, syntax));
+
+	if ((syntax->get_type() == nullptr))
+		m_diagnostics.report_error(reader.current(), L"Expected type after ':'");
+
+	return syntax;
+}
+
+ParametersListSyntax* SourceParser::read_method_parameters(SourceProvider& reader, SyntaxNode* parent)
+{
+	RecoveryContext::Guard parseContext(*this, SyntaxKind::ParametersList);
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<ParametersListSyntax>(parent);
+	syntax->set_open_token(expect(reader, TokenType::OpenCurl, L"Expected '(' token"));
+
+	gmt::inline_ref_vector<ParameterSyntax, 4> parameters{};
+
+	if (reader.can_consume() && reader.current().get_type() == TokenType::CloseCurl)
+	{
+		syntax->set_close_token(reader.current());
+		reader.consume();
+	}
+	else
+	{
+		while (reader.can_consume())
+		{
+			ParameterSyntax* parameter = read_parameter(reader, syntax);
+			if (parameter != nullptr)
+				parameters.push_back(parameter);
+
+			if (!try_match(reader, { TokenType::Comma, TokenType::CloseCurl }, L"Expected ',' or ')'", 3))
+				break;
+
+			SyntaxToken separatorToken = reader.current();
+			reader.consume();
+
+			if (separatorToken.get_type() == TokenType::CloseCurl)
 			{
-				statement->SemicolonToken = Expect(reader, TokenType::Semicolon, L"Missing ';' token");
-				syntax->Statements.push_back(std::move(statement));
+				syntax->set_close_token(separatorToken);
+				break;
 			}
 		}
+	}
+
+	syntax->set_parameters(parameters.commit_array(arena));
+	return syntax;
+}
+
+ParametersListSyntax* SourceParser::read_indexer_parameters(SourceProvider& reader, SyntaxNode* parent)
+{
+	RecoveryContext::Guard parseContext(*this, SyntaxKind::ParametersList);
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<ParametersListSyntax>(parent);
+	syntax->set_open_token(expect(reader, TokenType::OpenSquare, L"Expected '[' token"));
+
+	gmt::inline_ref_vector<ParameterSyntax, 4> parameters{};
+
+	if (reader.can_consume() && reader.current().get_type() == TokenType::CloseSquare)
+	{
+		syntax->set_close_token(reader.current());
+		reader.consume();
+	}
+	else
+	{
+		while (reader.can_consume())
+		{
+			ParameterSyntax* parameter = read_parameter(reader, syntax);
+			if (parameter != nullptr)
+				parameters.push_back(parameter);
+
+			if (!try_match(reader, { TokenType::Comma, TokenType::CloseSquare }, L"Expected ',' or ']'", 3))
+				break;
+
+			SyntaxToken separatorToken = reader.current();
+			reader.consume();
+
+			if (separatorToken.get_type() == TokenType::CloseSquare)
+			{
+				syntax->set_close_token(separatorToken);
+				break;
+			}
+		}
+	}
+
+	syntax->set_parameters(parameters.commit_array(arena));
+	return syntax;
+}
+
+ParameterSyntax* SourceParser::read_lambda_parameter(SourceProvider& reader, SyntaxNode* parent)
+{
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<ParameterSyntax>(parent);
+
+	if (try_match_identifier(reader, 3))
+	{
+		syntax->set_identifier(reader.current());
+		reader.consume();
+	}
+	else
+	{
+		syntax->set_identifier(SyntaxToken(TokenType::Identifier, L"", TextLocation(), true));
+	}
+
+	// lambda parameters may omit the type clause: the expression binder
+	// infers it from the delegate type the lambda is bound against
+	if (!reader.can_consume() || reader.current().get_type() != TokenType::Colon)
+		return syntax;
+
+	reader.consume(); // consume ':'
+	syntax->set_type(read_type(reader, syntax));
+
+	if ((syntax->get_type() == nullptr))
+		m_diagnostics.report_error(reader.current(), L"Expected type after ':'");
+
+	return syntax;
+}
+
+ParametersListSyntax* SourceParser::read_lambda_parameters(SourceProvider& reader, SyntaxNode* parent)
+{
+	RecoveryContext::Guard parseContext(*this, SyntaxKind::ParametersList);
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<ParametersListSyntax>(parent);
+	SyntaxToken openToken = expect(reader, TokenType::PipeOperator, L"Expected '|' token");
+	syntax->set_open_token(openToken);
+
+	gmt::inline_ref_vector<ParameterSyntax, 4> parameters{};
+
+	if (reader.can_consume() && reader.current().get_type() == TokenType::PipeOperator)
+	{
+		syntax->set_close_token(reader.current());
+		reader.consume();
+	}
+	else
+	{
+		while (reader.can_consume())
+		{
+			ParameterSyntax* parameter = read_lambda_parameter(reader, syntax);
+			if (parameter != nullptr)
+				parameters.push_back(parameter);
+
+			if (!try_match(reader, { TokenType::Comma, TokenType::PipeOperator }, L"Expected ',' or '|'", 3))
+				break;
+
+			SyntaxToken separatorToken = reader.current();
+			reader.consume();
+
+			if (separatorToken.get_type() == TokenType::PipeOperator)
+			{
+				syntax->set_close_token(separatorToken);
+				break;
+			}
+		}
+	}
+
+	syntax->set_parameters(parameters.commit_array(arena));
+	return syntax;
+}
+
+TypeParameterSyntax* SourceParser::read_type_parameter(SourceProvider& reader, SyntaxNode* parent)
+{
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<TypeParameterSyntax>(parent);
+
+	if (try_match_identifier(reader, 3))
+	{
+		syntax->set_identifier(reader.current());
+		reader.consume();
+	}
+	else
+	{
+		syntax->set_identifier(SyntaxToken(TokenType::Identifier, L"", TextLocation(), true));
 	}
 
 	return syntax;
 }
 
-std::unique_ptr<StatementsBlockSyntax> SourceParser::ReadExpressionBodyOrBlock(SourceProvider& reader, SyntaxNode* parent, const wchar_t* bodyKind)
+TypeParametersListSyntax* SourceParser::read_generic_type_parameters(SourceProvider& reader, SyntaxNode* parent)
 {
-	if (!reader.CanConsume())
+	RecoveryContext::Guard parseContext(*this, SyntaxKind::TypeParametersList);
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<TypeParametersListSyntax>(parent);
+	syntax->set_open_token(expect(reader, TokenType::LessOperator, L"Expected '<' token"));
+
+	gmt::inline_ref_vector<TypeParameterSyntax, 4> typeParameters{};
+
+	if (reader.can_consume() && reader.current().get_type() == TokenType::GreaterOperator)
 	{
-		auto syntax = std::make_unique<StatementsBlockSyntax>(parent);
-		Diagnostics.ReportError(SyntaxToken(TokenType::EndOfFile, L"", TextLocation()), std::wstring(L"Unexpected end of file - expected ") + bodyKind + L" body");
+		syntax->set_close_token(reader.current());
+		reader.consume();
+	}
+	else
+	{
+		while (reader.can_consume())
+		{
+			TypeParameterSyntax* typeParameter = read_type_parameter(reader, syntax);
+			if (typeParameter != nullptr)
+				typeParameters.push_back(typeParameter);
+
+			if (!try_match(reader, { TokenType::Comma, TokenType::GreaterOperator }, L"Expected ',' or '>'", 3))
+				break;
+
+			SyntaxToken separatorToken = reader.current();
+			reader.consume();
+
+			if (separatorToken.get_type() == TokenType::GreaterOperator)
+			{
+				syntax->set_close_token(separatorToken);
+				break;
+			}
+		}
+	}
+
+	syntax->set_parameters(typeParameters.commit_array(arena));
+	return syntax;
+}
+
+ArgumentSyntax* SourceParser::read_argument(SourceProvider& reader, SyntaxNode* parent)
+{
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<ArgumentSyntax>(parent);
+
+	syntax->set_expression(read_expression(reader, syntax));
+	if ((syntax->get_expression() == nullptr))
+		m_diagnostics.report_error(reader.current(), L"Expected argument expression");
+
+	return syntax;
+}
+
+ArgumentsListSyntax* SourceParser::read_arguments_list(SourceProvider& reader, SyntaxNode* parent)
+{
+	RecoveryContext::Guard parseContext(*this, SyntaxKind::ArgumentsList);
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<ArgumentsListSyntax>(parent);
+	syntax->set_open_token(expect(reader, TokenType::OpenCurl, L"Expected '(' token"));
+
+	gmt::inline_ref_vector<ArgumentSyntax, 4> arguments{};
+
+	if (reader.can_consume() && reader.current().get_type() == TokenType::CloseCurl)
+	{
+		syntax->set_close_token(reader.current());
+		reader.consume();
+	}
+	else
+	{
+		while (reader.can_consume())
+		{
+			ArgumentSyntax* argument = read_argument(reader, syntax);
+			if (argument != nullptr)
+				arguments.push_back(argument);
+
+			if (!try_match(reader, { TokenType::Comma, TokenType::CloseCurl }, L"Expected ',' or ')'", 3))
+				break;
+
+			SyntaxToken separatorToken = reader.current();
+			reader.consume();
+
+			if (separatorToken.get_type() == TokenType::CloseCurl)
+			{
+				syntax->set_close_token(separatorToken);
+				break;
+			}
+		}
+	}
+
+	syntax->set_arguments(arguments.commit_array(arena));
+	return syntax;
+}
+
+TypeArgumentsListSyntax* SourceParser::read_type_arguments_list(SourceProvider& reader, SyntaxNode* parent)
+{
+	RecoveryContext::Guard parseContext(*this, SyntaxKind::TypeArgumentsList);
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<TypeArgumentsListSyntax>(parent);
+	syntax->set_open_token(expect(reader, TokenType::LessOperator, L"Expected '<' token"));
+
+	gmt::inline_ref_vector<TypeSyntax, 4> types{};
+
+	if (reader.can_consume() && reader.current().get_type() == TokenType::GreaterOperator)
+	{
+		syntax->set_close_token(reader.current());
+		reader.consume();
+	}
+	else
+	{
+		while (reader.can_consume())
+		{
+			TypeSyntax* type = read_type(reader, syntax);
+			if (type != nullptr)
+				types.push_back(type);
+
+			SyntaxToken closerToken{};
+			if (detail::try_consume_generic_closer(reader, closerToken))
+			{
+				syntax->set_close_token(closerToken);
+				break;
+			}
+
+			if (!try_match(reader, { TokenType::Comma }, L"Expected ',' or '>'", 3))
+				break;
+
+			reader.consume(); // consume ','
+		}
+	}
+
+	syntax->set_types(types.commit_array(arena));
+	return syntax;
+}
+
+BaseTypesListSyntax* SourceParser::read_base_types(SourceProvider& reader, SyntaxNode* parent)
+{
+	RecoveryContext::Guard parseContext(*this, SyntaxKind::BaseTypesList);
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<BaseTypesListSyntax>(parent);
+
+	gmt::inline_ref_vector<TypeSyntax, 4> baseTypes{};
+	while (reader.can_consume())
+	{
+		TokenType currentType = reader.current().get_type();
+		if (currentType != TokenType::Identifier && !is_predefined_type(currentType))
+			break;
+
+		TypeSyntax* baseType = read_type(reader, syntax);
+		if (baseType == nullptr)
+			break;
+
+		baseTypes.push_back(baseType);
+		if (reader.can_consume() && reader.current().get_type() != TokenType::Comma)
+			break;
+
+		reader.consume();
+	}
+
+	syntax->set_types(baseTypes.commit_array(arena));
+	return syntax;
+}
+
+WhereClauseSyntax* SourceParser::read_where_clause(SourceProvider& reader, SyntaxNode* parent)
+{
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<WhereClauseSyntax>(parent);
+	syntax->set_where_keyword(expect(reader, TokenType::WhereKeyword, L"Expected 'where' keyword"));
+
+	if (try_match_identifier(reader, 3))
+	{
+		syntax->set_identifier(reader.current());
+		reader.consume();
+	}
+	else
+	{
+		syntax->set_identifier(SyntaxToken(TokenType::Identifier, L"", TextLocation(), true));
+	}
+
+	syntax->set_colon(expect(reader, TokenType::Colon, L"Expected ':' after type parameter"));
+
+	gmt::inline_ref_vector<TypeSyntax, 4> constraintTypes{};
+	while (reader.can_consume())
+	{
+		TokenType currentType = reader.current().get_type();
+		if (currentType != TokenType::Identifier && !is_predefined_type(currentType))
+			break;
+
+		TypeSyntax* constraintType = read_type(reader, syntax);
+		if (constraintType == nullptr)
+			break;
+
+		constraintTypes.push_back(constraintType);
+		if (reader.can_consume() && reader.current().get_type() != TokenType::Comma)
+			break;
+
+		reader.consume();
+	}
+
+	syntax->set_constraint_types(constraintTypes.commit_array(arena));
+	return syntax;
+}
+
+WhereClausesListSyntax* SourceParser::read_where_clauses(SourceProvider& reader, SyntaxNode* parent)
+{
+	RecoveryContext::Guard parseContext(*this, SyntaxKind::WhereClausesList);
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<WhereClausesListSyntax>(parent);
+
+	gmt::inline_ref_vector<WhereClauseSyntax, 2> clauses{};
+	while (reader.can_consume() && reader.current().get_type() == TokenType::WhereKeyword)
+		clauses.push_back(read_where_clause(reader, syntax));
+
+	syntax->set_clauses(clauses.commit_array(arena));
+	return syntax;
+}
+
+BlockSyntax* SourceParser::read_body(SourceProvider& reader, SyntaxNode* parent)
+{
+	if (!reader.can_consume())
+	{
+		SyntaxToken eofToken(TokenType::EndOfFile, L"", TextLocation());
+		m_diagnostics.report_error(eofToken, L"Expected method body");
+		return nullptr;
+	}
+
+	TokenType type = reader.current().get_type();
+	if (type == TokenType::OpenBrace)
+		return read_statements_block(reader, parent);
+
+	if (type == TokenType::LambdaOperator)
+		return read_arrow_clause(reader, parent);
+
+	m_diagnostics.report_error(reader.current(), L"Expected method body");
+	return nullptr;
+}
+
+StatementsBlockSyntax* SourceParser::read_statements_block(SourceProvider& reader, SyntaxNode* parent)
+{
+	RecoveryContext::Guard parseContext(*this, SyntaxKind::StatementsBlock);
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<StatementsBlockSyntax>(parent);
+
+	++m_blockDepth;
+	if (m_blockDepth > max_block_depth)
+	{
+		m_diagnostics.report_error(reader.current(), L"Statement nesting is too deep");
+
+		// skip the rest of this block to avoid stack overflow
+		syntax->set_open_bracket(expect(reader, TokenType::OpenBrace, L"Expected '{'"));
+		while (reader.can_consume() && reader.current().get_type() != TokenType::CloseBrace)
+			reader.consume();
+
+		if (reader.can_consume())
+			reader.consume();
+
+		--m_blockDepth;
 		return syntax;
 	}
 
-	SyntaxToken current = reader.Current();
+	syntax->set_open_bracket(expect(reader, TokenType::OpenBrace, L"Expected '{'"));
 
-	// Expression body: `=> expr` unwraps into `{ return expr; }`
-	if (current.Type == TokenType::LambdaOperator)
+	gmt::inline_ref_vector<StatementSyntax, 10> statements{};
+
+	ProgressGuard progress(reader);
+	while (reader.can_consume())
 	{
-		SyntaxToken lambdaOperator = current;
-		reader.Consume(); // =>
-
-		auto syntax = std::make_unique<StatementsBlockSyntax>(parent);
-		syntax->ExpressionBodyArrowToken = lambdaOperator;
-		syntax->IsExpressionBody = true;
-
-		auto returnStatement = std::make_unique<ReturnStatementSyntax>(syntax.get());
-		returnStatement->KeywordToken = SyntaxToken(TokenType::ReturnKeyword, L"return", lambdaOperator.Location, false);
-		returnStatement->Expression = std::move(ReadExpression(reader, syntax.get(), 0, true));
-		returnStatement->SemicolonToken = SyntaxToken(TokenType::Semicolon, L";", reader.CanConsume() ? reader.Current().Location : lambdaOperator.Location, false);
-		syntax->Statements.push_back(std::move(returnStatement));
-		return syntax;
-	}
-
-	if (current.Type != TokenType::OpenBrace && current.Type != TokenType::Semicolon)
-	{
-		auto syntax = std::make_unique<StatementsBlockSyntax>(parent);
-		Diagnostics.ReportError(current, std::wstring(L"Expected '{' or ';' to begin ") + bodyKind + L" body");
-		return syntax;
-	}
-
-	return ReadStatementsBlock(reader, parent);
-}
-
-std::unique_ptr<StatementsBlockSyntax> SourceParser::ReadMethodBody(SourceProvider& reader, SyntaxNode* parent)
-{
-	return ReadExpressionBodyOrBlock(reader, parent, L"method");
-}
-
-std::unique_ptr<StatementsBlockSyntax> SourceParser::ReadLambdaBody(SourceProvider& reader, SyntaxNode* parent)
-{
-	return ReadExpressionBodyOrBlock(reader, parent, L"lambda");
-}
-
-std::unique_ptr<StatementSyntax> SourceParser::ReadStatement(SourceProvider& reader, SyntaxNode* parent)
-{
-	SyntaxToken current = reader.Current();
-	if (current.Type == TokenType::Semicolon)
-	{
-		return std::make_unique<ExpressionStatementSyntax>(nullptr, parent);
-	}
-
-	if (reader.CanPeek())
-	{
-		SyntaxToken peek = reader.Peek();
-
-		// name: type = value
-		if (current.Type == TokenType::Identifier && peek.Type == TokenType::Colon)
+		if (!progress.progressed())
 		{
-			reader.Consume(); // name
-			reader.Consume(); // :
-			auto type = ReadType(reader, parent);
-			
-			if (type == nullptr)
-			{
-				Diagnostics.ReportError(reader.Current(), L"Expected type after ':'");
-				return nullptr;
-			}
-
-			SyntaxToken name = current;
-			SyntaxToken assign;
-			std::unique_ptr<ExpressionSyntax> expr = nullptr;
-			
-			if (reader.Current().Type == TokenType::AssignOperator)
-			{
-				assign = reader.Current();
-				reader.Consume();
-				expr = ReadExpression(reader, parent, 0, true);
-			}
-			else
-			{
-				Diagnostics.ReportError(reader.Current(), L"Variable declaration is missing an initializer");
-			}
-
-			return std::make_unique<VariableStatementSyntax>(std::move(type), name, assign, std::move(expr), parent);
+			m_diagnostics.report_error(reader.current(), L"Parser made no progress - aborting statement block");
+			break;
 		}
 
-		// name := value
-		if (current.Type == TokenType::Identifier && peek.Type == TokenType::DeclareAssignOperator)
-		{
-			reader.Consume(); // name
-			SyntaxToken walrus = reader.Current();
-			reader.Consume(); // :=
+		if (reader.current().get_type() == TokenType::CloseBrace)
+			break;
 
-			auto expr = ReadExpression(reader, parent, 0, true);
-			return std::make_unique<VariableStatementSyntax>(
-				std::make_unique<PredefinedTypeSyntax>(SyntaxToken(TokenType::VarKeyword, L"var", current.Location, false), parent),
-				current, walrus, std::move(expr), parent);
+		// a statement can only begin with a statement-starting token, so anything
+		// else is junk the block skips in one pass instead of one error per token
+		if (!can_start_statement(reader.current().get_type()))
+		{
+			m_diagnostics.report_error(reader.current(), L"Unexpected token in statement block");
+			reader.consume();
+			try_synchronize(reader);
+			continue;
 		}
 
-		// Wrong: type name = value (e.g. int x = 0; or var x = 0;)
-		if (IsPredefinedType(current.Type) && peek.Type == TokenType::Identifier)
-		{
-			if (current.Type == TokenType::VarKeyword)
-			{
-				Diagnostics.ReportError(current,
-					L"Invalid use of 'var'. For type inference use 'name := value'; "
-					L"for an explicit type use 'name: type = value'.");
-			}
-			else
-			{
-				Diagnostics.ReportError(current,
-					L"Invalid variable declaration syntax. Use 'name: type = value' or 'name := value'.");
-			}
-
-			reader.Consume(); // type keyword
-			SyntaxToken name = reader.Current();
-			reader.Consume(); // name
-
-			std::unique_ptr<ExpressionSyntax> expr = nullptr;
-			if (reader.Current().Type == TokenType::AssignOperator)
-			{
-				reader.Consume(); // =
-				expr = ReadExpression(reader, parent, 0, true);
-			}
-			else
-			{
-				// The declaration is malformed in a way we can't recover from
-				// (e.g. 'var x: int = ...'); skip to the end of the statement
-				// to avoid a flood of follow-up diagnostics.
-				while (reader.CanConsume() && reader.Current().Type != TokenType::Semicolon)
-					reader.Consume();
-			}
-
-			return std::make_unique<VariableStatementSyntax>(
-				std::make_unique<PredefinedTypeSyntax>(current, parent),
-				name, SyntaxToken(), std::move(expr), parent);
-		}
-
-		/*
-		// Wrong: name = value (missing type)
-		if (current.Type == TokenType::Identifier && peek.Type == TokenType::AssignOperator)
-		{
-			Diagnostics.ReportError(current, L"Invalid variable declaration syntax. Use 'name: type = value' or 'name := value'.");
-
-			SyntaxToken name = current;
-			reader.Consume(); // name
-			SyntaxToken assign = reader.Current();
-			reader.Consume(); // =
-			auto expr = ReadExpression(reader, parent, 0);
-
-			return std::make_unique<VariableStatementSyntax>(
-				std::make_unique<PredefinedTypeSyntax>(SyntaxToken(TokenType::VarKeyword, L"var", name.Location, false), parent),
-				name, assign, std::move(expr), parent);
-		}
-		*/
+		StatementSyntax* statement = read_statement(reader, syntax);
+		if (statement != nullptr)
+			statements.push_back(statement);
+		else
+			try_synchronize(reader); // the block itself resyncs at '}'
 	}
 
-	auto expression = ReadExpression(reader, parent, 0, true);
-	return std::make_unique<ExpressionStatementSyntax>(std::move(expression), parent);
+	syntax->set_close_bracket(expect(reader, TokenType::CloseBrace, L"Expected '}'"));
+	syntax->set_statements(statements.commit_array(arena));
+	--m_blockDepth;
+	return syntax;
 }
 
-std::unique_ptr<KeywordStatementSyntax> SourceParser::ReadKeywordStatement(SourceProvider& reader, SyntaxNode* parent)
+ArrowClauseSyntax* SourceParser::read_arrow_clause(SourceProvider& reader, SyntaxNode* parent)
 {
-	if (!reader.CanConsume())
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<ArrowClauseSyntax>(parent);
+
+	syntax->set_arrow_token(reader.current());
+	reader.consume(); // consume '=>'
+
+	syntax->set_expression(read_expression(reader, syntax));
+	return syntax;
+}
+
+StatementSyntax* SourceParser::read_statement(SourceProvider& reader, SyntaxNode* parent)
+{
+	if (!reader.can_consume())
 		return nullptr;
 
-	SyntaxToken current = reader.Current();
-	switch (current.Type)
+	// keyword statement kinds are dispatched here
+	switch (reader.current().get_type())
 	{
-		case TokenType::ForKeyword:
+		case TokenType::Semicolon:
 		{
-			bool isRangeForNoParens = false;
-			bool isRangeForWithParens = false;
-
-			if (reader.CanPeek())
-			{
-				isRangeForNoParens =
-					reader.Peek(0).Type == TokenType::Identifier &&
-					reader.Peek(1).Type == TokenType::InKeyword;
-
-				isRangeForWithParens =
-					reader.Peek(0).Type == TokenType::OpenCurl &&
-					reader.Peek(1).Type == TokenType::Identifier &&
-					reader.Peek(2).Type == TokenType::InKeyword;
-			}
-
-			if (isRangeForNoParens || isRangeForWithParens)
-				return ReadForInStatement(reader, parent);
-
-			return ReadForStatement(reader, parent);
+			// empty statement
+			gmt::Arena& arena = m_syntaxTree.get_arena();
+			auto syntax = arena.emplace_obj<ExpressionStatementSyntax>(parent);
+			syntax->set_semicolon(reader.current());
+			reader.consume();
+			return syntax;
 		}
 
-		case TokenType::ForeachKeyword:
-			return ReadForEachStatement(reader, parent);
+		case TokenType::TryKeyword:
+		{
+			if (reader.can_peek() && reader.peek(0).get_type() == TokenType::OpenBrace)
+				return read_try_statement(reader, parent);
 
-		case TokenType::WhileKeyword:
-			return ReadWhileStatement(reader, parent);
+			// fall through to an expression statement when 'try' is not followed by a block,
+			// so try expression statements can be written as 'try expr;'
+			break;
+		}
 
-		case TokenType::UntilKeyword:
-			return ReadUntilStatement(reader, parent);
+		case TokenType::DeferKeyword:
+			return read_defer(reader, parent);
 
 		case TokenType::ReturnKeyword:
-			return ReadReturnStatement(reader, parent);
+			return read_return_statement(reader, parent);
 
 		case TokenType::BreakKeyword:
-			return ReadBreakStatement(reader, parent);
+			return read_break_statement(reader, parent);
 
 		case TokenType::ContinueKeyword:
-			return ReadContinueStatement(reader, parent);
+			return read_continue_statement(reader, parent);
 
 		case TokenType::IfKeyword:
 		case TokenType::UnlessKeyword:
-			return ReadConditionalClause(reader, parent);
-
-		case TokenType::TryKeyword:
-			return ReadTryStatement(reader, parent);
-
-		case TokenType::SwitchKeyword:
-			return ReadSwitchStatement(reader, parent);
-
-		case TokenType::DeferKeyword:
-			return ReadDeferStatement(reader, parent);
+			return read_conditional_clause(reader, parent);
 
 		case TokenType::ThrowKeyword:
-			return ReadThrowStatement(reader, parent);
+			return read_throw_statement(reader, parent);
+
+		case TokenType::WhileKeyword:
+			return read_while_statement(reader, parent);
+
+		case TokenType::UntilKeyword:
+			return read_until_statement(reader, parent);
+
+		case TokenType::ForKeyword:
+			return read_for_in_statement(reader, parent);
 
 		default:
-		{
-			// Don't consume - let caller handle it to avoid infinite loop
-			Diagnostics.ReportError(current, L"unknown/unsupported keyword");
-			return nullptr;
-		}
-	}
-}
-
-std::unique_ptr<ReturnStatementSyntax> SourceParser::ReadReturnStatement(SourceProvider& reader, SyntaxNode* parent)
-{
-	auto syntax = std::make_unique<ReturnStatementSyntax>(parent);
-	syntax->KeywordToken = Expect(reader, TokenType::ReturnKeyword, L"Expected 'return' keyword");
-
-	SyntaxToken current = reader.Current();
-	if (current.Type != TokenType::Semicolon)
-		syntax->Expression = std::move(ReadExpression(reader, parent, 0, true));
-
-	syntax->SemicolonToken = Expect(reader, TokenType::Semicolon, L"Missing ';' token");
-	return syntax;
-}
-
-std::unique_ptr<ThrowStatementSyntax> SourceParser::ReadThrowStatement(SourceProvider& reader, SyntaxNode* parent)
-{
-	auto syntax = std::make_unique<ThrowStatementSyntax>(parent);
-	syntax->KeywordToken = Expect(reader, TokenType::ThrowKeyword, L"Expected 'throw' keyword");
-
-	SyntaxToken current = reader.Current();
-	if (current.Type != TokenType::Semicolon)
-		syntax->Expression = ReadExpression(reader, parent, 0, true);
-
-	syntax->SemicolonToken = Expect(reader, TokenType::Semicolon, L"Missing ';' token");
-	return syntax;
-}
-
-std::unique_ptr<BreakStatementSyntax> SourceParser::ReadBreakStatement(SourceProvider& reader, SyntaxNode* parent)
-{
-	auto syntax = std::make_unique<BreakStatementSyntax>(parent);
-	syntax->KeywordToken = Expect(reader, TokenType::BreakKeyword, L"Expected return keyword");
-	syntax->SemicolonToken = Expect(reader, TokenType::Semicolon, L"Missing ';' token");
-	return syntax;
-}
-
-std::unique_ptr<ContinueStatementSyntax> SourceParser::ReadContinueStatement(SourceProvider& reader, SyntaxNode* parent)
-{
-	auto syntax = std::make_unique<ContinueStatementSyntax>(parent);
-	syntax->KeywordToken = Expect(reader, TokenType::ContinueKeyword, L"Expected return keyword");
-	syntax->SemicolonToken = Expect(reader, TokenType::Semicolon, L"Missing ';' token");
-	return syntax;
-}
-
-std::unique_ptr<DeferStatementSyntax> SourceParser::ReadDeferStatement(SourceProvider& reader, SyntaxNode* parent)
-{
-	auto syntax = std::make_unique<DeferStatementSyntax>(reader.Current(), parent);
-	syntax->DeferToken = Expect(reader, TokenType::DeferKeyword, L"Expected 'defer' keyword");
-
-	SyntaxToken current = reader.Current();
-	if (current.Type == TokenType::Semicolon)
-	{
-		Diagnostics.ReportError(current, L"defer statement cannot be empty");
-		return syntax;
+			break;
 	}
 
-	syntax->Statement = ReadStatement(reader, syntax.get());
-	syntax->SemicolonToken = Expect(reader, TokenType::Semicolon, L"Missing ';' token");
-	return syntax;
-}
-
-std::unique_ptr<ConditionalClauseBaseSyntax> SourceParser::ReadConditionalClause(SourceProvider& reader, SyntaxNode* parent)
-{
-	while (reader.CanConsume())
+	// variable declarations 'name: Type = expr' / 'name := expr' - two-token lookahead
+	if (is_identifier_like(reader.current().get_type()) && reader.can_peek())
 	{
-		SyntaxToken current = reader.Current();
-		switch (current.Type)
-		{
-			case TokenType::IfKeyword:
-			{
-				auto syntax = std::make_unique<IfStatementSyntax>(parent);
-				syntax->KeywordToken = current;
-				reader.Consume();
-
-				syntax->OpenCurlToken = Expect(reader, TokenType::OpenCurl, L"Expected '(' token");
-				syntax->ConditionExpression = ReadStatement(reader, syntax.get());
-				syntax->CloseCurlToken = Expect(reader, TokenType::CloseCurl, L"Expected ')' token");
-				syntax->StatementsBlock = ReadStatementsBlock(reader, syntax.get());
-
-				if (syntax->StatementsBlock != nullptr && syntax->StatementsBlock->SemicolonToken.Type == TokenType::Semicolon)
-					Diagnostics.ReportError(syntax->StatementsBlock->SemicolonToken, L"If/unless statement cannot have an empty body; use an empty block {{}} if you meant no-op");
-
-				TokenType nextType = reader.Current().Type;
-				if (nextType == TokenType::ElseKeyword)
-					syntax->NextStatement = ReadConditionalClause(reader, syntax.get());
-
-				return syntax;
-			}
-
-			case TokenType::UnlessKeyword:
-			{
-				auto syntax = std::make_unique<UnlessStatementSyntax>(parent);
-				syntax->KeywordToken = current;
-				reader.Consume();
-
-				syntax->OpenCurlToken = Expect(reader, TokenType::OpenCurl, L"Expected '(' token");
-				syntax->ConditionExpression = ReadStatement(reader, syntax.get());
-				syntax->CloseCurlToken = Expect(reader, TokenType::CloseCurl, L"Expected ')' token");
-				syntax->StatementsBlock = ReadStatementsBlock(reader, syntax.get());
-
-				if (syntax->StatementsBlock != nullptr && syntax->StatementsBlock->SemicolonToken.Type == TokenType::Semicolon)
-					Diagnostics.ReportError(syntax->StatementsBlock->SemicolonToken, L"If/unless statement cannot have an empty body; use an empty block {{}} if you meant no-op");
-
-				TokenType nextType = reader.Current().Type;
-				if (nextType == TokenType::ElseKeyword)
-					syntax->NextStatement = ReadConditionalClause(reader, syntax.get());
-
-				return syntax;
-			}
-
-			case TokenType::ElseKeyword:
-			{
-				SyntaxToken elseKeyword = current;
-				reader.Consume();
-				current = reader.Current();
-
-				switch (current.Type)
-				{
-					case TokenType::IfKeyword:
-					case TokenType::UnlessKeyword:
-						return ReadConditionalClause(reader, parent);
-
-					case TokenType::OpenBrace:
-					{
-						auto syntax = std::make_unique<ElseStatementSyntax>(parent);
-						syntax->KeywordToken = elseKeyword;
-						syntax->StatementsBlock = ReadStatementsBlock(reader, syntax.get());
-						return syntax;
-					}
-
-					default:
-					{
-						auto syntax = std::make_unique<ElseStatementSyntax>(parent);
-						syntax->KeywordToken = elseKeyword;
-						syntax->StatementsBlock = ReadStatementsBlock(reader, syntax.get());
-						return syntax;
-					}
-				}
-			}
-
-			default:
-			{
-				Diagnostics.ReportError(current, L"Unknown token in deside statement");
-				continue;
-			}
-		}
+		TokenType peekType = reader.peek().get_type();
+		if (peekType == TokenType::Colon || peekType == TokenType::DeclareAssignOperator)
+			return read_variable_statement(reader, parent);
 	}
 
-	return nullptr;
+	// fall through to an expression statement when no other statement kind matched
+	return read_expression_statement(reader, parent);
 }
 
-std::unique_ptr<WhileStatementSyntax> SourceParser::ReadWhileStatement(SourceProvider& reader, SyntaxNode* parent)
+VariableStatementSyntax* SourceParser::read_variable_statement(SourceProvider& reader, SyntaxNode* parent)
 {
-	auto syntax = std::make_unique<WhileStatementSyntax>(parent);
-	syntax->SemicolonToken = SyntaxToken(TokenType::Semicolon, L"", TextLocation(), false);
-	syntax->KeywordToken = Expect(reader, TokenType::WhileKeyword, L"Expected 'while' keyword");
-	syntax->OpenCurlToken = Expect(reader, TokenType::OpenCurl, L"expected '(' token");
-	syntax->ConditionExpression = std::move(ReadExpression(reader, syntax.get(), 0, true));
-	syntax->CloseCurlToken = Expect(reader, TokenType::CloseCurl, L"expected ')' token");
-	syntax->StatementsBlock = ReadStatementsBlock(reader, syntax.get());
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<VariableStatementSyntax>(parent);
 
-	return syntax;
-}
+	// current is the variable name, the caller confirmed ':' or ':=' via peek
+	syntax->set_identifier(reader.current());
+	reader.consume();
 
-std::unique_ptr<UntilStatementSyntax> SourceParser::ReadUntilStatement(SourceProvider& reader, SyntaxNode* parent)
-{
-	auto syntax = std::make_unique<UntilStatementSyntax>(parent);
-	syntax->SemicolonToken = SyntaxToken(TokenType::Semicolon, L"", TextLocation(), false);
-	syntax->KeywordToken = Expect(reader, TokenType::UntilKeyword, L"Expected 'until' keyword");
-	syntax->OpenCurlToken = Expect(reader, TokenType::OpenCurl, L"expected '(' token");
-	syntax->ConditionExpression = std::move(ReadExpression(reader, syntax.get(), 0, true));
-	syntax->CloseCurlToken = Expect(reader, TokenType::CloseCurl, L"expected ')' token");
-	syntax->StatementsBlock = ReadStatementsBlock(reader, syntax.get());
-
-	return syntax;
-}
-
-std::unique_ptr<ForStatementSyntax> SourceParser::ReadForStatement(SourceProvider& reader, SyntaxNode* parent)
-{
-	auto syntax = std::make_unique<ForStatementSyntax>(parent);
-	syntax->SemicolonToken = SyntaxToken(TokenType::Semicolon, L"", TextLocation(), false);
-	syntax->KeywordToken = Expect(reader, TokenType::ForKeyword, L"Expected 'for' keyword");
-	syntax->OpenCurlToken = Expect(reader, TokenType::OpenCurl, L"expected '(' token");
-
-	// Reading init statement
-	syntax->InitializerStatement = ReadStatement(reader, syntax.get());
-	if (auto keywordStatement = dynamic_cast<KeywordStatementSyntax*>(syntax->InitializerStatement.get()))
-		Diagnostics.ReportError(keywordStatement->KeywordToken, L"Cannot use keyword statements inside for loop initializer");
-
-	// Reading first semicolon
-	syntax->FirstSemicolon = Expect(reader, TokenType::Semicolon, L"expected ';' token");
-
-	// Reading looping consition
-	syntax->ConditionExpression = std::move(ReadExpression(reader, syntax.get(), 0, true));
-
-	// Reading second semicolon
-	syntax->SecondSemicolon = Expect(reader, TokenType::Semicolon, L"expected ';' token");
-
-	// Reading after loop statement
-	syntax->AfterRepeatStatement = ReadStatement(reader, syntax.get());
-	if (auto keywordStatement = dynamic_cast<KeywordStatementSyntax*>(syntax->AfterRepeatStatement.get()))
-		Diagnostics.ReportError(keywordStatement->KeywordToken, L"Cannot use keyword statements inside for loop repeater");
-
-	// Reading close curl token
-	syntax->CloseCurlToken = Expect(reader, TokenType::CloseCurl, L"expected ')' token");
-
-	// Reading block
-	syntax->StatementsBlock = ReadStatementsBlock(reader, syntax.get());
-	return syntax;
-}
-
-std::unique_ptr<ForEachStatementSyntax> SourceParser::ReadForEachStatement(SourceProvider& reader, SyntaxNode* parent)
-{
-	auto syntax = std::make_unique<ForEachStatementSyntax>(parent);
-	syntax->KeywordToken = Expect(reader, TokenType::ForeachKeyword, L"Expected 'foreach' keyword");
-
-	bool hasParens = reader.Current().Type == TokenType::OpenCurl;
-	if (hasParens)
-		Expect(reader, TokenType::OpenCurl, L"expected '(' token");
-
-	SyntaxToken identifier = reader.Current();
-	if (identifier.Type != TokenType::Identifier)
+	if (reader.current().get_type() == TokenType::Colon)
 	{
-		Diagnostics.ReportError(reader.Current(), L"Expected identifier after 'foreach'");
-		identifier = SyntaxToken(TokenType::Identifier, L"<missing>", reader.Current().Location, false);
+		reader.consume(); // consume ':'
+		syntax->set_type(read_type(reader, syntax));
+
+		if ((syntax->get_type() == nullptr))
+			m_diagnostics.report_error(reader.current(), L"Expected type after ':'");
 	}
 	else
 	{
-		reader.Consume();
+		// ':=' - the type is inferred by semantic analysis
+		syntax->set_assign_token(reader.current());
+		reader.consume();
 	}
 
-	syntax->IdentifierToken = identifier;
-	syntax->InKeywordToken = Expect(reader, TokenType::InKeyword, L"Expected 'in' keyword");
-	syntax->RangeExpression = std::move(ReadExpression(reader, syntax.get(), 0, true));
-
-	if (hasParens)
-		Expect(reader, TokenType::CloseCurl, L"expected ')' token");
-
-	syntax->StatementsBlock = ReadStatementsBlock(reader, syntax.get());
-	return syntax;
-}
-
-std::unique_ptr<ForInStatementSyntax> SourceParser::ReadForInStatement(SourceProvider& reader, SyntaxNode* parent)
-{
-	auto syntax = std::make_unique<ForInStatementSyntax>(parent);
-	syntax->KeywordToken = Expect(reader, TokenType::ForKeyword, L"Expected 'for' keyword");
-
-	bool hasParens = reader.Current().Type == TokenType::OpenCurl;
-	if (hasParens)
-		Expect(reader, TokenType::OpenCurl, L"expected '(' token");
-
-	SyntaxToken identifier = reader.Current();
-	if (identifier.Type != TokenType::Identifier)
+	if (syntax->get_assign_token().is_missing()
+		&& reader.can_consume()
+		&& reader.current().get_type() == TokenType::AssignOperator)
 	{
-		Diagnostics.ReportError(reader.Current(), L"Expected identifier after 'for'");
-		identifier = SyntaxToken(TokenType::Identifier, L"<missing>", reader.Current().Location, false);
+		syntax->set_assign_token(reader.current());
+		reader.consume();
+	}
+
+	if (reader.can_consume() && reader.current().get_type() != TokenType::Semicolon)
+	{
+		syntax->set_expression(read_expression(reader, syntax, 0));
 	}
 	else
 	{
-		reader.Consume();
+		m_diagnostics.report_error(reader.current(), L"Variable declaration is missing an initializer");
 	}
 
-	syntax->IdentifierToken = identifier;
-	syntax->InKeywordToken = Expect(reader, TokenType::InKeyword, L"Expected 'in' keyword");
-	syntax->RangeExpression = std::move(ReadExpression(reader, syntax.get(), 0, true));
-
-	if (hasParens)
-		Expect(reader, TokenType::CloseCurl, L"expected ')' token");
-
-	syntax->StatementsBlock = ReadStatementsBlock(reader, syntax.get());
+	syntax->set_semicolon(expect(reader, TokenType::Semicolon, L"Expected ';'"));
 	return syntax;
 }
 
-std::unique_ptr<TryStatementSyntax> SourceParser::ReadTryStatement(SourceProvider& reader, SyntaxNode* parent)
+StatementSyntax* SourceParser::read_defer(SourceProvider& reader, SyntaxNode* parent)
 {
-	auto syntax = std::make_unique<TryStatementSyntax>(parent);
-	syntax->TryKeywordToken = Expect(reader, TokenType::TryKeyword, L"Expected 'try' keyword");
-	syntax->TryBlock = ReadStatementsBlock(reader, syntax.get());
+	// current is 'defer'; classify the deferred body by looking past the keyword
+	TokenType nextType = reader.peek().get_type();
 
-	while (reader.CanConsume() && reader.Current().Type == TokenType::CatchKeyword)
+	if (nextType == TokenType::OpenBrace)
+		return read_defer_block(reader, parent);
+
+	if (is_identifier_like(nextType))
 	{
-		auto clause = std::make_unique<CatchClauseSyntax>(syntax.get());
-		clause->CatchKeywordToken = Expect(reader, TokenType::CatchKeyword, L"Expected 'catch' keyword");
-
-		if (reader.Current().Type == TokenType::OpenBrace)
-		{
-			Diagnostics.ReportError(clause->CatchKeywordToken,
-				L"Catch clause must declare an exception variable or type. Use parentheses for parameters, e.g., catch (ex: Type)");
-
-			ReadStatementsBlock(reader, clause.get());
-			continue;
-		}
-
-		bool hasParens = false;
-		if (reader.Current().Type == TokenType::OpenCurl)
-		{
-			hasParens = true;
-			clause->OpenParenToken = reader.Current();
-			reader.Consume();
-		}
-
-		if (TryMatchIdentifier(reader, 3))
-		{
-			clause->IdentifierToken = reader.Current();
-			reader.Consume();
-		}
-
-		if (reader.Current().Type == TokenType::Colon)
-		{
-			clause->ColonToken = reader.Current();
-			reader.Consume();
-			clause->ExceptionType = ReadType(reader, clause.get());
-		}
-
-		if (hasParens)
-			clause->CloseParenToken = Expect(reader, TokenType::CloseCurl, L"Expected ')' after catch clause");
-
-		clause->Body = ReadStatementsBlock(reader, clause.get());
-
-		if (clause->IdentifierToken.Type == TokenType::Unknown && clause->ExceptionType == nullptr)
-			Diagnostics.ReportError(clause->CatchKeywordToken, L"Catch clause must declare an exception variable or type");
-
-		syntax->CatchClauses.push_back(std::move(clause));
+		TokenType afterName = reader.peek(1).get_type();
+		if (afterName == TokenType::Colon || afterName == TokenType::DeclareAssignOperator)
+			return read_defer_variable(reader, parent);
 	}
 
-	if (syntax->CatchClauses.empty())
-		Diagnostics.ReportError(syntax->TryKeywordToken, L"'try' statement must have at least one 'catch' clause");
+	return read_defer_statement(reader, parent);
+}
+
+DeferStatementSyntax* SourceParser::read_defer_statement(SourceProvider& reader, SyntaxNode* parent)
+{
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<DeferStatementSyntax>(parent);
+
+	// defer expression;
+	syntax->set_defer_keyword(expect(reader, TokenType::DeferKeyword, L"Expected 'defer' keyword"));
+	syntax->set_expression(read_expression(reader, syntax, 0));
+	syntax->set_semicolon(expect(reader, TokenType::Semicolon, L"Expected ';'"));
 
 	return syntax;
 }
 
-std::unique_ptr<SwitchStatementSyntax> SourceParser::ReadSwitchStatement(SourceProvider& reader, SyntaxNode* parent)
+DeferBlockSyntax* SourceParser::read_defer_block(SourceProvider& reader, SyntaxNode* parent)
 {
-	auto syntax = std::make_unique<SwitchStatementSyntax>(parent);
-	syntax->SwitchKeywordToken = Expect(reader, TokenType::SwitchKeyword, L"Expected 'switch' keyword");
-	syntax->OpenParenToken = Expect(reader, TokenType::OpenCurl, L"Expected '(' after 'switch'");
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<DeferBlockSyntax>(parent);
 
-	if (reader.Current().Type != TokenType::CloseCurl)
-		syntax->Expression = std::move(ReadExpression(reader, syntax.get(), 0, true));
+	// defer { statement1; statement2; }
+	syntax->set_defer_keyword(expect(reader, TokenType::DeferKeyword, L"Expected 'defer' keyword"));
+	syntax->set_block(read_statements_block(reader, syntax));
 
-	syntax->CloseParenToken = Expect(reader, TokenType::CloseCurl, L"Expected ')' after switch expression");
-	syntax->OpenBraceToken = Expect(reader, TokenType::OpenBrace, L"Expected '{' after switch expression");
+	return syntax;
+}
 
-	while (reader.CanConsume() && reader.Current().Type != TokenType::CloseBrace)
+DeferVariableSyntax* SourceParser::read_defer_variable(SourceProvider& reader, SyntaxNode* parent)
+{
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<DeferVariableSyntax>(parent);
+
+	// defer disposable: DisposableService = GetDisposable(); / defer disposable := GetDisposable();
+	syntax->set_defer_keyword(expect(reader, TokenType::DeferKeyword, L"Expected 'defer' keyword"));
+	syntax->set_variable(read_variable_statement(reader, syntax));
+
+	return syntax;
+}
+
+ReturnStatementSyntax* SourceParser::read_return_statement(SourceProvider& reader, SyntaxNode* parent)
+{
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<ReturnStatementSyntax>(parent);
+
+	// return expr; / return;
+	syntax->set_return_keyword(expect(reader, TokenType::ReturnKeyword, L"Expected 'return' keyword"));
+
+	if (reader.can_consume() && reader.current().get_type() != TokenType::Semicolon)
+		syntax->set_expression(read_expression(reader, syntax, 0));
+
+	syntax->set_semicolon(expect(reader, TokenType::Semicolon, L"Expected ';'"));
+	return syntax;
+}
+
+BreakStatementSyntax* SourceParser::read_break_statement(SourceProvider& reader, SyntaxNode* parent)
+{
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<BreakStatementSyntax>(parent);
+
+	// break; / break tag;
+	syntax->set_break_keyword(expect(reader, TokenType::BreakKeyword, L"Expected 'break' keyword"));
+
+	if (reader.can_consume() && is_identifier_like(reader.current().get_type()))
 	{
-		auto clause = std::make_unique<SwitchCaseClauseSyntax>(syntax.get());
-		SyntaxToken current = reader.Current();
+		syntax->set_tag(reader.current());
+		reader.consume();
+	}
 
-		if (current.Type == TokenType::DefaultKeyword)
+	syntax->set_semicolon(expect(reader, TokenType::Semicolon, L"Expected ';'"));
+	return syntax;
+}
+
+ContinueStatementSyntax* SourceParser::read_continue_statement(SourceProvider& reader, SyntaxNode* parent)
+{
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<ContinueStatementSyntax>(parent);
+
+	// continue; / continue tag;
+	syntax->set_continue_keyword(expect(reader, TokenType::ContinueKeyword, L"Expected 'continue' keyword"));
+
+	if (reader.can_consume() && is_identifier_like(reader.current().get_type()))
+	{
+		syntax->set_tag(reader.current());
+		reader.consume();
+	}
+
+	syntax->set_semicolon(expect(reader, TokenType::Semicolon, L"Expected ';'"));
+	return syntax;
+}
+
+ConditionalClauseBaseSyntax* SourceParser::read_conditional_clause(SourceProvider& reader, SyntaxNode* parent)
+{
+	DepthGuard depthGuard(m_expressionDepth);
+	if (m_expressionDepth > max_expression_depth)
+	{
+		m_diagnostics.report_error(reader.current(), L"Conditional chain is too deeply nested");
+
+		// skip only to the next boundary of the enclosing construct; consuming the
+		// rest of the file here threw away every declaration that followed
+		try_synchronize(reader);
+		return nullptr;
+	}
+
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+
+	if (!reader.can_consume())
+		return nullptr;
+
+	TokenType type = reader.current().get_type();
+
+	// if condition { } / unless condition { }
+	if (type == TokenType::IfKeyword || type == TokenType::UnlessKeyword)
+	{
+		ConditionalClauseSyntax* clause = nullptr;
+
+		if (type == TokenType::IfKeyword)
 		{
-			clause->KeywordToken = current;
-			reader.Consume();
-		}
-		else if (current.Type == TokenType::CaseKeyword)
-		{
-			clause->KeywordToken = current;
-			reader.Consume();
-
-			if (reader.Current().Type == TokenType::IsOperator)
-			{
-				auto pattern = std::make_unique<IsPatternSyntax>(reader.Current(), clause.get());
-				reader.Consume();
-				pattern->TargetType = std::move(ReadType(reader, pattern.get(), true));
-
-				if (reader.Current().Type == TokenType::Identifier)
-				{
-					pattern->IdentifierToken = reader.Current();
-					reader.Consume();
-				}
-
-				clause->Pattern = std::move(pattern);
-			}
-			else
-			{
-				clause->Pattern = std::move(ReadExpression(reader, clause.get(), 0, true));
-			}
+			auto syntax = arena.emplace_obj<IfStatementSyntax>(parent);
+			syntax->set_if_keyword(reader.current());
+			clause = syntax;
 		}
 		else
 		{
-			Diagnostics.ReportError(current, L"Expected 'case' or 'default' in switch statement");
-			reader.Consume();
-			continue;
+			auto syntax = arena.emplace_obj<UnlessStatementSyntax>(parent);
+			syntax->set_unless_keyword(reader.current());
+			clause = syntax;
 		}
+		reader.consume();
 
-		clause->ColonToken = Expect(reader, TokenType::Colon, L"Expected ':' after case pattern");
-		clause->Body = ReadStatementsBlock(reader, clause.get());
-		syntax->Clauses.push_back(std::move(clause));
+		clause->set_condition(read_expression(reader, clause, 0));
+		clause->set_block(read_statements_block(reader, clause));
+
+		if (reader.can_consume() && reader.current().get_type() == TokenType::ElseKeyword)
+			clause->set_next(read_conditional_clause(reader, clause));
+
+		return clause;
 	}
 
-	syntax->CloseBraceToken = Expect(reader, TokenType::CloseBrace, L"Expected '}' after switch cases");
+	// else { } / else if condition { } / else unless condition { }
+	if (type == TokenType::ElseKeyword)
+	{
+		SyntaxToken elseKeyword = reader.current();
+		reader.consume(); // consume 'else'
+
+		if (reader.current().get_type() == TokenType::IfKeyword || reader.current().get_type() == TokenType::UnlessKeyword)
+			return read_conditional_clause(reader, parent);
+
+		auto syntax = arena.emplace_obj<ElseStatementSyntax>(parent);
+		syntax->set_else_keyword(elseKeyword);
+		syntax->set_block(read_statements_block(reader, syntax));
+		return syntax;
+	}
+
+	m_diagnostics.report_error(reader.current(), L"Expected 'if', 'unless' or 'else' keyword");
+	return nullptr;
+}
+
+ThrowStatementSyntax* SourceParser::read_throw_statement(SourceProvider& reader, SyntaxNode* parent)
+{
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<ThrowStatementSyntax>(parent);
+
+	// throw expression; / throw;
+	syntax->set_throw_keyword(expect(reader, TokenType::ThrowKeyword, L"Expected 'throw' keyword"));
+
+	if (reader.can_consume() && reader.current().get_type() != TokenType::Semicolon)
+		syntax->set_expression(read_expression(reader, syntax, 0));
+
+	syntax->set_semicolon(expect(reader, TokenType::Semicolon, L"Expected ';'"));
 	return syntax;
 }
 
-std::unique_ptr<ExpressionSyntax> SourceParser::ReadExpression(SourceProvider& reader, SyntaxNode* parent, int bindingPower, bool resetOperatorCount)
+TryStatementSyntax* SourceParser::read_try_statement(SourceProvider& reader, SyntaxNode* parent)
 {
-	if (resetOperatorCount)
-		OperatorsInExpression = 0;
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<TryStatementSyntax>(parent);
 
-	struct DepthGuard
-	{
-		int& depth;
-		DepthGuard(int& d) : depth(d) { ++depth; }
-		~DepthGuard() { --depth; }
-	};
+	// try { } catch ex: Type { } catch Type { } catch { }
+	syntax->set_try_keyword(expect(reader, TokenType::TryKeyword, L"Expected 'try' keyword"));
+	syntax->set_try_block(read_statements_block(reader, syntax));
 
-	DepthGuard guard(ExpressionDepth);
-	if (ExpressionDepth > MaxExpressionDepth)
+	gmt::inline_ref_vector<CatchClauseSyntax, 2> clauses{};
+
+	while (reader.can_consume() && reader.current().get_type() == TokenType::CatchKeyword)
 	{
-		Diagnostics.ReportError(reader.Current(), L"Expression is too deeply nested");
-		SyntaxToken fallbackLocation = reader.Current();
-		reader.Consume();
-		return std::make_unique<LiteralExpressionSyntax>(SyntaxToken(TokenType::NullLiteral, L"null", fallbackLocation.Location, true), parent);
+		CatchClauseSyntax* clause = read_catch_clause(reader, syntax);
+		if (clause != nullptr)
+			clauses.push_back(clause);
+		else
+			reader.consume(); // error recovery: guarantee progress
 	}
 
-	auto leftExpr = ReadNullDenotation(reader, parent);
-	if (!reader.CanConsume())
-		return leftExpr;
+	syntax->set_catch_clauses(clauses.commit_array(arena));
 
-	SyntaxToken current = reader.Current();
-	int precendence = GetOperatorPrecendence(current.Type);
+	if (clauses.get_vector().empty())
+		m_diagnostics.report_error(syntax->get_try_keyword(), L"'try' statement must have at least one 'catch' clause");
 
-	while (reader.CanConsume() && precendence != 0 && bindingPower < precendence)
-	{
-		if (++OperatorsInExpression > MaxExpressionOperators)
-		{
-			Diagnostics.ReportError(reader.Current(), L"Expression contains too many operators; reduce the number of operators or split it into multiple statements");
-
-			// Skip the remainder of this expression to avoid re-parsing the same
-			// long operator chain and producing a flood of follow-up diagnostics.
-			while (reader.CanConsume())
-			{
-				TokenType t = reader.Current().Type;
-				if (t == TokenType::Semicolon || t == TokenType::CloseBrace ||
-				    t == TokenType::CloseCurl || t == TokenType::CloseSquare ||
-				    t == TokenType::Comma)
-				{
-					break;
-				}
-				reader.Consume();
-			}
-			break;
-		}
-
-		leftExpr = std::move(ReadLeftDenotation(reader, parent, std::move(leftExpr)));
-		if (!reader.CanConsume())
-			break;
-
-		current = reader.Current();
-		precendence = GetOperatorPrecendence(current.Type);
-	}
-
-	return leftExpr;
+	return syntax;
 }
 
-std::unique_ptr<ExpressionSyntax> SourceParser::ReadNullDenotation(SourceProvider& reader, SyntaxNode* parent)
+CatchClauseSyntax* SourceParser::read_catch_clause(SourceProvider& reader, SyntaxNode* parent)
 {
-	SyntaxToken current = reader.Current();
-	switch (current.Type)
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<CatchClauseSyntax>(parent);
+
+	// catch identifier: Type { } / catch Type { } / catch { }
+	syntax->set_catch_keyword(expect(reader, TokenType::CatchKeyword, L"Expected 'catch' keyword"));
+
+	bool declaresVariable = is_identifier_like(reader.current().get_type()) && reader.peek(0).get_type() == TokenType::Colon;
+	if (declaresVariable)
 	{
-		case TokenType::SubOperator:
-		case TokenType::AddOperator:
-		case TokenType::NotOperator:
-		case TokenType::IncrementOperator:
-		case TokenType::DecrementOperator:
+		syntax->set_identifier(reader.current());
+		reader.consume();
+
+		syntax->set_colon(reader.current());
+		reader.consume(); // consume ':'
+
+		syntax->set_exception_type(read_type(reader, syntax));
+	}
+	else if (reader.current().get_type() == TokenType::Identifier || is_predefined_type(reader.current().get_type()))
+	{
+		syntax->set_exception_type(read_type(reader, syntax));
+	}
+	else if (reader.current().get_type() != TokenType::OpenBrace)
+	{
+		m_diagnostics.report_error(reader.current(), L"Catch clause must declare an exception variable or type");
+	}
+
+	syntax->set_body(read_statements_block(reader, syntax));
+	return syntax;
+}
+
+WhileStatementSyntax* SourceParser::read_while_statement(SourceProvider& reader, SyntaxNode* parent)
+{
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<WhileStatementSyntax>(parent);
+
+	// while condition { }
+	syntax->set_while_keyword(expect(reader, TokenType::WhileKeyword, L"Expected 'while' keyword"));
+	syntax->set_condition(read_expression(reader, syntax, 0));
+	syntax->set_block(read_statements_block(reader, syntax));
+
+	return syntax;
+}
+
+UntilStatementSyntax* SourceParser::read_until_statement(SourceProvider& reader, SyntaxNode* parent)
+{
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<UntilStatementSyntax>(parent);
+
+	// until condition { }
+	syntax->set_until_keyword(expect(reader, TokenType::UntilKeyword, L"Expected 'until' keyword"));
+	syntax->set_condition(read_expression(reader, syntax, 0));
+	syntax->set_block(read_statements_block(reader, syntax));
+
+	return syntax;
+}
+
+ForInStatementSyntax* SourceParser::read_for_in_statement(SourceProvider& reader, SyntaxNode* parent)
+{
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<ForInStatementSyntax>(parent);
+
+	// for identifier in expression { }
+	syntax->set_for_keyword(expect(reader, TokenType::ForKeyword, L"Expected 'for' keyword"));
+
+	if (is_identifier_like(reader.current().get_type()))
+	{
+		syntax->set_identifier(reader.current());
+		reader.consume();
+	}
+	else
+	{
+		m_diagnostics.report_error(reader.current(), L"Expected identifier after 'for'");
+	}
+
+	syntax->set_in_keyword(expect(reader, TokenType::InKeyword, L"Expected 'in' keyword"));
+	syntax->set_range_expression(read_expression(reader, syntax, 0));
+
+	syntax->set_block(read_statements_block(reader, syntax));
+	return syntax;
+}
+
+ExpressionStatementSyntax* SourceParser::read_expression_statement(SourceProvider& reader, SyntaxNode* parent)
+{
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<ExpressionStatementSyntax>(parent);
+
+	syntax->set_expression(read_expression(reader, syntax));
+	if ((syntax->get_expression() == nullptr))
+	{
+		// error already reported by read_expression; skip the offending token to guarantee progress
+		if (reader.can_consume())
+			reader.consume();
+
+		return syntax;
+	}
+
+	syntax->set_semicolon(expect(reader, TokenType::Semicolon, L"Expected ';'"));
+	return syntax;
+}
+
+ExpressionSyntax* SourceParser::read_expression(SourceProvider& reader, SyntaxNode* parent, int parentPrecedence)
+{
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+
+	DepthGuard depthGuard(m_expressionDepth);
+	if (m_expressionDepth > max_expression_depth)
+	{
+		m_diagnostics.report_error(reader.current(), L"Expression is too deeply nested");
+		return nullptr;
+	}
+
+	ExpressionSyntax* left = read_operand(reader, parent);
+
+	int chainLength = 0;
+	while (left != nullptr && reader.can_consume())
+	{
+		SyntaxToken operation = reader.current();
+		TokenType operationType = operation.get_type();
+
+		if (is_operator(operationType) && ++chainLength > max_expression_chain)
 		{
-			reader.Consume();
-			auto syntax = std::make_unique<UnaryExpressionSyntax>(current, false, parent);
-			syntax->Expression = std::move(ReadNullDenotation(reader, syntax.get()));
-			return syntax;
+			m_diagnostics.report_error(operation, L"Expression is too long");
+			break;
 		}
 
-		case TokenType::NullLiteral:
-		case TokenType::BooleanLiteral:
-		case TokenType::NumberLiteral:
-		case TokenType::DoubleLiteral:
-		case TokenType::StringLiteral:
-		case TokenType::CharLiteral:
+		// type-testing operators take a type on the right
+		if (operationType == TokenType::IsOperator || operationType == TokenType::AsOperator)
 		{
-			reader.Consume();
-			return std::make_unique<LiteralExpressionSyntax>(current, parent);
-		}
+			int precedence = get_operator_precendence(operationType);
+			if (precedence <= parentPrecedence)
+				break;
 
-		case TokenType::OpenCurl:
-		{
-			reader.Consume();
-			auto expression = ReadExpression(reader, parent, 0);
-			Expect(reader, TokenType::CloseCurl, L"Expected ')' token");
+			reader.consume();
 
-			if (reader.Current().Type == TokenType::Delimeter)
-				return std::move(ReadLinkedExpressionNode(reader, parent, std::move(expression), false));
+			TypeSyntax* targetType = read_type(reader, parent);
+			if (targetType == nullptr)
+				break;
 
-			return expression;
-		}
-
-		case TokenType::OpenSquare:
-			return ReadCollectionExpression(reader, parent);
-
-		case TokenType::StringKeyword:
-		case TokenType::CharKeyword:
-		case TokenType::NativeIntegerKeyword:
-		case TokenType::IntegerKeyword:
-		case TokenType::BooleanKeyword:
-		case TokenType::ByteKeyword:
-		case TokenType::DoubleKeyword:
-		case TokenType::Identifier:
-		case TokenType::FieldKeyword:
-		case TokenType::ValueKeyword:
-			return std::move(ReadLinkedExpressionNode(reader, parent, nullptr, true));
-
-		case TokenType::AsyncKeyword:
-		{
-			SyntaxToken asyncToken = reader.Current();
-			if (reader.Peek(0).Type == TokenType::LambdaKeyword)
+			if (operationType == TokenType::AsOperator)
 			{
-				reader.Consume();
-				return std::move(ReadLambdaExpression(reader, parent, asyncToken));
+				auto cast = arena.emplace_obj<CastExpressionSyntax>(parent);
+				cast->set_operator_token(operation);
+				cast->set_expression(left);
+				cast->set_target_type(targetType);
+				left = cast;
+			}
+			else
+			{
+				auto isExpression = arena.emplace_obj<IsExpressionSyntax>(parent);
+				isExpression->set_operator_token(operation);
+				isExpression->set_expression(left);
+				isExpression->set_target_type(targetType);
+				left = isExpression;
 			}
 
-			Diagnostics.ReportError(asyncToken, L"Unexpected 'async' keyword");
-			reader.Consume();
-			return std::make_unique<LiteralExpressionSyntax>(SyntaxToken(TokenType::NullLiteral, L"null", asyncToken.Location, true), parent);
+			continue;
 		}
 
-		case TokenType::LambdaKeyword:
-			return std::move(ReadLambdaExpression(reader, parent));
-
-		case TokenType::NewKeyword:
-			return std::move(ReadObjectExpression(reader, parent));
-
-		case TokenType::ThrowKeyword:
+		// assignment operators bind the loosest and are right-associative
+		if (is_operator(operationType) && get_operator_precendence(operationType) == 1)
 		{
-			SyntaxToken throwToken = reader.Current();
-			reader.Consume();
-			auto syntax = std::make_unique<UnaryExpressionSyntax>(throwToken, false, parent);
-			syntax->Expression = std::move(ReadNullDenotation(reader, syntax.get()));
-			return syntax;
+			reader.consume();
+
+			ExpressionSyntax* right = read_expression(reader, parent, 0);
+			if (right == nullptr)
+				break;
+
+			auto assignment = arena.emplace_obj<BinaryExpressionSyntax>(parent);
+			assignment->set_left(left);
+			assignment->set_operator_token(operation);
+			assignment->set_right(right);
+			left = assignment;
+			continue;
+		}
+
+		if (!is_binary_operator(operationType))
+			break;
+
+		int precedence = get_operator_precendence(operationType);
+		if (precedence <= parentPrecedence)
+			break;
+
+		reader.consume();
+
+		ExpressionSyntax* right = read_expression(reader, parent, precedence);
+		if (right == nullptr)
+			break;
+
+		if (operationType == TokenType::RangeOperator || operationType == TokenType::RangeInclusiveOperator)
+		{
+			auto range = arena.emplace_obj<RangeExpressionSyntax>(parent);
+			range->set_operator_token(operation);
+			range->set_left(left);
+			range->set_right(right);
+
+			left = range;
+			continue;
+		}
+
+		auto binary = arena.emplace_obj<BinaryExpressionSyntax>(parent);
+		binary->set_left(left);
+		binary->set_operator_token(operation);
+		binary->set_right(right);
+		left = binary;
+	}
+
+	return left;
+}
+
+ExpressionSyntax* SourceParser::read_operand(SourceProvider& reader, SyntaxNode* parent)
+{
+	DepthGuard depthGuard(m_expressionDepth);
+	if (m_expressionDepth > max_expression_depth)
+	{
+		m_diagnostics.report_error(reader.current(), L"Expression is too deeply nested");
+		return nullptr;
+	}
+
+	if (!reader.can_consume())
+	{
+		SyntaxToken eofToken(TokenType::EndOfFile, L"", TextLocation());
+		m_diagnostics.report_error(eofToken, L"Expected expression");
+		return nullptr;
+	}
+
+	SyntaxToken current = reader.current();
+
+	// prefix unary operators bind the tightest: '-a * b' is '(-a) * b'
+	if (is_left_unary_operator(current.get_type()))
+		return read_unary_expression(reader, parent);
+
+	switch (current.get_type())
+	{
+		case TokenType::NullLiteral:
+		case TokenType::CharLiteral:
+		case TokenType::StringLiteral:
+		case TokenType::BooleanLiteral:
+		case TokenType::NumberLiteral:
+		case TokenType::FloatLiteral:
+		case TokenType::ByteLiteral:
+			return read_linked_expression(reader, parent, read_literal_expression(reader, parent));
+
+		case TokenType::DefaultKeyword:
+			return read_linked_expression(reader, parent, read_default_expression(reader, parent));
+
+		case TokenType::OpenCurl: // parenthesized grouping
+		{
+			reader.consume();
+			ExpressionSyntax* inner = read_expression(reader, parent, 0);
+			expect(reader, TokenType::CloseCurl, L"Expected ')'");
+			return read_linked_expression(reader, parent, inner);
 		}
 
 		case TokenType::AwaitKeyword:
-		{
-			SyntaxToken awaitToken = reader.Current();
-			reader.Consume();
-			auto syntax = std::make_unique<AwaitExpressionSyntax>(awaitToken, parent);
-			syntax->Expression = std::move(ReadNullDenotation(reader, syntax.get()));
-			return syntax;
-		}
+			return read_await_expression(reader, parent);
 
-		case TokenType::IfKeyword:
-			return std::move(ReadIfExpression(reader, parent));
+		case TokenType::IfKeyword: // ternary if-expression 'if cond a else b'
+			return read_if_expression(reader, parent);
 
-		case TokenType::SwitchKeyword:
-			return std::move(ReadSwitchExpression(reader, parent));
+		case TokenType::OpenSquare: // collection expression '[1, 2, 3]'
+			return read_linked_expression(reader, parent, read_collection_expression(reader, parent));
 
-		case TokenType::EndOfFile:
-		{
-			Diagnostics.ReportError(current, L"Unexpected file end in expression");
+		case TokenType::NewKeyword: // object creation 'new T(args)'
+			return read_linked_expression(reader, parent, read_object_expression(reader, parent));
 
-			// Return a literal expression with null value as fallback
-			return std::make_unique<LiteralExpressionSyntax>(SyntaxToken(TokenType::NullLiteral, L"null", current.Location, true), parent);
-		}
+		case TokenType::PipeOperator: // lambda '|args| => expr' / '|args| { }' - at operand position '|' can only be a lambda parameter list
+			return read_lambda_expression(reader, parent);
 
 		default:
-		{
-			// Try to consume and continue - maybe it's recoverable
-			Diagnostics.ReportError(current, L"Unknown expression token");
-			reader.Consume();
-
-			// Return null literal as fallback
-			return std::make_unique<LiteralExpressionSyntax>(SyntaxToken(TokenType::Unknown, L"null", current.Location, true), parent);
-		}
+			break;
 	}
 
+	if (is_identifier_like(current.get_type()))
+	{
+		// identifier-led operand: name, namespace-qualified name, generic instantiation, then the member access / invocation chain
+		TypeSyntax* name = read_identifier_name_type(reader, parent);
+
+		// in expression context '<' is generic only when the scan confirms it
+		if (reader.can_consume() && reader.current().get_type() == TokenType::LessOperator && scan_generic_type_arguments(reader))
+			name = read_generic_type(reader, parent, name);
+
+		return read_linked_expression(reader, parent, name);
+	}
+
+	m_diagnostics.report_error(current, L"Expected expression");
 	return nullptr;
 }
 
-std::unique_ptr<ExpressionSyntax> SourceParser::ReadLeftDenotation(SourceProvider& reader, SyntaxNode* parent, std::unique_ptr<ExpressionSyntax> leftExpr)
+InvokationExpressionSyntax* SourceParser::read_invokation_expression(SourceProvider& reader, SyntaxNode* parent, ExpressionSyntax* previous, const SyntaxToken& identifier, const SyntaxToken& delimeter, TypeArgumentsListSyntax* typeArguments)
 {
-	if (!reader.CanConsume())
-		return std::move(leftExpr);
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto invocation = arena.emplace_obj<InvokationExpressionSyntax>(parent);
 
-	SyntaxToken current = reader.Current();
-	switch (current.Type)
+	invocation->set_previous(previous);
+	invocation->set_identifier(identifier);
+	invocation->set_delimeter_token(delimeter);
+	invocation->set_type_arguments(typeArguments);
+	invocation->set_arguments(read_arguments_list(reader, invocation));
+	return invocation;
+}
+
+LiteralExpressionSyntax* SourceParser::read_literal_expression(SourceProvider& reader, SyntaxNode* parent)
+{
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<LiteralExpressionSyntax>(parent);
+
+	syntax->set_literal(reader.current());
+	reader.consume();
+
+	return syntax;
+}
+
+DefaultExpressionSyntax* SourceParser::read_default_expression(SourceProvider& reader, SyntaxNode* parent)
+{
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<DefaultExpressionSyntax>(parent);
+
+	syntax->set_default_keyword(reader.current());
+	reader.consume();
+
+	if (reader.can_consume() && reader.current().get_type() == TokenType::OpenCurl)
 	{
-		case TokenType::OpenCurl:
+		reader.consume();
+		syntax->set_type(read_type(reader, syntax));
+		expect(reader, TokenType::CloseCurl, L"Expected ')'");
+	}
+
+	return syntax;
+}
+
+UnaryExpressionSyntax* SourceParser::read_unary_expression(SourceProvider& reader, SyntaxNode* parent)
+{
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<UnaryExpressionSyntax>(parent);
+
+	syntax->set_operator_token(reader.current());
+	reader.consume();
+
+	// operand binds the tightest: '-a * b' is '(-a) * b', '-a[i]' is '-(a[i])'
+	syntax->set_operand(read_operand(reader, parent));
+	return syntax;
+}
+
+AwaitExpressionSyntax* SourceParser::read_await_expression(SourceProvider& reader, SyntaxNode* parent)
+{
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<AwaitExpressionSyntax>(parent);
+
+	syntax->set_await_keyword(reader.current());
+	reader.consume();
+
+	// operand binds the tightest: 'await x + y' is '(await x) + y'
+	syntax->set_expression(read_operand(reader, parent));
+	return syntax;
+}
+
+IfExpressionSyntax* SourceParser::read_if_expression(SourceProvider& reader, SyntaxNode* parent)
+{
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<IfExpressionSyntax>(parent);
+
+	syntax->set_if_keyword(reader.current());
+	reader.consume(); // consume 'if'
+
+	syntax->set_condition(read_expression(reader, syntax, 0));
+	syntax->set_then_expression(read_expression(reader, syntax, 0));
+
+	if (reader.can_consume() && reader.current().get_type() == TokenType::ElseKeyword)
+	{
+		syntax->set_else_keyword(reader.current());
+		reader.consume();
+
+		syntax->set_else_expression(read_expression(reader, syntax, 0));
+	}
+
+	return syntax;
+}
+
+CollectionExpressionSyntax* SourceParser::read_collection_expression(SourceProvider& reader, SyntaxNode* parent)
+{
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<CollectionExpressionSyntax>(parent);
+	syntax->set_open_bracket(expect(reader, TokenType::OpenSquare, L"Expected '['"));
+
+	gmt::inline_ref_vector<ExpressionSyntax, 8> values{};
+
+	if (reader.can_consume() && reader.current().get_type() == TokenType::CloseSquare)
+	{
+		syntax->set_close_bracket(reader.current());
+		reader.consume();
+	}
+	else
+	{
+		while (reader.can_consume())
 		{
-			auto invokation = std::make_unique<InvokationExpressionSyntax>(SyntaxToken(TokenType::Unknown, L"", TextLocation(), true), std::move(leftExpr), parent);
-			invokation->ArgumentsList = ReadArgumentsList(reader, invokation.get());
-			return std::move(invokation);
-		}
+			ExpressionSyntax* value = read_expression(reader, syntax, 0);
+			if (value != nullptr)
+				values.push_back(value);
 
-		case TokenType::Delimeter:
-		{
-			return std::move(ReadLinkedExpressionNode(reader, parent, std::move(leftExpr), false));
-		}
+			if (!try_match(reader, { TokenType::Comma, TokenType::CloseSquare }, L"Expected ',' or ']'", 3))
+				break;
 
-		case TokenType::NullCoalescingOperator:
-		{
-			int precendce = GetOperatorPrecendence(current.Type);
-			if (precendce == 0)
-				return std::move(leftExpr);
+			SyntaxToken separatorToken = reader.current();
+			reader.consume();
 
-			reader.Consume();
-			auto syntax = std::make_unique<BinaryExpressionSyntax>(current, parent);
-
-			syntax->Left = std::move(leftExpr);
-			syntax->Right = std::move(ReadExpression(reader, syntax.get(), precendce));
-			return syntax;
-		}
-
-		case TokenType::RangeOperator:
-		case TokenType::RangeInclusiveOperator:
-		{
-			int precendce = GetOperatorPrecendence(current.Type);
-			if (precendce == 0)
-				return std::move(leftExpr);
-
-			reader.Consume();
-			auto syntax = std::make_unique<RangeExpressionSyntax>(parent);
-			
-			syntax->OperatorToken = current;
-			syntax->IsInclusive = current.Type == TokenType::RangeInclusiveOperator;
-			syntax->Left = std::move(leftExpr);
-			syntax->Right = std::move(ReadExpression(reader, syntax.get(), precendce));
-			return syntax;
-		}
-
-		case TokenType::AsOperator:
-		case TokenType::IsOperator:
-		{
-			int precendce = GetOperatorPrecendence(current.Type);
-			if (precendce == 0)
-				return std::move(leftExpr);
-
-			reader.Consume();
-
-			if (current.Type == TokenType::AsOperator)
+			if (separatorToken.get_type() == TokenType::CloseSquare)
 			{
-				auto syntax = std::make_unique<CastExpressionSyntax>(current, parent);
-				syntax->Expression = std::move(leftExpr);
-				syntax->TargetType = ReadType(reader, syntax.get());
-				return syntax;
+				syntax->set_close_bracket(separatorToken);
+				break;
+			}
+		}
+	}
+
+	syntax->set_values(values.commit_array(arena));
+	return syntax;
+}
+
+ObjectExpressionSyntax* SourceParser::read_object_expression(SourceProvider& reader, SyntaxNode* parent)
+{
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<ObjectExpressionSyntax>(parent);
+
+	syntax->set_new_token(expect(reader, TokenType::NewKeyword, L"Expected 'new' keyword"));
+	syntax->set_type(read_type(reader, syntax));
+
+	if ((syntax->get_type() == nullptr))
+	{
+		m_diagnostics.report_error(reader.current(), L"Expected type after 'new'");
+		return syntax;
+	}
+
+	if (reader.can_consume() && reader.current().get_type() == TokenType::OpenSquare)
+	{
+		// fixed-size array creation 'new Type[x]'
+		reader.consume(); // consume '['
+		syntax->set_array_size(read_expression(reader, syntax, 0));
+		expect(reader, TokenType::CloseSquare, L"Expected ']'");
+	}
+	else
+	{
+		syntax->set_arguments(read_arguments_list(reader, syntax));
+	}
+
+	return syntax;
+}
+
+LambdaExpressionSyntax* SourceParser::read_lambda_expression(SourceProvider& reader, SyntaxNode* parent)
+{
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<LambdaExpressionSyntax>(parent);
+
+	syntax->set_parameters(read_lambda_parameters(reader, syntax));
+
+	if (reader.can_consume() && reader.current().get_type() == TokenType::LambdaOperator)
+	{
+		syntax->set_body(read_arrow_clause(reader, syntax));
+	}
+	else if (reader.can_consume() && reader.current().get_type() == TokenType::OpenBrace)
+	{
+		syntax->set_body(read_statements_block(reader, syntax));
+	}
+	else
+	{
+		m_diagnostics.report_error(reader.current(), L"Expected '=>' or '{' after lambda parameters");
+	}
+
+	return syntax;
+}
+
+ExpressionSyntax* SourceParser::read_linked_expression(SourceProvider& reader, SyntaxNode* parent, ExpressionSyntax* previous)
+{
+	if (previous == nullptr)
+		return nullptr;
+
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	ExpressionSyntax* expression = previous;
+
+	int chainLength = 0;
+	while (reader.can_consume())
+	{
+		if (++chainLength > max_expression_chain)
+		{
+			m_diagnostics.report_error(reader.current(), L"Expression is too long");
+			return expression;
+		}
+
+		switch (reader.current().get_type())
+		{
+			case TokenType::Delimeter: // member access '.'
+			{
+				SyntaxToken delimeter = reader.current();
+				reader.consume();
+
+				if (!reader.can_consume())
+				{
+					m_diagnostics.report_error(delimeter, L"Expected member name after '.'");
+					return expression;
+				}
+
+				SyntaxToken memberName = reader.current();
+				TokenType memberNameType = memberName.get_type();
+				if (!is_identifier_like(memberNameType))
+				{
+					m_diagnostics.report_error(memberName, L"Expected member name after '.'");
+					return expression;
+				}
+
+				reader.consume();
+
+				if (reader.can_consume() && reader.current().get_type() == TokenType::LessOperator && scan_generic_invokation(reader))
+				{
+					// 'a.b<T>(...)' - explicit type arguments on the invocation
+					TypeArgumentsListSyntax* typeArguments = read_type_arguments_list(reader, parent);
+					expression = read_invokation_expression(reader, parent, expression, memberName, delimeter, typeArguments);
+					break;
+				}
+
+				if (reader.can_consume() && reader.current().get_type() == TokenType::OpenCurl)
+				{
+					// 'a.b(...)' - the invocation absorbs the member name
+					expression = read_invokation_expression(reader, parent, expression, memberName, delimeter);
+				}
+				else
+				{
+					auto memberAccess = arena.emplace_obj<MemberAccessExpressionSyntax>(parent);
+					memberAccess->set_previous(expression);
+					memberAccess->set_delimeter_token(delimeter);
+					memberAccess->set_identifier(memberName);
+					expression = memberAccess;
+				}
+
+				break;
+			}
+
+			case TokenType::OpenCurl: // invocation 'f(...)' or on a call result 'g()(...)'
+			{
+				SyntaxToken identifier(TokenType::Identifier, L"", TextLocation(), true);
+				ExpressionSyntax* receiver = expression;
+				TypeArgumentsListSyntax* typeArguments = nullptr;
+
+				ExpressionSyntax* raw = expression;
+				if (raw->get_kind() == SyntaxKind::IdentifierNameType)
+				{
+					identifier = static_cast<IdentifierNameTypeSyntax*>(raw)->get_identifier();
+					receiver = nullptr;
+				}
+				else if (raw->get_kind() == SyntaxKind::QualifiedNameType)
+				{
+					identifier = static_cast<QualifiedNameTypeSyntax*>(raw)->get_identifier();
+				}
+				else if (raw->get_kind() == SyntaxKind::GenericType)
+				{
+					// 'foo<T>(...)' / 'ns::foo<T>(...)' - the operand scanned as a
+					// generic type; reinterpret it as an invocation with explicit
+					// type arguments
+					GenericTypeSyntax* generic = static_cast<GenericTypeSyntax*>(raw);
+					typeArguments = const_cast<TypeArgumentsListSyntax*>(generic->get_type_arguments());
+
+					const TypeSyntax* underlaying = generic->get_underlaying_type();
+					if (underlaying->get_kind() == SyntaxKind::IdentifierNameType)
+					{
+						identifier = static_cast<const IdentifierNameTypeSyntax*>(underlaying)->get_identifier();
+						receiver = nullptr;
+					}
+					else if (underlaying->get_kind() == SyntaxKind::QualifiedNameType)
+					{
+						identifier = static_cast<const QualifiedNameTypeSyntax*>(underlaying)->get_identifier();
+						receiver = reinterpret_cast<ExpressionSyntax*>(const_cast<TypeSyntax*>(generic->get_underlaying_type()));
+					}
+				}
+
+				expression = read_invokation_expression(reader, parent, receiver, identifier, SyntaxToken(), typeArguments);
+				break;
+			}
+
+			case TokenType::OpenSquare: // indexer access 'a[i]'
+			{
+				auto indexator = arena.emplace_obj<IndexatorExpressionSyntax>(parent);
+				indexator->set_previous(expression);
+				indexator->set_delimeter_token(reader.current());
+				indexator->set_arguments(read_indexer_arguments_list(reader, indexator));
+				
+				expression = indexator;
+				break;
+			}
+
+			case TokenType::IncrementOperator:
+			case TokenType::DecrementOperator: // postfix 'a++' / 'a--'
+			{
+				auto unary = arena.emplace_obj<UnaryExpressionSyntax>(parent);
+				unary->set_operand(expression);
+				unary->set_operator_token(reader.current());
+				unary->set_is_postfix(true);
+
+				expression = unary;
+				reader.consume();
+				break;
+			}
+
+			default:
+				return expression;
+		}
+	}
+
+	return expression;
+}
+
+ArgumentsListSyntax* SourceParser::read_indexer_arguments_list(SourceProvider& reader, SyntaxNode* parent)
+{
+	RecoveryContext::Guard parseContext(*this, SyntaxKind::ArgumentsList);
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<ArgumentsListSyntax>(parent);
+	syntax->set_open_token(expect(reader, TokenType::OpenSquare, L"Expected '[' token"));
+
+	gmt::inline_ref_vector<ArgumentSyntax, 4> arguments{};
+
+	if (reader.can_consume() && reader.current().get_type() == TokenType::CloseSquare)
+	{
+		syntax->set_close_token(reader.current());
+		reader.consume();
+	}
+	else
+	{
+		while (reader.can_consume())
+		{
+			ArgumentSyntax* argument = read_argument(reader, syntax);
+			if (argument != nullptr)
+				arguments.push_back(argument);
+
+			if (!try_match(reader, { TokenType::Comma, TokenType::CloseSquare }, L"Expected ',' or ']'", 3))
+				break;
+
+			SyntaxToken separatorToken = reader.current();
+			reader.consume();
+
+			if (separatorToken.get_type() == TokenType::CloseSquare)
+			{
+				syntax->set_close_token(separatorToken);
+				break;
+			}
+		}
+	}
+
+	syntax->set_arguments(arguments.commit_array(arena));
+	return syntax;
+}
+
+AttributeSyntax* SourceParser::read_attribute(SourceProvider& reader, SyntaxNode* parent)
+{
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<AttributeSyntax>(parent);
+	syntax->set_open_bracket(expect(reader, TokenType::OpenSquare, L"Expected '['"));
+	syntax->set_name(expect(reader, TokenType::Identifier, L"Expected attribute name"));
+
+	if (reader.can_consume() && reader.current().get_type() == TokenType::OpenCurl)
+	{
+		syntax->set_open_curl(reader.current());
+		reader.consume(); // consume '('
+
+		alignas(SyntaxToken) std::byte inlineArguments[2 * sizeof(SyntaxToken)];
+		std::pmr::monotonic_buffer_resource argumentsPool(inlineArguments, sizeof(inlineArguments));
+		std::pmr::vector<SyntaxToken> arguments(&argumentsPool);
+
+		while (reader.can_consume() && reader.current().get_type() != TokenType::CloseCurl)
+		{
+			SyntaxToken argument = reader.current();
+			if (argument.get_type() == TokenType::StringLiteral)
+			{
+				arguments.push_back(argument);
+				reader.consume();
 			}
 			else
 			{
-				auto syntax = std::make_unique<IsExpressionSyntax>(current, parent);
-				syntax->Expression = std::move(leftExpr);
-				syntax->TargetType = ReadType(reader, syntax.get());
-				return syntax;
+				m_diagnostics.report_error(argument, L"Expected string literal in attribute arguments");
+				reader.consume();
 			}
-		}
-	}
 
-	if (IsRightUnaryOperator(current.Type))
-	{
-		int precendce = GetOperatorPrecendence(current.Type);
-		if (precendce == 0)
-			return leftExpr;
-
-		reader.Consume();
-		auto syntax = std::make_unique<UnaryExpressionSyntax>(current, true, parent);
-		syntax->Expression = std::move(leftExpr);
-		return syntax;
-	}
-
-	if (IsBinaryOperator(current.Type) || current.Type == TokenType::AssignOperator)
-	{
-		int precendce = GetOperatorPrecendence(current.Type);
-		if (precendce == 0)
-			return leftExpr;
-
-		reader.Consume();
-		auto syntax = std::make_unique<BinaryExpressionSyntax>(current, parent);
-
-		syntax->Left = std::move(leftExpr);
-		if (syntax->Left != nullptr)
-			syntax->Left->Parent = syntax.get();
-		syntax->Right = std::move(ReadExpression(reader, syntax.get(), precendce));
-		return syntax;
-	}
-
-	// Unknown token - return left expression instead of null
-	Diagnostics.ReportError(current, L"Unknown token in expression's left denotation");
-	reader.Consume();
-	return std::move(leftExpr);
-}
-
-std::unique_ptr<ObjectExpressionSyntax> SourceParser::ReadObjectExpression(SourceProvider& reader, SyntaxNode* parent)
-{
-	auto syntax = std::make_unique<ObjectExpressionSyntax>(parent);
-	syntax->NewToken = Expect(reader, TokenType::NewKeyword, L"Expected 'new' keyword");
-	syntax->Type = ReadType(reader, syntax.get(), false);
-
-	if (reader.CanConsume() && reader.Current().Type == TokenType::OpenSquare)
-	{
-		syntax->IsArrayCreation = true;
-		SyntaxToken openToken = Expect(reader, TokenType::OpenSquare, L"Expected '['");
-		syntax->ArraySize = ReadExpression(reader, syntax.get(), 0, true);
-		Expect(reader, TokenType::CloseSquare, L"Expected ']'");
-	}
-	else
-	{
-		syntax->ArgumentsList = ReadArgumentsList(reader, syntax.get());
-	}
-
-	return syntax;
-}
-
-std::unique_ptr<TernaryExpressionSyntax> SourceParser::ReadTernaryExpression(SourceProvider& reader, std::unique_ptr<ExpressionSyntax> condition, SyntaxNode* parent)
-{
-	auto syntax = std::make_unique<TernaryExpressionSyntax>(parent);
-	syntax->Condition = std::move(condition);
-
-	syntax->QuestionToken = Expect(reader, TokenType::Question, L"Expected '?' token");
-	syntax->Left = std::move(ReadExpression(reader, syntax.get(), 0, true));
-
-	syntax->ColonToken = Expect(reader, TokenType::Colon, L"Expected ':' token");
-	syntax->Right = std::move(ReadExpression(reader, syntax.get(), 0, true));
-
-	return syntax;
-}
-
-std::unique_ptr<ExpressionSyntax> SourceParser::ReadCollectionExpression(SourceProvider& reader, SyntaxNode* parent)
-{
-	auto syntax = std::make_unique<CollectionExpressionSyntax>(parent);
-	syntax->OpenSquareToken = Expect(reader, TokenType::OpenSquare, L"Expected '[' token");
-
-	SyntaxToken checkCloser = reader.Current();
-	if (checkCloser.Type == TokenType::CloseSquare)
-	{
-		syntax->CloseSquareToken = checkCloser;
-		reader.Consume();
-		return syntax;
-	}
-
-	while (reader.CanConsume())
-	{
-		auto expr = ReadExpression(reader, syntax.get(), 0, true);
-		syntax->ValuesExpressions.push_back(std::move(expr));
-
-		// Try to match separator with error recovery
-		if (!TryMatch(reader, { TokenType::Comma, TokenType::CloseSquare }, L"Expected ',' or ']'", 3))
-		{
-			break;
-		}
-
-		SyntaxToken separatorToken = reader.Current();
-		reader.Consume();
-
-		if (separatorToken.Type == TokenType::CloseSquare)
-		{
-			syntax->CloseSquareToken = separatorToken;
-			break;
-		}
-	}
-
-	// A collection containing exactly one range expression is treated as an array-range literal,
-	// e.g. [1..10] produces the same value as 1..10 rather than a single-element array of ranges.
-	if (syntax->ValuesExpressions.size() == 1 && syntax->ValuesExpressions[0]->Kind == SyntaxKind::RangeExpression)
-	{
-		std::unique_ptr<ExpressionSyntax> rangeExpr = std::move(syntax->ValuesExpressions[0]);
-		rangeExpr->Parent = parent;
-		return rangeExpr;
-	}
-
-	return syntax;
-}
-
-std::unique_ptr<LambdaExpressionSyntax> SourceParser::ReadLambdaExpression(SourceProvider& reader, SyntaxNode* parent, SyntaxToken asyncModifier)
-{
-	auto syntax = std::make_unique<LambdaExpressionSyntax>(parent);
-	syntax->AsyncModifierToken = asyncModifier;
-	syntax->LambdaToken = Expect(reader, TokenType::LambdaKeyword, L"Expected 'lambda' keyword");
-	syntax->ParametersList = ReadParametersList(reader, syntax.get());
-
-	bool hasReturnType = false;
-	if (reader.Current().Type == TokenType::ArrowOperator)
-	{
-		syntax->ReturnTypeArrowToken = reader.Current();
-		reader.Consume();
-		syntax->ReturnType = ReadType(reader, syntax.get());
-		hasReturnType = true;
-	}
-
-	SyntaxToken bodyStart = reader.Current();
-	if (bodyStart.Type == TokenType::LambdaOperator)
-	{
-		syntax->LambdaOperatorToken = bodyStart;
-	}
-	else if (hasReturnType && bodyStart.Type == TokenType::OpenBrace)
-	{
-		// Block-bodied lambda with an explicit return type needs no '=>'.
-	}
-	else
-	{
-		syntax->LambdaOperatorToken = Expect(reader, TokenType::LambdaOperator, L"Expected '=>' or '->' operator");
-	}
-
-	syntax->Body = ReadLambdaBody(reader, syntax.get());
-	return syntax;
-}
-
-std::unique_ptr<IfExpressionSyntax> SourceParser::ReadIfExpression(SourceProvider& reader, SyntaxNode* parent)
-{
-	auto syntax = std::make_unique<IfExpressionSyntax>(parent);
-	syntax->IfKeywordToken = Expect(reader, TokenType::IfKeyword, L"Expected 'if' keyword");
-	syntax->Condition = std::move(ReadExpression(reader, syntax.get(), 0, true));
-	//syntax->OpenBraceToken = Expect(reader, TokenType::OpenBrace, L"Expected '{'");
-	syntax->ThenExpression = std::move(ReadExpression(reader, syntax.get(), 0, true));
-	//syntax->CloseBraceToken = Expect(reader, TokenType::CloseBrace, L"Expected '}'");
-
-	if (reader.Current().Type == TokenType::ElseKeyword)
-	{
-		syntax->ElseKeywordToken = reader.Current();
-		reader.Consume();
-		syntax->ElseExpression = std::move(ReadExpression(reader, syntax.get(), 0, true));
-	}
-
-	return syntax;
-}
-
-std::unique_ptr<SwitchExpressionSyntax> SourceParser::ReadSwitchExpression(SourceProvider& reader, SyntaxNode* parent)
-{
-	auto syntax = std::make_unique<SwitchExpressionSyntax>(parent);
-	syntax->SwitchKeywordToken = Expect(reader, TokenType::SwitchKeyword, L"Expected 'switch' keyword");
-	syntax->Expression = std::move(ReadExpression(reader, syntax.get(), 0, true));
-	syntax->OpenBraceToken = Expect(reader, TokenType::OpenBrace, L"Expected '{'");
-
-	while (reader.CanConsume() && reader.Current().Type != TokenType::CloseBrace)
-	{
-		auto arm = std::make_unique<SwitchArmSyntax>(syntax.get());
-
-		if (reader.Current().Type == TokenType::Identifier && reader.Current().Word == L"_") // '_' as default
-		{
-			arm->Pattern = std::make_unique<LiteralExpressionSyntax>(SyntaxToken(TokenType::Identifier, L"_", reader.Current().Location, false), arm.get());
-			reader.Consume();
-		}
-		else if (reader.Current().Type == TokenType::IsOperator)
-		{
-			auto pattern = std::make_unique<IsPatternSyntax>(reader.Current(), arm.get());
-			reader.Consume();
-			pattern->TargetType = std::move(ReadType(reader, pattern.get(), true));
-
-			if (reader.Current().Type == TokenType::Identifier)
+			if (reader.current().get_type() == TokenType::Comma)
 			{
-				pattern->IdentifierToken = reader.Current();
-				reader.Consume();
+				reader.consume(); // consume ','
 			}
-
-			arm->Pattern = std::move(pattern);
+			else if (reader.current().get_type() != TokenType::CloseCurl)
+			{
+				m_diagnostics.report_error(reader.current(), L"Expected ',' or ')' in attribute arguments");
+				break;
+			}
 		}
-		else
-		{
-			arm->Pattern = std::move(ReadExpression(reader, arm.get(), 0, true));
-		}
 
-		arm->ArrowToken = Expect(reader, TokenType::LambdaOperator, L"Expected '=>'");
-		arm->Expression = std::move(ReadExpression(reader, arm.get(), 0, true));
-		syntax->Arms.push_back(std::move(arm));
-
-		if (reader.Current().Type == TokenType::Comma)
-			reader.Consume();
+		syntax->set_close_curl(expect(reader, TokenType::CloseCurl, L"Expected ')'"));
+		syntax->set_arguments(detail::commit_array(arena, arguments));
 	}
 
-	syntax->CloseBraceToken = Expect(reader, TokenType::CloseBrace, L"Expected '}'");
+	syntax->set_close_bracket(expect(reader, TokenType::CloseSquare, L"Expected ']'"));
 	return syntax;
 }
 
-static bool IsGenericInvocation(SourceProvider& reader)
+AttributesListSyntax* SourceParser::read_attributes_list(SourceProvider& reader, SyntaxNode* parent)
 {
-	// The current token is '<'; scan forward to find the matching '>' and
-	// check whether it is immediately followed by '('.
-	std::size_t index = 0;
-	int depth = 1;
-
-	while (true)
-	{
-		SyntaxToken token = reader.Peek(static_cast<int>(index));
-		if (token.Type == TokenType::EndOfFile || token.Type == TokenType::Unknown)
-			return false;
-
-		if (token.Type == TokenType::LessOperator)
-		{
-			depth++;
-		}
-		else if (token.Type == TokenType::GreaterOperator)
-		{
-			depth--;
-			if (depth == 0)
-			{
-				SyntaxToken next = reader.Peek(static_cast<int>(index + 1));
-				return next.Type == TokenType::OpenCurl;
-			}
-		}
-		else if (token.Type == TokenType::RightShiftOperator)
-		{
-			depth -= 2;
-			if (depth == 0)
-			{
-				SyntaxToken next = reader.Peek(static_cast<int>(index + 1));
-				return next.Type == TokenType::OpenCurl;
-			}
-		}
-
-		index++;
-	}
-}
-
-std::unique_ptr<LinkedExpressionNode> SourceParser::ReadLinkedExpressionNode(SourceProvider& reader, SyntaxNode* parent, std::unique_ptr<ExpressionSyntax> previous, bool isFirst)
-{
-	struct LinkedDepthGuard
-	{
-		int& depth;
-		LinkedDepthGuard(int& d) : depth(d) { ++depth; }
-		~LinkedDepthGuard() { --depth; }
-	};
-
-	LinkedDepthGuard guard(LinkedExpressionDepth);
-	if (LinkedExpressionDepth > MaxLinkedExpressionDepth)
-	{
-		Diagnostics.ReportError(reader.Current(), L"Member access chain is too long");
-		if (auto* linked = dynamic_cast<LinkedExpressionNode*>(previous.get()))
-		{
-			previous.release();
-			return std::unique_ptr<LinkedExpressionNode>(linked);
-		}
-
-		return nullptr;
-	}
-
-	if (!reader.CanConsume())
+	if (!reader.can_consume() || reader.current().get_type() != TokenType::OpenSquare)
 		return nullptr;
 
-	SyntaxToken delimeter;
-	SyntaxToken identifier;
+	gmt::Arena& arena = m_syntaxTree.get_arena();
+	auto syntax = arena.emplace_obj<AttributesListSyntax>(parent);
 
-	if (isFirst)
-	{
-		delimeter = SyntaxToken(TokenType::Delimeter, L"", TextLocation(), false);
-		identifier = reader.Current();
-		if (!Matches(reader, { TokenType::FieldKeyword, TokenType::Identifier, TokenType::ValueKeyword, TokenType::StringKeyword, TokenType::CharKeyword, TokenType::NativeIntegerKeyword, TokenType::IntegerKeyword, TokenType::BooleanKeyword, TokenType::ByteKeyword, TokenType::DoubleKeyword }))
-			Diagnostics.ReportError(identifier, L"Expected identifier, primitive name or 'field' keyword");
+	gmt::inline_ref_vector<AttributeSyntax, 5> attributes{};
+	while (reader.can_consume() && reader.current().get_type() == TokenType::OpenSquare)
+		attributes.push_back(read_attribute(reader, syntax));
 
-		reader.Consume();
-	}
-	else
-	{
-		delimeter = Expect(reader, TokenType::Delimeter, L"Expected '.' token");
-		identifier = Expect(reader, TokenType::Identifier, L"Expected identifier");
-	}
-
-	if (!reader.CanConsume())
-	{
-		// If we got EOF, return a simple member access node
-		return std::make_unique<MemberAccessExpressionSyntax>(identifier, std::move(previous), parent);
-	}
-
-	std::unique_ptr<LinkedExpressionNode> currentNode = nullptr;
-	SyntaxToken current = reader.Current();
-
-	switch (current.Type)
-	{
-		case TokenType::OpenCurl:
-		{
-			auto invokation = std::make_unique<InvokationExpressionSyntax>(identifier, std::move(previous), parent);
-			invokation->DelimeterToken = delimeter;
-			invokation->ArgumentsList = ReadArgumentsList(reader, invokation.get());
-
-			currentNode = std::move(invokation);
-			break;
-		}
-
-		case TokenType::LessOperator:
-		{
-			bool genericInvocation = IsGenericInvocation(reader);
-			bool genericTypeReceiver = false;
-			if (!genericInvocation)
-			{
-				// Check whether <...> is followed by '.' (generic type as static receiver).
-				// The current '<' is already consumed as current token, so start with depth=1.
-				std::size_t index = 0;
-				int depth = 1;
-				while (true)
-				{
-					SyntaxToken token = reader.Peek(static_cast<int>(index));
-					if (token.Type == TokenType::EndOfFile || token.Type == TokenType::Unknown)
-						break;
-
-					if (token.Type == TokenType::LessOperator)
-					{
-						depth++;
-					}
-					else if (token.Type == TokenType::GreaterOperator)
-					{
-						depth--;
-						if (depth == 0)
-						{
-							SyntaxToken next = reader.Peek(static_cast<int>(index + 1));
-							if (next.Type == TokenType::Delimeter)
-								genericTypeReceiver = true;
-							break;
-						}
-					}
-
-					index++;
-				}
-			}
-
-			if (!genericInvocation && !genericTypeReceiver)
-			{
-				currentNode = std::make_unique<MemberAccessExpressionSyntax>(identifier, std::move(previous), parent);
-				currentNode->DelimeterToken = delimeter;
-				return currentNode;
-			}
-
-			if (genericTypeReceiver)
-			{
-				auto idType = std::make_unique<IdentifierNameTypeSyntax>(parent);
-				idType->Identifier = identifier;
-				auto genericType = std::make_unique<GenericTypeSyntax>(std::move(idType), parent);
-				genericType->Arguments = ReadTypeArgumentsList(reader, genericType.get());
-				auto typeExpression = std::make_unique<TypeExpressionSyntax>(std::move(genericType), parent);
-				return ReadLinkedExpressionNode(reader, parent, std::move(typeExpression), false);
-			}
-
-			auto invokation = std::make_unique<InvokationExpressionSyntax>(identifier, std::move(previous), parent);
-			invokation->DelimeterToken = delimeter;
-			invokation->TypeArguments = ReadTypeArgumentsList(reader, invokation.get());
-
-			if (reader.Current().Type == TokenType::OpenCurl)
-				invokation->ArgumentsList = ReadArgumentsList(reader, invokation.get());
-
-			currentNode = std::move(invokation);
-			break;
-		}
-
-		case TokenType::Delimeter:
-		{
-			currentNode = std::make_unique<MemberAccessExpressionSyntax>(identifier, std::move(previous), parent);
-			currentNode->DelimeterToken = delimeter;
-
-			return ReadLinkedExpressionNode(reader, parent, std::move(currentNode), false);
-		}
-
-		case TokenType::OpenSquare:
-		{
-			auto member = std::make_unique<MemberAccessExpressionSyntax>(identifier, std::move(previous), parent);
-			member->DelimeterToken = delimeter;
-
-			currentNode = std::move(ReadIndexatorExpressionNode(reader, parent, std::move(member), false));
-			break;
-		}
-
-		default:
-		{
-			if (!reader.CanConsume())
-				return std::move(currentNode);
-
-			if (IsOperator(current.Type) || IsPunctuation(current.Type))
-			{
-				currentNode = std::make_unique<MemberAccessExpressionSyntax>(identifier, std::move(previous), parent);
-				currentNode->DelimeterToken = delimeter;
-				return currentNode;
-			}
-
-			/*
-			SyntaxToken peek = reader.Peek();
-			if (peek.Type == TokenType::Identifier)
-			{
-				Diagnostics.ReportError(current, L"Tokens must be separated with delimeter");
-				return ReadLinkedExpressionNode(reader, parent, previous, false);
-			}
-			*/
-		}
-	}
-
-	if (!reader.CanConsume())
-		return std::move(currentNode);
-
-	current = reader.Current();
-	if (current.Type == TokenType::OpenSquare)
-		currentNode = std::move(ReadIndexatorExpressionNode(reader, parent, std::move(currentNode), false));
-
-	current = reader.Current();
-	if (current.Type == TokenType::Delimeter)
-		currentNode = std::move(ReadLinkedExpressionNode(reader, parent, std::move(currentNode), false));
-
-	return std::move(currentNode);
+	syntax->set_attributes(attributes.commit_array(arena));
+	return syntax;
 }
 
-std::unique_ptr<IndexatorExpressionSyntax> SourceParser::ReadIndexatorExpressionNode(SourceProvider& reader, SyntaxNode* parent, std::unique_ptr<ExpressionSyntax> lastNode, bool isFirst)
+static std::pair<int, uint32_t> get_modifier_meta(TokenType type) noexcept
 {
-	static SyntaxToken indexerKeyword(TokenType::IndexerKeyword, L"indexer", TextLocation(), false);
-	auto currentNode = std::make_unique<IndexatorExpressionSyntax>(indexerKeyword, std::move(lastNode), parent);
-	currentNode->IndexatorList = ReadIndexatorList(reader, currentNode.get());
-
-	if (!reader.CanConsume())
-		return currentNode;
-
-	SyntaxToken current = reader.Current();
-	if (current.Type == TokenType::OpenSquare)
-		currentNode = ReadIndexatorExpressionNode(reader, parent, std::move(currentNode), false);
-
-	return currentNode;
-}
-
-std::unique_ptr<ArgumentsListSyntax> SourceParser::ReadArgumentsList(SourceProvider& reader, SyntaxNode* parent)
-{
-	auto arguments = std::make_unique<ArgumentsListSyntax>(parent);
-	arguments->OpenCurlToken = Expect(reader, TokenType::OpenCurl, L"Expected '(' token");
-
-	SyntaxToken checkCloser = reader.Current();
-	if (checkCloser.Type == TokenType::CloseCurl)
+	switch (type)
 	{
-		arguments->CloseCurlToken = checkCloser;
-		reader.Consume();
-		return arguments;
+		case TokenType::PublicKeyword:    return { 1, 1u << 0 };
+		case TokenType::PrivateKeyword:   return { 1, 1u << 1 };
+		case TokenType::ProtectedKeyword: return { 1, 1u << 2 };
+		case TokenType::InternalKeyword:  return { 1, 1u << 3 };
+		case TokenType::StaticKeyword:    return { 2, 1u << 4 };
+		case TokenType::AsyncKeyword:     return { 3, 1u << 5 };
+		case TokenType::WeakKeyword:      return { 4, 1u << 6 };
+		default:                          return { 0, 0 };
 	}
-
-	while (reader.CanConsume())
-	{
-		auto expr = ReadExpression(reader, arguments.get(), 0, true);
-		auto argument = std::make_unique<ArgumentSyntax>(std::move(expr), arguments.get());
-		arguments->Arguments.push_back(std::move(argument));
-
-		// Try to match separator with error recovery
-		if (!TryMatch(reader, { TokenType::Comma, TokenType::CloseCurl }, L"Expected ',' or ')'", 3))
-		{
-			break;
-		}
-
-		SyntaxToken separatorToken = reader.Current();
-		reader.Consume();
-
-		if (separatorToken.Type == TokenType::CloseCurl)
-		{
-			arguments->CloseCurlToken = separatorToken;
-			break;
-		}
-	}
-
-	return arguments;
-}
-
-std::unique_ptr<IndexatorListSyntax> SourceParser::ReadIndexatorList(SourceProvider& reader, SyntaxNode* parent)
-{
-	auto arguments = std::make_unique<IndexatorListSyntax>(parent);
-	arguments->OpenSquareToken = Expect(reader, TokenType::OpenSquare, L"Exprected '[' token");
-
-	SyntaxToken checkCloser = reader.Current();
-	if (checkCloser.Type == TokenType::CloseSquare)
-	{
-		arguments->CloseSquareToken = checkCloser;
-		reader.Consume();
-		return arguments;
-	}
-
-	while (reader.CanConsume())
-	{
-		auto expr = ReadExpression(reader, arguments.get(), 0, true);
-		auto argument = std::make_unique<ArgumentSyntax>(std::move(expr), arguments.get());
-		arguments->Arguments.push_back(std::move(argument));
-
-		// Try to match separator with error recovery
-		if (!TryMatch(reader, { TokenType::Comma, TokenType::CloseSquare }, L"Expected ',' or ']'", 3))
-		{
-			break;
-		}
-
-		SyntaxToken separatorToken = reader.Current();
-		reader.Consume();
-
-		if (separatorToken.Type == TokenType::CloseSquare)
-		{
-			arguments->CloseSquareToken = separatorToken;
-			break;
-		}
-	}
-
-	return arguments;
-}
-
-std::unique_ptr<TypeSyntax> SourceParser::ReadType(SourceProvider& reader, SyntaxNode* parent, bool allowArraySyntax)
-{
-	SyntaxToken current = reader.Current();
-
-	if (IsPredefinedType(current.Type))
-	{
-		reader.Consume();
-		auto predefinedType = std::make_unique<PredefinedTypeSyntax>(current, parent);
-		return ReadModifiedType(reader, predefinedType.release(), parent, allowArraySyntax);
-	}
-
-	if (current.Type == TokenType::DelegateKeyword)
-	{
-		return ReadDelegateType(reader, parent, allowArraySyntax);
-	}
-
-	if (current.Type == TokenType::Identifier)
-	{
-		return ReadIdentifierNameType(reader, parent, allowArraySyntax);
-	}
-
-	Diagnostics.ReportError(current, L"Unexpected token in type syntax");
-	return nullptr;
-}
-
-std::unique_ptr<TypeSyntax> SourceParser::ReadModifiedType(SourceProvider& reader, TypeSyntax* type, SyntaxNode* parent, bool allowArraySyntax)
-{
-	if (!reader.CanConsume())
-		return std::unique_ptr<TypeSyntax>(type);
-
-	SyntaxToken current = reader.Current();
-	switch (current.Type)
-	{
-		case TokenType::Question:
-		{
-			reader.Consume();
-			auto nullable = std::make_unique<NullableTypeSyntax>(std::unique_ptr<TypeSyntax>(type), parent);
-			nullable->QuestionToken = current;
-			return nullable;
-		}
-
-		case TokenType::OpenSquare:
-		{
-			if (allowArraySyntax)
-				return ReadArrayType(reader, type, parent, allowArraySyntax);
-
-			return std::unique_ptr<TypeSyntax>(type);
-		}
-
-		case TokenType::LessOperator:
-		{
-			return ReadGenericType(reader, type, parent, allowArraySyntax);
-		}
-
-		case TokenType::Delimeter:
-		{
-			reader.Consume();
-			SyntaxToken identifier = Expect(reader, TokenType::Identifier, L"Expected identifier");
-			auto qualified = std::make_unique<QualifiedNameTypeSyntax>(std::unique_ptr<TypeSyntax>(type), parent);
-			qualified->Identifier = identifier;
-			return ReadModifiedType(reader, qualified.release(), parent, allowArraySyntax);
-		}
-
-		default:
-			return std::unique_ptr<TypeSyntax>(type);
-	}
-}
-
-std::unique_ptr<TypeSyntax> SourceParser::ReadIdentifierNameType(SourceProvider& reader, SyntaxNode* parent, bool allowArraySyntax)
-{
-	auto identifier = std::make_unique<IdentifierNameTypeSyntax>(parent);
-	identifier->Identifier = Expect(reader, TokenType::Identifier, L"Expected identifier");
-
-	return ReadModifiedType(reader, identifier.release(), parent, allowArraySyntax);
-}
-
-std::unique_ptr<TypeSyntax> SourceParser::ReadDelegateType(SourceProvider& reader, SyntaxNode* parent, bool allowArraySyntax)
-{
-	auto delegate = std::make_unique<DelegateTypeSyntax>(parent);
-	delegate->DelegateToken = Expect(reader, TokenType::DelegateKeyword, L"Expected 'delegate' keyword");
-	delegate->ReturnType = ReadType(reader, delegate.get(), allowArraySyntax);
-	delegate->Params = ReadDelegateParametersList(reader, delegate.get());
-
-	return ReadModifiedType(reader, delegate.release(), parent, allowArraySyntax);
-}
-
-std::unique_ptr<TypeSyntax> SourceParser::ReadArrayType(SourceProvider& reader, TypeSyntax* previous, SyntaxNode* parent, bool allowArraySyntax)
-{
-	auto array = std::make_unique<ArrayTypeSyntax>(std::unique_ptr<TypeSyntax>(previous), parent);
-	array->OpenSquareToken = Expect(reader, TokenType::OpenSquare, L"Expected '['");
-	array->CloseSquareToken = Expect(reader, TokenType::CloseSquare, L"Expected ']'");
-	array->Rank = 1;
-
-	return ReadModifiedType(reader, array.release(), parent, allowArraySyntax);
-}
-
-std::unique_ptr<TypeSyntax> SourceParser::ReadGenericType(SourceProvider& reader, TypeSyntax* previous, SyntaxNode* parent, bool allowArraySyntax)
-{
-	auto generic = std::make_unique<GenericTypeSyntax>(std::unique_ptr<TypeSyntax>(previous), parent);
-	generic->Arguments = ReadTypeArgumentsList(reader, generic.get());
-	return ReadModifiedType(reader, generic.release(), parent, allowArraySyntax);
-}
-
-// Smart error recovery with synchronization tokens
-static const std::vector<shard::TokenType> SynchronizationTokens = {
-	TokenType::Semicolon,
-	TokenType::OpenBrace,
-	TokenType::CloseBrace,
-	TokenType::OpenCurl,
-	TokenType::CloseCurl,
-	TokenType::NamespaceKeyword,
-	TokenType::ClassKeyword,
-	TokenType::StructKeyword,
-	TokenType::EndOfFile
 };
 
-static bool IsSynchronizationToken(shard::TokenType type)
+void SourceParser::read_member_modifiers(SourceProvider& reader, std::pmr::vector<SyntaxToken>& modifiers)
 {
-	for (shard::TokenType syncToken : SynchronizationTokens)
+	// expected order: access -> static -> async/extern
+	uint32_t seenMask = 0;
+	int currentGroupOrder = 0;
+
+	while (reader.can_consume())
 	{
-		if (syncToken == type)
-			return true;
-	}
+		SyntaxToken current = reader.current();
+		const auto [groupOrder, maskBit] = get_modifier_meta(current.get_type());
 
-	return false;
-}
+		if (groupOrder == 0)
+			break;
 
-static bool TrySynchronize(SourceProvider& reader, const std::vector<shard::TokenType>& expectedTokens, int maxSkips = 10)
-{
-	// Skip tokens until we find a synchronization point or expected token
-	int skipped = 0;
-	while (reader.CanConsume() && skipped < maxSkips)
-	{
-		SyntaxToken current = reader.Current();
-
-		// Check if current token is one of expected
-		for (shard::TokenType expected : expectedTokens)
+		reader.consume();
+		if (seenMask & maskBit)
 		{
-			if (current.Type == expected)
-				return true;
+			m_diagnostics.report_error(current, L"Duplicate modifier");
+			continue;
 		}
 
-		// Check if current token is a synchronization point
-		if (IsSynchronizationToken(current.Type))
-			return false;
-
-		reader.Consume();
-		skipped++;
-	}
-
-	return false;
-}
-
-SyntaxToken SourceParser::Expect(SourceProvider& reader, TokenType kind, const wchar_t* message)
-{
-	if (!reader.CanConsume())
-	{
-		if (message != nullptr)
+		seenMask |= maskBit;
+		if (groupOrder < currentGroupOrder)
 		{
-			SyntaxToken eofToken = SyntaxToken(TokenType::EndOfFile, L"", TextLocation());
-			Diagnostics.ReportError(eofToken, message);
+			m_diagnostics.report_error(current, L"Modifier out of order");
+			continue;
 		}
-		return SyntaxToken(kind, L"", TextLocation(), true);
+
+		currentGroupOrder = groupOrder;
+		modifiers.push_back(current);
 	}
-
-	SyntaxToken current = reader.Current();
-	if (current.Type == kind)
-	{
-		reader.Consume();
-		return current;
-	}
-
-	if (message != nullptr)
-		Diagnostics.ReportError(current, message);
-
-	// Try to synchronize - skip until we find the expected token or a sync point
-	std::vector<TokenType> expected = { kind };
-	if (TrySynchronize(reader, expected, 5))
-	{
-		// Found expected token after skipping
-		current = reader.Current();
-		reader.Consume();
-		return current;
-	}
-
-	// Return missing token
-	return SyntaxToken(kind, L"", current.Location, true);
-}
-
-bool SourceParser::Matches(SourceProvider& reader, std::initializer_list<TokenType> types)
-{
-	if (!reader.CanConsume())
-		return false;
-
-	SyntaxToken current = reader.Current();
-	for (const TokenType& type : types)
-	{
-		if (current.Type == type)
-			return true;
-	}
-
-	return false;
-}
-
-bool SourceParser::TryMatch(SourceProvider& reader, std::initializer_list<TokenType> types, const wchar_t* errorMessage, int maxSkips)
-{
-	if (!reader.CanConsume())
-		return false;
-
-	if (Matches(reader, types))
-		return true;
-
-	if (errorMessage != nullptr)
-	{
-		SyntaxToken current = reader.Current();
-		Diagnostics.ReportError(current, errorMessage);
-	}
-
-	// Try to synchronize to one of expected tokens
-	std::vector<TokenType> expectedTypes(types);
-	if (TrySynchronize(reader, expectedTypes, maxSkips))
-		return true;
-
-	return false;
-}
-
-bool SourceParser::TryMatchIdentifier(shard::SourceProvider& reader, int maxSkips)
-{
-	if (!reader.CanConsume())
-		return false;
-
-	SyntaxToken current = reader.Current();
-	if (current.Type == TokenType::Identifier)
-		return true;
-
-	if (IsReservedIdentifier(current.Type))
-	{
-		Diagnostics.ReportError(current, L"Identifier cannot be a reserved keyword.");
-		return false;
-	}
-
-	// Try to synchronize to one of expected tokens
-	std::vector<TokenType> expectedTypes({ TokenType::Identifier });
-	if (TrySynchronize(reader, expectedTypes, maxSkips))
-		return true;
-
-	return false;
 }

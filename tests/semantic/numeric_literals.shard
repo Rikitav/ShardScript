@@ -1,0 +1,34 @@
+using stdio;
+
+// Numeric literal syntax: a volume suffix is a binary multiplier on an integer literal,
+// a base prefix selects the radix, and a backtick only groups digits. The lexeme keeps
+// all of it, so the value has to come from the binder's parse rather than from a
+// re-parse of the token text.
+
+func Main() -> void
+{
+	// binary multipliers: 1<<10 .. 1<<50, first letter in either case
+	println(1KB);
+	println(2kb);
+	println(4MB);
+	println(1GB);
+	println(1TB);
+	println(1PB);
+
+	// a suffix is part of the value, so arithmetic sees the multiplied number
+	println(1KB + 0);
+	println(4MB - 4);
+	println(1KB == 1024);
+
+	// base prefixes
+	println(0xFF);
+	println(0b1011);
+	println(0d10);
+
+	// digit separator
+	println(1`000`000);
+
+	// leading zero is decimal, not octal
+	println(010);
+	println(09);
+}

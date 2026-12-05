@@ -1,1202 +1,992 @@
 #include <shard/semantic/DeclarationCollector.hpp>
-#include <shard/semantic/SymbolTable.hpp>
-#include <shard/semantic/NamespaceTree.hpp>
-#include <shard/semantic/SymbolFactory.hpp>
-#include <shard/semantic/SyntaxSymbol.hpp>
 
 #include <shard/parsing/SyntaxKind.hpp>
-#include <shard/parsing/SyntaxToken.hpp>
-#include <shard/lexical/TokenType.hpp>
-
-#include <shard/parsing/nodes/ParametersListSyntax.hpp>
-#include <shard/parsing/nodes/CompilationUnitSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/TypeParametersListSyntax.hpp>
-#include <shard/parsing/nodes/AttributeSyntax.hpp>
-
-#include <shard/parsing/nodes/Statements/VariableStatementSyntax.hpp>
-#include <shard/parsing/nodes/Statements/DeferStatementSyntax.hpp>
-#include <shard/parsing/nodes/Statements/TryStatementSyntax.hpp>
-
-#include <shard/parsing/nodes/MemberDeclarations/ClassDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/EnumDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/EnumFieldDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/FieldDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/MethodDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/OperatorDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/PropertyDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/NamespaceDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/StructDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/AccessorDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/ConstructorDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/DelegateDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/IndexatorDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/InterfaceDeclarationSyntax.hpp>
-
-#include <shard/parsing/nodes/Expressions/LambdaExpressionSyntax.hpp>
-#include <shard/parsing/nodes/Expressions/LinkedExpressionSyntax.hpp>
-
-#include <shard/semantic/symbols/TypeSymbol.hpp>
-#include <shard/semantic/symbols/TypeParameterSymbol.hpp>
-#include <shard/semantic/symbols/StructSymbol.hpp>
-#include <shard/semantic/symbols/NamespaceSymbol.hpp>
-#include <shard/semantic/symbols/ClassSymbol.hpp>
-#include <shard/semantic/symbols/EnumSymbol.hpp>
-#include <shard/semantic/symbols/FieldSymbol.hpp>
-#include <shard/semantic/symbols/MethodSymbol.hpp>
-#include <shard/semantic/symbols/OperatorSymbol.hpp>
-#include <shard/semantic/symbols/PropertySymbol.hpp>
-#include <shard/semantic/symbols/ParameterSymbol.hpp>
-#include <shard/semantic/symbols/VariableSymbol.hpp>
+#include <shard/parsing/TokenType.hpp>
+#include <shard/semantic/SymbolTable.hpp>
 #include <shard/semantic/symbols/AccessorSymbol.hpp>
-#include <shard/semantic/symbols/DelegateTypeSymbol.hpp>
-#include <shard/semantic/symbols/InterfaceSymbol.hpp>
-#include <shard/semantic/symbols/CompilationUnit.hpp>
+#include <shard/semantic/symbols/EnumSymbol.hpp>
+#include <shard/semantic/symbols/MethodSymbol.hpp>
+#include <shard/semantic/symbols/NamespaceSymbol.hpp>
+#include <shard/semantic/symbols/PropertySymbol.hpp>
+#include <shard/semantic/symbols/VariableSymbol.hpp>
 
+#include <shard/parsing/nodes/expressions/LiteralExpressionsSyntax.hpp>
+#include <shard/parsing/nodes/statements/CatchClauseSyntax.hpp>
+
+#include <optional>
 #include <string>
-#include <iostream>
+#include <limits>
+#include <ranges>
 
 using namespace shard;
 
-static bool HasAccessOperator(TypeSymbol* type)
+namespace
 {
-    if (type == nullptr)
-        return false;
-
-    for (OperatorSymbol* op : type->Operators)
-    {
-        if (op->OperatorToken == TokenType::Delimeter)
-            return true;
-    }
-
-    return false;
-}
-
-void DeclarationCollector::VisitCompilationUnit(CompilationUnitSyntax* node)
-{
-    CompilationUnit* symbol = LookupSymbol<CompilationUnit>(node).value_or(nullptr);
-    if (symbol == nullptr)
-    {
-        symbol = static_cast<CompilationUnit*>(Table->BindSymbol(node, std::make_unique<CompilationUnit>()));
-    }
-    
-    PushScope(symbol);
-
-    if (symbol->AnalysisState == SymbolAnalysisState::JustCreated)
-    {
-        NamespaceSymbol* namespaceSymbol = nullptr;
-        if (node->Namespace != nullptr)
-        {
-            namespaceSymbol = LookupSymbol<NamespaceSymbol>(node->Namespace.get()).value_or(nullptr);
-            if (namespaceSymbol == nullptr)
-            {
-                // Creating symbol
-                namespaceSymbol = Factory.Namespace(node->Namespace.get());
-                Declare(namespaceSymbol);
-
-                if (!node->Namespace->IdentifierTokens.empty())
-                {
-                    NamespaceNode* nsNode = Namespaces->Root;
-                    for (SyntaxToken token : node->Namespace->IdentifierTokens)
-                        nsNode = nsNode->LookupOrCreate(token.Word, namespaceSymbol);
-
-                    namespaceSymbol->Node = nsNode;
-                    CurrentScope()->Namespace = nsNode;
-                }
-            }
-
-            PushScope(namespaceSymbol);
-        }
-
-        // Visiting members of unit
-        for (const auto& member : node->Members)
-            VisitMemberDeclaration(member.get());
-
-        if (node->Namespace != nullptr)
-        {
-            namespaceSymbol->AdvanceAnalysisState(SymbolAnalysisState::Collected);
-            PopScope();
-        }
-
-		symbol->AdvanceAnalysisState(SymbolAnalysisState::Collected);
-    }
-
-    PopScope();
-}
-
-void DeclarationCollector::VisitNamespaceDeclaration(NamespaceDeclarationSyntax* node)
-{
-    // Namespace declarations are now handled inline in VisitCompilationUnit
-    // This method is kept for SyntaxVisitor compatibility only
-}
-
-void DeclarationCollector::VisitClassDeclaration(ClassDeclarationSyntax* node)
-{
-    ClassSymbol* symbol = LookupSymbol<ClassSymbol>(node).value_or(nullptr);
-    if (symbol == nullptr)
-    {
-		// Creating symbol
-		symbol = Factory.Class(node);
-        Declare(symbol);
-
-        // Resolving owner symbol
-        if (symbol->Parent == nullptr)
-        {
-            Diagnostics.ReportError(node->IdentifierToken, L"Cannot resolve Classes' owner type");
-        }
-        else if (symbol->Parent->Kind != SyntaxKind::NamespaceDeclaration && symbol->Parent->Kind != SyntaxKind::CompilationUnit)
-        {
-            Diagnostics.ReportError(node->IdentifierToken, L"Classes can only be declared inside Namespace or CompilationUnit");
-        }
-    }
-
-    PushScope(symbol);
-
-    if (symbol->AnalysisState == SymbolAnalysisState::JustCreated)
-    {
-        if (node->TypeParameters != nullptr)
-        {
-            if (symbol->TypeParameters.empty())
-            {
-                for (const auto& param : node->TypeParameters->Types)
-                    Declare(Factory.TypeParameter(param.Word, symbol));
-            }
-            else
-            {
-                for (const auto& typeParam : symbol->TypeParameters)
-                {
-                    if (CurrentScope()->_symbols.find(typeParam->Name) == CurrentScope()->_symbols.end())
-                        CurrentScope()->DeclareSymbol(typeParam);
-                }
-            }
-        }
-
-        for (const auto& member : node->Members)
-            VisitMemberDeclaration(member.get());
-
-        if (symbol->Linking == LINK_INSTANCE && symbol->Constructors.empty())
-            Declare(Factory.Constructor(symbol, ACS_PUBLIC));
-
-        symbol->AdvanceAnalysisState(SymbolAnalysisState::Collected);
-    }
-
-    PopScope();
-}
-
-void DeclarationCollector::VisitInterfaceDeclaration(InterfaceDeclarationSyntax* node)
-{
-    InterfaceSymbol* symbol = LookupSymbol<InterfaceSymbol>(node).value_or(nullptr);
-    if (symbol == nullptr)
-    {
-        symbol = Factory.Interface(node);
-        Declare(symbol);
-
-        // Resolving owner symbol
-        if (symbol->Parent == nullptr)
-        {
-            Diagnostics.ReportError(node->IdentifierToken, L"Cannot resolve Interfaces' owner type");
-        }
-        else if(symbol->Parent->Kind != SyntaxKind::NamespaceDeclaration && symbol->Parent->Kind != SyntaxKind::CompilationUnit)
-        {
-            Diagnostics.ReportError(node->IdentifierToken, L"Interfaces can only be declared inside Namespace or CompilationUnit");
-        }
-    }
-
-    PushScope(symbol);
-
-    if (symbol->AnalysisState == SymbolAnalysisState::JustCreated)
-    {
-        if (node->TypeParameters != nullptr)
-        {
-            if (symbol->TypeParameters.empty())
-            {
-                for (const auto& param : node->TypeParameters->Types)
-                    Declare(Factory.TypeParameter(param.Word, symbol));
-            }
-            else
-            {
-                for (const auto& typeParam : symbol->TypeParameters)
-                {
-                    if (CurrentScope()->_symbols.find(typeParam->Name) == CurrentScope()->_symbols.end())
-                        CurrentScope()->DeclareSymbol(typeParam);
-                }
-            }
-        }
-
-        for (const auto& member : node->Members)
-            VisitMemberDeclaration(member.get());
-
-        for (const auto& member : node->Members)
-        {
-            SyntaxSymbol* memberSymbol = Table->LookupSymbol(member.get()).value_or(nullptr);
-            if (memberSymbol != nullptr)
-            {
-                memberSymbol->Accesibility = SymbolAccesibility::Public;
-                if (memberSymbol->IsMethod())
-                {
-                    MethodSymbol* methodSymbol = static_cast<MethodSymbol*>(memberSymbol);
-                    methodSymbol->IsAbstract = true;
-                }
-            }
-        }
-
-        symbol->AdvanceAnalysisState(SymbolAnalysisState::Collected);
-    }
-
-    PopScope();
-}
-
-void DeclarationCollector::VisitStructDeclaration(StructDeclarationSyntax* node)
-{
-    auto symbolOpt = LookupSymbol<StructSymbol>(node);
-    StructSymbol* symbol = symbolOpt.value_or(nullptr);
-
-    // Checking, is table had symbol for that node already
-    if (!symbolOpt.has_value())
-    {
-		// If not, we should create it
-		symbol = Factory.Struct(node);
-        Declare(symbol);
-
-        // Resolving owner symbol
-        if (symbol->Parent == nullptr)
-        {
-            Diagnostics.ReportError(node->IdentifierToken, L"Cannot resolve Structs' owner type");
-        }
-        else if (symbol->Parent->Kind != SyntaxKind::NamespaceDeclaration && symbol->Parent->Kind != SyntaxKind::CompilationUnit)
-        {
-            Diagnostics.ReportError(node->IdentifierToken, L"Structs can only be declared inside Namespace or CompilationUnit");
-        }
-    }
-
-    // Pushing new semantic scope, with symbol, as owner
-    PushScope(symbol);
-
-    if (symbol->AnalysisState == SymbolAnalysisState::JustCreated)
-    {
-        if (node->TypeParameters != nullptr)
-        {
-            if (symbol->TypeParameters.empty())
-            {
-                for (const auto& param : node->TypeParameters->Types)
-                    Declare(Factory.TypeParameter(param.Word, symbol));
-            }
-            else
-            {
-                for (const auto& typeParam : symbol->TypeParameters)
-                {
-                    if (CurrentScope()->_symbols.find(typeParam->Name) == CurrentScope()->_symbols.end())
-                        CurrentScope()->DeclareSymbol(typeParam);
-                }
-            }
-        }
-
-        for (const auto& member : node->Members)
-            VisitMemberDeclaration(member.get());
-
-        if (!symbolOpt.has_value())
-        {
-            if (symbol->Linking == LINK_INSTANCE && symbol->Constructors.empty())
-                Declare(Factory.Constructor(symbol, ACS_PUBLIC));
-        }
-
-        symbol->AdvanceAnalysisState(SymbolAnalysisState::Collected);
-    }
-
-    PopScope();
-}
-
-void DeclarationCollector::VisitDelegateDeclaration(DelegateDeclarationSyntax* node)
-{
-    // Creating symbol
-    DelegateTypeSymbol* symbol = LookupSymbol<DelegateTypeSymbol>(node).value_or(nullptr);
-    if (symbol == nullptr)
-    {
-		// Creating symbol
-		symbol = Factory.Delegate(node);
-        Declare(symbol);
-
-        // Resolving owner symbol
-        if (symbol->Parent == nullptr)
-        {
-            Diagnostics.ReportError(node->IdentifierToken, L"Cannot resolve Delegates' owner type");
-        }
-        else if (symbol->Parent->Kind != SyntaxKind::NamespaceDeclaration && symbol->Parent->Kind != SyntaxKind::CompilationUnit)
-        {
-            Diagnostics.ReportError(node->IdentifierToken, L"Delegates can only be declared inside Namespace or CompilationUnit");
-        }
-    }
-
-    PushScope(symbol);
-
-    if (symbol->AnalysisState == SymbolAnalysisState::JustCreated)
-    {
-        if (node->TypeParameters != nullptr)
-        {
-            if (symbol->TypeParameters.empty())
-            {
-                for (const auto& param : node->TypeParameters->Types)
-                    Declare(Factory.TypeParameter(param.Word, symbol));
-            }
-            else
-            {
-                for (const auto& typeParam : symbol->TypeParameters)
-                {
-                    if (CurrentScope()->_symbols.find(typeParam->Name) == CurrentScope()->_symbols.end())
-                        CurrentScope()->DeclareSymbol(typeParam);
-                }
-            }
-        }
-
-        VisitType(node->ReturnType.get());
-        VisitParametersList(node->ParametersList.get());
-
-        symbol->AdvanceAnalysisState(SymbolAnalysisState::Collected);
-    }
-
-    PopScope();
-}
-
-static std::optional<std::int64_t> ReadEnumFieldValue(const ExpressionSyntax* expression)
-{
-	if (expression == nullptr)
-		return std::nullopt;
-
-	if (expression->Kind == SyntaxKind::LiteralExpression)
+	inline bool is_namespace_scope(const SyntaxSymbol* const symbol)
 	{
-		const LiteralExpressionSyntax* literal = static_cast<const LiteralExpressionSyntax*>(expression);
-		if (literal->LiteralToken.Type == TokenType::NumberLiteral)
+		return symbol->get_kind() == SyntaxKind::NamespaceDirective;
+	}
+
+	inline bool is_interface_scope(const SyntaxSymbol* const symbol)
+	{
+		return (symbol != nullptr) && symbol->get_kind() == SyntaxKind::InterfaceDeclaration;
+	}
+
+	inline bool has_access_operator(StructSymbol* const type)
+	{
+		if (type == nullptr)
+			return false;
+		
+		return std::ranges::any_of(type->operators,
+			[](TokenType token) { return token == TokenType::Delimeter; },
+			&OperatorSymbol::get_operator_token
+		);
+	}
+
+	inline std::optional<std::int64_t> parse_integer_literal(std::wstring_view text)
+	{
+		if (text.empty())
+			return std::nullopt;
+
+		int base = 10;
+		std::size_t index = 0;
+
+		if (text.size() > 2 && text[0] == L'0')
 		{
-			try
+			switch (text[1])
 			{
-				return static_cast<std::int64_t>(std::stoll(literal->LiteralToken.Word));
+				case L'x':
+				case L'X':
+				{
+					base = 16;
+					index = 2;
+					break;
+				}
+
+				case L'b':
+				case L'B':
+				{
+					base = 2;
+					index = 2;
+					break;
+				}
+
+				case L'd':
+				case L'D':
+				{
+					index = 2;
+					break;
+				}
+
+				default:
+					break;
 			}
-			catch (...)
+		}
+
+		std::int64_t value = 0;
+		bool anyDigit = false;
+
+		for (; index < text.size(); ++index)
+		{
+			const wchar_t symbol = text[index];
+			if (symbol == L'`')
+				continue;
+
+			int digit;
+			if (symbol >= L'0' && symbol <= L'9')
+			{
+				digit = symbol - L'0';
+			}
+			else if (base == 16 && symbol >= L'a' && symbol <= L'f')
+			{
+				digit = symbol - L'a' + 10;
+			}
+			else if (base == 16 && symbol >= L'A' && symbol <= L'F')
+			{
+				digit = symbol - L'A' + 10;
+			}
+			else
 			{
 				return std::nullopt;
 			}
+
+			if (digit >= base || value > (std::numeric_limits<std::int64_t>::max() - digit) / base)
+				return std::nullopt;
+
+			value = value * base + digit;
+			anyDigit = true;
+		}
+
+		if (!anyDigit)
+			return std::nullopt;
+
+		return value;
+	}
+
+	inline std::optional<std::int64_t> read_enum_field_value(const ExpressionSyntax* expression)
+	{
+		if (expression == nullptr || expression->get_kind() != SyntaxKind::LiteralExpression)
+			return std::nullopt;
+
+		const auto* literal = static_cast<const LiteralExpressionSyntax*>(expression);
+		if (literal->get_literal().get_type() != TokenType::NumberLiteral)
+			return std::nullopt;
+
+		return parse_integer_literal(literal->get_literal().get_lexeme());
+	}
+}
+
+DeclarationCollector::DeclarationCollector(SemanticModel& model, DiagnosticsContext& diagnostics)
+	: SemanticVisitor(model, diagnostics), m_factory(&model.get_table()) { }
+
+SyntaxSymbol* DeclarationCollector::get_declaration_parent()
+{
+	SemanticScope* scope = get_current_scope();
+
+	if (!(scope->get_owner() == nullptr))
+		return scope->get_owner(); 
+
+	if (!(scope->get_namespace() == nullptr))
+		return scope->get_namespace();
+
+	return nullptr;
+}
+
+void DeclarationCollector::collect_type_parameters(StructSymbol* owner, const TypeParametersListSyntax* list, std::uint16_t ownerParameterOffset)
+{
+	if (list == nullptr)
+		return;
+
+	if (owner->type_parameters.empty())
+	{
+		for (TypeParameterSyntax* const& parameter : list->get_parameters())
+		{
+			TypeParameterSymbol* symbol = m_factory.create_type_parameter(parameter->get_identifier().get_lexeme(), owner);
+			symbol->set_type_argument_index(ownerParameterOffset + symbol->get_type_argument_index());
+			declare(symbol);
+		}
+	}
+	else
+	{
+		for (TypeParameterSymbol* const& typeParameter : owner->type_parameters)
+		{
+			if ((get_current_scope()->find_local(typeParameter->get_name_reference()) == nullptr))
+				get_current_scope()->declare_symbol(typeParameter);
+		}
+	}
+}
+
+void DeclarationCollector::collect_type_parameters(MethodSymbol* owner, const TypeParametersListSyntax* list, std::uint16_t ownerParameterOffset)
+{
+	if (list == nullptr)
+		return;
+
+	if (owner->get_type_parameters().empty())
+	{
+		for (TypeParameterSyntax* const& parameter : list->get_parameters())
+		{
+			TypeParameterSymbol* symbol = m_factory.create_type_parameter(parameter->get_identifier().get_lexeme(), owner);
+			symbol->set_type_argument_index(ownerParameterOffset + symbol->get_type_argument_index());
+			declare(symbol);
+		}
+	}
+	else
+	{
+		for (TypeParameterSymbol* const& typeParameter : owner->get_type_parameters())
+		{
+			if ((get_current_scope()->find_local(typeParameter->get_name_reference()) == nullptr))
+				get_current_scope()->declare_symbol(typeParameter);
+		}
+	}
+}
+
+void DeclarationCollector::visit_translation_unit(const TranslationUnitSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	// nullref owner by convention represents the compilation unit itself
+	push_scope(nullptr);
+
+	if (node->has_namespace())
+	{
+		const NamespaceDirectiveSyntax* namespaceDirective = node->get_namespace();
+		NamespaceSymbol* namespaceSymbol = lookup_symbol<NamespaceSymbol>(namespaceDirective);
+
+		if (namespaceSymbol == nullptr)
+		{
+			namespaceSymbol = m_factory.create_namespace(namespaceDirective);
+			get_symbol_table().bind_symbol<NamespaceSymbol>(namespaceDirective, namespaceSymbol);
+		}
+
+		get_current_scope()->set_namespace(namespaceSymbol);
+	}
+
+	for (MemberDeclarationSyntax* const& member : node->get_members())
+		member->accept(*this);
+
+	pop_scope();
+}
+
+void DeclarationCollector::visit_struct_declaration(const StructDeclarationSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	StructSymbol* symbol = lookup_symbol<StructSymbol>(node);
+	const bool isNewDeclaration = (symbol == nullptr);
+
+	if (isNewDeclaration)
+	{
+		symbol = m_factory.create_struct(node, get_declaration_parent());
+		declare(symbol);
+
+		const SyntaxSymbol* parent = symbol->get_parent();
+		if (parent != nullptr && !is_namespace_scope(parent))
+		{
+			get_diagnostics().report_error(node->get_location(), L"Structs can only be declared inside Namespace");
 		}
 	}
 
-	return std::nullopt;
+	push_scope(symbol);
+	collect_type_parameters(symbol, node->get_type_parameters());
+
+	for (MemberDeclarationSyntax* const& member : node->get_members())
+		member->accept(*this);
+
+	if (isNewDeclaration && symbol->get_linking() == LINK_INSTANCE && symbol->constructors.empty())
+		declare(m_factory.create_constructor(symbol, ACS_PUBLIC));
+
+	pop_scope();
 }
 
-void DeclarationCollector::VisitEnumDeclaration(EnumDeclarationSyntax* node)
+void DeclarationCollector::visit_interface_declaration(const InterfaceDeclarationSyntax* node)
 {
-	EnumSymbol* symbol = LookupSymbol<EnumSymbol>(node).value_or(nullptr);
+	if (node == nullptr)
+		return;
+
+	InterfaceSymbol* symbol = lookup_symbol<InterfaceSymbol>(node);
 	if (symbol == nullptr)
 	{
-		symbol = Factory.Enum(node, node->IsFlags);
-		Declare(symbol);
+		symbol = m_factory.create_interface(node, get_declaration_parent());
+		declare(symbol);
 
-		if (symbol->Parent == nullptr)
+		const SyntaxSymbol* parent = symbol->get_parent();
+		if (parent != nullptr && !is_namespace_scope(parent))
 		{
-			Diagnostics.ReportError(node->IdentifierToken, L"Cannot resolve Enums' owner type");
-		}
-		else if (symbol->Parent->Kind != SyntaxKind::NamespaceDeclaration && symbol->Parent->Kind != SyntaxKind::CompilationUnit)
-		{
-			Diagnostics.ReportError(node->IdentifierToken, L"Enums can only be declared inside Namespace or CompilationUnit");
+			get_diagnostics().report_error(node->get_location(), L"Interfaces can only be declared inside Namespace");
 		}
 	}
 
-	PushScope(symbol);
+	push_scope(symbol);
+	collect_type_parameters(symbol, node->get_type_parameters());
 
-    if (symbol->AnalysisState == SymbolAnalysisState::JustCreated)
-    {
-        std::int64_t previousValue = 0;
-        for (std::size_t i = 0; i < node->Fields.size(); i++)
-        {
-            EnumFieldDeclarationSyntax* fieldNode = node->Fields[i].get();
-            std::int64_t value = 0;
+	for (MemberDeclarationSyntax* const& member : node->get_members())
+		member->accept(*this);
 
-            if (fieldNode->InitializerExpression != nullptr)
-            {
-                if (symbol->IsFlags)
-                {
-                    Diagnostics.ReportError(node->Fields[i]->IdentifierToken, L"Flags enum fields cannot have initializers.");
-                    continue;
-                }
+	for (MemberDeclarationSyntax* const& member : node->get_members())
+	{
+		SyntaxSymbol* memberSymbol = lookup_symbol<SyntaxSymbol>(member);
+		if (memberSymbol == nullptr)
+			continue;
 
-                auto valueOpt = ReadEnumFieldValue(fieldNode->InitializerExpression.get());
-                if (!valueOpt.has_value())
-                {
-                    Diagnostics.ReportError(fieldNode->IdentifierToken, L"Enum field initializer must be a constant integer literal");
-                    continue;
-                }
+		if (memberSymbol->is_member())
+			static_cast<MemberSymbol*>(memberSymbol)->set_accesibility(ACS_PUBLIC);
 
-                value = valueOpt.value();
-                previousValue = value;
-            }
-            else if (symbol->IsFlags)
-            {
-                value = static_cast<std::int64_t>(1) << static_cast<std::int64_t>(i);
-                previousValue = value;
-            }
-            else
-            {
-                value = i == 0 ? 0 : previousValue + 1;
-                previousValue = value;
-            }
+		if (memberSymbol->is_method())
+		{
+			MethodSymbol* method = static_cast<MethodSymbol*>(memberSymbol);
+			method->set_is_virtual(true);
+		}
 
-            FieldSymbol* fieldSymbol = Factory.EnumField(fieldNode->IdentifierToken.Word, symbol, value);
-            Declare(fieldSymbol);
+		// properties and indexers on an interface expose virtual accessors
+		bool isProperty = memberSymbol->get_kind() == SyntaxKind::PropertyDeclaration;
+		bool isIndexator = memberSymbol->get_kind() == SyntaxKind::IndexatorDeclaration;
+		if (isProperty || isIndexator)
+		{
+			PropertySymbol* property = static_cast<PropertySymbol*>(memberSymbol);
 
-            fieldNode->Symbol = fieldSymbol;
-            fieldSymbol->AdvanceAnalysisState(SymbolAnalysisState::Collected);
-        }
+			AccessorSymbol* getter = property->get_getter();
+			if (getter != nullptr)
+				getter->set_is_virtual(true);
 
-        symbol->AdvanceAnalysisState(SymbolAnalysisState::Collected);
-    }
+			AccessorSymbol* setter = property->get_setter();
+			if (setter != nullptr)
+				setter->set_is_virtual(true);
+		}
+	}
 
-	PopScope();
+	pop_scope();
 }
 
-void DeclarationCollector::VisitFieldDeclaration(FieldDeclarationSyntax* node)
+void DeclarationCollector::visit_delegate_declaration(const DelegateDeclarationSyntax* node)
 {
-    // Creating symbol
-    FieldSymbol* symbol = LookupSymbol<FieldSymbol>(node).value_or(nullptr);
-    if (symbol == nullptr)
-    {
-        // Creating symbol
-		symbol = Factory.Field(node);
-        Declare(symbol);
+	if (node == nullptr)
+		return;
 
-        // Resolving owner symbol
-        if (symbol->Parent == nullptr)
-        {
-            Diagnostics.ReportError(node->IdentifierToken, L"Cannot resolve Fields' owner type");
-        }
-        else
-        {
-            // Checking if owner is type
-            if (!symbol->Parent->IsType())
-            {
-                Diagnostics.ReportError(node->IdentifierToken, L"Fields cannot be declared outside of Classes or Structures");
-            }
-            else if (symbol->Parent->Kind == SyntaxKind::InterfaceDeclaration)
-            {
-                Diagnostics.ReportError(node->IdentifierToken, L"Interfaces cannot contain fields");
-            }
-            else
-            {
-                TypeSymbol* ownerType = static_cast<TypeSymbol*>(symbol->Parent);
+	DelegateTypeSymbol* symbol = lookup_symbol<DelegateTypeSymbol>(node);
+	if (symbol == nullptr)
+	{
+		symbol = m_factory.create_delegate(node, get_declaration_parent());
+		declare(symbol);
 
-                // Assert: static Class cannot have instance Fields
-                if (symbol->Linking == LINK_INSTANCE && ownerType->Linking == LINK_STATIC)
-                    Diagnostics.ReportError(node->IdentifierToken, L"Cannot declare a non static Field in static Type");
+		const SyntaxSymbol* parent = symbol->get_parent();
+		if (parent != nullptr && !is_namespace_scope(parent))
+		{
+			get_diagnostics().report_error(node->get_location(), L"Delegates can only be declared inside Namespace");
+		}
+	}
 
-                if (HasAccessOperator(ownerType) && symbol->Accesibility == SymbolAccesibility::Public)
-                    Diagnostics.ReportError(node->IdentifierToken, L"Type declaring access operator ('.') cannot have public fields");
-            }
-        }
-    }
+	push_scope(symbol);
+	collect_type_parameters(symbol, node->get_type_parameters());
 
-    PushScope(symbol);
+	if (!(node->get_return_type() == nullptr))
+		node->get_return_type()->accept(*this);
 
-    if (symbol->AnalysisState == SymbolAnalysisState::JustCreated)
-    {
-        VisitType(node->ReturnType.get());
-        VisitExpression(node->InitializerExpression.get());
+	if (!(node->get_parameters_list() == nullptr))
+		node->get_parameters_list()->accept(*this);
 
-        symbol->AdvanceAnalysisState(SymbolAnalysisState::Collected);
-    }
-
-    PopScope();
+	pop_scope();
 }
 
-void DeclarationCollector::VisitMethodDeclaration(MethodDeclarationSyntax* node)
+void DeclarationCollector::visit_enum_declaration(const EnumDeclarationSyntax* node)
 {
-    // Creating symbol
-    MethodSymbol* symbol = LookupSymbol<MethodSymbol>(node).value_or(nullptr);
-    if (symbol == nullptr)
-    {
-        // Creating symbol
-        symbol = Factory.Method(node);
-        Declare(symbol);
-        ApplyMethodAttributes(symbol, node->Attributes);
-    }
+	if (node == nullptr)
+		return;
 
-    if (node->AsyncModifierToken.Type == TokenType::AsyncKeyword)
-        symbol->IsAsync = true;
+	EnumSymbol* symbol = lookup_symbol<EnumSymbol>(node);
+	if (symbol == nullptr)
+	{
+		symbol = m_factory.create_enum(node, get_declaration_parent());
+		declare(symbol);
 
-    PushScope(symbol);
+		const SyntaxSymbol* parent = symbol->get_parent();
+		if (parent != nullptr && !is_namespace_scope(parent))
+		{
+			get_diagnostics().report_error(node->get_location(), L"Enums can only be declared inside Namespace");
+		}
+	}
 
-    if (symbol->AnalysisState == SymbolAnalysisState::JustCreated)
-    {
-        if (node->TypeParameters != nullptr && !node->TypeParameters->Types.empty())
-        {
-            std::uint16_t ownerParamOffset = 0;
-            if (symbol->Parent != nullptr && symbol->Parent->IsType())
-                ownerParamOffset = static_cast<TypeSymbol*>(symbol->Parent)->TypeParameters.size();
+	push_scope(symbol);
 
-            for (const auto& typeParamToken : node->TypeParameters->Types)
-            {
-                TypeParameterSymbol* typeParam = Factory.TypeParameter(typeParamToken.Word, symbol);
-                typeParam->TypeArgumentIndex = ownerParamOffset + typeParam->TypeArgumentIndex;
-                Declare(typeParam);
-            }
-        }
+	const auto fields = node->get_fields();
+	std::int64_t previousValue = 0;
+	for (std::size_t i = 0; i < fields.size(); ++i)
+	{
+		const EnumFieldDeclarationSyntax* fieldNode = fields[i];
+		std::int64_t value = 0;
 
-        if (node->ParametersList != nullptr)
-        {
-            // Creating parameters symbols
-            std::uint16_t baseIndex = symbol->Linking == LINK_STATIC ? 0 : 1;
-            for (const auto& parameter : node->ParametersList->Parameters)
-            {
-                ParameterSymbol* param = Factory.Parameter(parameter.get());
-                param->SlotIndex = baseIndex++;
-                Declare(param);
-            }
-        }
+		if (!(fieldNode->get_expression() == nullptr))
+		{
+			if (symbol->get_is_flags())
+			{
+				get_diagnostics().report_error(fieldNode->get_identifier(), L"Flags enum fields cannot have initializers.");
+				continue;
+			}
 
-        // Resolving owner symbol
-        if (symbol->Parent == nullptr)
-        {
-            // Failed
-            Diagnostics.ReportError(node->IdentifierToken, L"Cannot resolve Methods' owner Type");
-        }
-        else
-        {
-            // Checking if owner is type
-            if (symbol->Parent->Kind == SyntaxKind::NamespaceDeclaration || symbol->Parent->Kind == SyntaxKind::CompilationUnit)
-            {
-                // Assert: namespace cannot have instance Methods
-                if (symbol->Linking == LINK_INSTANCE)
-                {
-                    symbol->Linking = LINK_STATIC;
-                    //Diagnostics.ReportError(node->IdentifierToken, L"Cannot declare a non static Method in namespace");
-                }
-            }
-            else if (symbol->Parent->IsType())
-            {
-                TypeSymbol* ownerType = static_cast<TypeSymbol*>(symbol->Parent);
+			std::optional<std::int64_t> parsed = read_enum_field_value(fieldNode->get_expression());
+			if (!parsed.has_value())
+			{
+				get_diagnostics().report_error(fieldNode->get_identifier(), L"Enum field initializer must be a constant integer literal");
+				continue;
+			}
 
-                // Assert: static Class cannot have instance Methods
-                if (symbol->Linking == LINK_INSTANCE && ownerType->Linking == LINK_STATIC)
-                    Diagnostics.ReportError(node->IdentifierToken, L"Cannot declare a non static Method in static Type");
-            }
-            else if (symbol->Parent->IsMember())
-            {
-                Diagnostics.ReportError(node->IdentifierToken, L"Methods cannot be declared inside of members");
-            }
-            else
-            {
-                Diagnostics.ReportError(node->IdentifierToken, L"Methods cannot be declared inside of UNKNOWN");
-            }
+			value = *parsed;
+			previousValue = value;
+		}
+		else if (symbol->get_is_flags())
+		{
+			value = static_cast<std::int64_t>(1) << static_cast<std::int64_t>(i);
+			previousValue = value;
+		}
+		else
+		{
+			value = i == 0 ? 0 : previousValue + 1;
+			previousValue = value;
+		}
 
-            // Assert: Method should have body (interfaces may declare abstract methods)
-            if (node->Body == nullptr && symbol->Parent->Kind != SyntaxKind::InterfaceDeclaration)
-                Diagnostics.ReportError(node->IdentifierToken, L"Method should have a Body, as it's not marked as 'abstract'");
-        }
+		FieldSymbol* fieldSymbol = m_factory.create_enum_field(fieldNode->get_identifier().get_lexeme(), symbol, symbol, value);
+		declare(fieldSymbol);
+		get_symbol_table().bind_symbol<FieldSymbol>(fieldNode, fieldSymbol);
+	}
 
-        VisitType(node->ReturnType.get());
-        VisitParametersList(node->ParametersList.get());
-        VisitStatementsBlock(node->Body.get());
-
-        symbol->AdvanceAnalysisState(SymbolAnalysisState::Collected);
-    }
-
-    PopScope();
-}
-void DeclarationCollector::VisitOperatorDeclaration(OperatorDeclarationSyntax* node)
-{
-    OperatorSymbol* symbol = LookupSymbol<OperatorSymbol>(node).value_or(nullptr);
-    if (symbol == nullptr)
-    {
-        symbol = Factory.Operator(node);
-        Declare(symbol);
-
-        if (symbol->Accesibility != SymbolAccesibility::Public)
-            Diagnostics.ReportError(node->OperatorToken, L"Operator overloads must be declared public");
-
-        if (node->OperatorToken.Type == TokenType::Delimeter)
-        {
-            /*
-            if (symbol->Linking == LINK_STATIC)
-                Diagnostics.ReportError(node->OperatorToken, L"Access operator ('.') cannot be static; it must be an instance member");
-            */
-        }
-        else
-        {
-            if (symbol->Linking != LINK_STATIC)
-                Diagnostics.ReportError(node->OperatorToken, L"Operator overloads must be declared static");
-        }
-
-        ApplyMethodAttributes(symbol, node->Attributes);
-    }
-
-    PushScope(symbol);
-
-    if (symbol->AnalysisState == SymbolAnalysisState::JustCreated)
-    {
-        TypeSymbol* ownerType = nullptr;
-        if (symbol->Parent != nullptr && symbol->Parent->IsType())
-            ownerType = static_cast<TypeSymbol*>(symbol->Parent);
-
-        if (node->TypeParameters != nullptr && !node->TypeParameters->Types.empty())
-        {
-            std::uint16_t ownerParamOffset = 0;
-            if (ownerType != nullptr)
-                ownerParamOffset = ownerType->TypeParameters.size();
-
-            for (const auto& typeParamToken : node->TypeParameters->Types)
-            {
-                TypeParameterSymbol* typeParam = Factory.TypeParameter(typeParamToken.Word, symbol);
-                typeParam->TypeArgumentIndex = ownerParamOffset + typeParam->TypeArgumentIndex;
-                Declare(typeParam);
-            }
-        }
-
-        std::uint16_t baseIndex = symbol->Linking == LINK_STATIC ? 0 : 1;
-        for (const auto& parameter : node->ParametersList->Parameters)
-        {
-            ParameterSymbol* param = Factory.Parameter(parameter.get());
-            param->SlotIndex = baseIndex++;
-            Declare(param);
-        }
-
-        if (symbol->Parent == nullptr)
-        {
-            Diagnostics.ReportError(node->OperatorToken, L"Cannot resolve Operators' owner Type");
-        }
-        else
-        {
-            if (!symbol->Parent->IsType())
-            {
-                Diagnostics.ReportError(node->OperatorToken, L"Operators cannot be declared outside of Classes or Structures");
-            }
-            else
-            {
-                if (ownerType->Linking == LINK_STATIC && node->OperatorToken.Type != TokenType::Delimeter)
-                    Diagnostics.ReportError(node->OperatorToken, L"Cannot declare an operator overload in a static Type");
-            }
-
-            if (node->Body == nullptr)
-                Diagnostics.ReportError(node->OperatorToken, L"Operator overload should have a Body");
-        }
-
-        VisitType(node->ReturnType.get());
-        VisitParametersList(node->ParametersList.get());
-
-        if (ownerType != nullptr)
-        {
-            if (node->OperatorToken.Type == TokenType::Delimeter)
-            {
-                std::size_t dotCount = 0;
-                for (OperatorSymbol* op : ownerType->Operators)
-                {
-                    if (op->OperatorToken == TokenType::Delimeter)
-                        dotCount++;
-                }
-
-                if (dotCount > 1)
-                    Diagnostics.ReportError(node->OperatorToken, L"Type can only declare one access operator ('.') overload");
-
-                if (symbol->ReturnType == SymbolTable::Primitives::Void || symbol->ReturnType == SymbolTable::Primitives::Any)
-                    Diagnostics.ReportError(node->OperatorToken, L"Access operator ('.') cannot return 'void' or 'any'");
-
-                for (FieldSymbol* field : ownerType->Fields)
-                {
-                    if (field->Accesibility == SymbolAccesibility::Public)
-                    {
-                        Diagnostics.ReportError(node->OperatorToken, L"Type declaring access operator ('.') cannot have public fields");
-                        break;
-                    }
-                }
-
-                if (node->ParametersList == nullptr || node->ParametersList->Parameters.size() != 1)
-                    Diagnostics.ReportError(node->OperatorToken, L"Access operator ('.') must take exactly one parameter");
-            }
-        }
-
-        VisitStatementsBlock(node->Body.get());
-
-        symbol->AdvanceAnalysisState(SymbolAnalysisState::Collected);
-    }
-
-    PopScope();
-}
-void DeclarationCollector::VisitConstructorDeclaration(ConstructorDeclarationSyntax* node)
-{
-    // Creating symbol
-    ConstructorSymbol* symbol = LookupSymbol<ConstructorSymbol>(node).value_or(nullptr);
-    if (symbol == nullptr)
-    {
-        symbol = Factory.Constructor(node);
-        Declare(symbol);
-        ApplyMethodAttributes(symbol, node->Attributes);
-    }
-
-    PushScope(symbol);
-
-    if (symbol->AnalysisState == SymbolAnalysisState::JustCreated)
-    {
-        // Creating parameters symbols
-        std::uint16_t baseIndex = symbol->Linking == LINK_STATIC ? 0 : 1;
-        for (const auto& parameter : node->ParametersList->Parameters)
-        {
-            ParameterSymbol* param = Factory.Parameter(parameter.get());
-            param->SlotIndex = baseIndex++;
-            Declare(param);
-        }
-
-        // Resolving owner symbol
-        if (symbol->Parent == nullptr)
-        {
-            // Failed
-            Diagnostics.ReportError(node->IdentifierToken, L"Cannot resolve Methods' owner Type");
-        }
-        else
-        {
-            // Checking if owner is type
-            if (!symbol->Parent->IsType())
-            {
-                Diagnostics.ReportError(node->IdentifierToken, L"Constructors cannot be declared outside of Classes or Structures");
-            }
-            else
-            {
-                TypeSymbol* ownerType = static_cast<TypeSymbol*>(symbol->Parent);
-
-                // Assert: Constructors' name should match owners' Type name
-                // (skip for 'init' keyword which is the new constructor syntax)
-                if (node->IdentifierToken.Type != TokenType::InitKeyword && symbol->Name != ownerType->Name)
-                    Diagnostics.ReportError(node->IdentifierToken, L"Constructor should have same name as containing Type");
-
-                // Assert: Type cannot have static Constructors'
-                if (symbol->Linking == LINK_STATIC)
-                    Diagnostics.ReportError(node->IdentifierToken, L"Type Constructors' cannot be static");
-
-                // Assert: Method should have body
-                if (node->Body == nullptr)
-                    Diagnostics.ReportError(node->IdentifierToken, L"Constructor should have a Body, as it's not marked as 'extern' or 'abstract'");
-            }
-        }
-
-        VisitParametersList(node->ParametersList.get());
-        VisitStatementsBlock(node->Body.get());
-
-        symbol->AdvanceAnalysisState(SymbolAnalysisState::Collected);
-    }
-
-    PopScope();
-}
-void DeclarationCollector::VisitPropertyDeclaration(PropertyDeclarationSyntax* node)
-{
-    // Creating symbol
-    PropertySymbol* symbol = LookupSymbol<PropertySymbol>(node).value_or(nullptr);
-    if (symbol == nullptr)
-    {
-        // Creating symbol
-        symbol = Factory.Property(node);
-        Declare(symbol);
-
-        // Create backing field for auto-properties
-        bool isInterfaceProperty = symbol->Parent != nullptr && symbol->Parent->Kind == SyntaxKind::InterfaceDeclaration;
-        bool isAutoProperty = !isInterfaceProperty &&
-            ((node->Getter != nullptr && node->Getter->Body == nullptr) ||
-             (node->Setter != nullptr && node->Setter->Body == nullptr));
-
-        if (isAutoProperty)
-        {
-            Factory.BackingField(symbol);
-            Declare(symbol->BackingField);
-        }
-
-        if (symbol->Parent == nullptr)
-        {
-            // Failed
-            Diagnostics.ReportError(node->IdentifierToken, L"Cannot resolve Methods' owner Type");
-        }
-        else
-        {
-            // Checking if owner is type
-            if (!symbol->Parent->IsType())
-            {
-                Diagnostics.ReportError(node->IdentifierToken, L"Properties cannot be declared outside of Classes or Structures");
-            }
-            else
-            {
-                TypeSymbol* ownerType = static_cast<TypeSymbol*>(symbol->Parent);
-
-                // Assert: static Class cannot have instance Methods
-                if (symbol->Linking == LINK_INSTANCE && ownerType->Linking == LINK_STATIC)
-                    Diagnostics.ReportError(node->IdentifierToken, L"Cannot declare a non static Method in static Type");
-            }
-        }
-    }
-
-    PushScope(symbol);
-
-    if (symbol->AnalysisState == SymbolAnalysisState::JustCreated)
-    {
-        if (node->Getter != nullptr)
-            VisitAccessorDeclaration(node->Getter.get());
-
-        if (node->Setter != nullptr)
-            VisitAccessorDeclaration(node->Setter.get());
-
-        VisitExpression(node->InitializerExpression.get());
-
-        symbol->AdvanceAnalysisState(SymbolAnalysisState::Collected);
-        if (symbol->BackingField != nullptr)
-            symbol->BackingField->AdvanceAnalysisState(SymbolAnalysisState::Collected);
-    }
-
-    PopScope();
+	pop_scope();
 }
 
-void DeclarationCollector::VisitIndexatorDeclaration(IndexatorDeclarationSyntax* node)
+void DeclarationCollector::visit_field_declaration(const FieldDeclarationSyntax* node)
 {
-    // Creating symbol
-    IndexatorSymbol* symbol = LookupSymbol<IndexatorSymbol>(node).value_or(nullptr);
-    if (symbol == nullptr)
-    {
-        symbol = Factory.Indexator(node);
-        Declare(symbol);
-    }
+	if (node == nullptr)
+		return;
 
-    PushScope(symbol);
+	FieldSymbol* symbol = lookup_symbol<FieldSymbol>(node);
+	if (symbol == nullptr)
+	{
+		symbol = m_factory.create_field(node, get_declaration_parent());
+		declare(symbol);
 
-    if (symbol->AnalysisState == SymbolAnalysisState::JustCreated)
-    {
-        // Creating parameters symbols
-        std::uint16_t baseIndex = symbol->Linking == LINK_STATIC ? 1 : 0;
-        for (const auto& parameter : node->ParametersList->Parameters)
-        {
-            ParameterSymbol* param = Factory.Parameter(parameter.get());
-            param->SlotIndex = baseIndex++;
-            Declare(param);
-        }
+		const SyntaxSymbol* parent = symbol->get_parent();
+		if ((parent == nullptr) || !parent->is_type())
+		{
+			get_diagnostics().report_error(node->get_location(), L"Fields cannot be declared outside of Structures");
+		}
+		else if (parent->get_kind() == SyntaxKind::InterfaceDeclaration)
+		{
+			get_diagnostics().report_error(node->get_location(), L"Interfaces cannot contain fields");
+		}
+		else
+		{
+			StructSymbol* ownerType = gmt::as<StructSymbol>(parent);
 
-        // Checking if indexator has backing field
-        if (symbol->BackingField != nullptr)
-            Diagnostics.ReportError(node->IdentifierToken, L"Indexators' should not have backing fields.");
+			if (symbol->get_linking() == LINK_INSTANCE && ownerType->get_linking() == LINK_STATIC)
+				get_diagnostics().report_error(node->get_location(), L"Cannot declare a non static Field in static Type");
 
-        // Resolving owner symbol
-        if (symbol->Parent == nullptr)
-        {
-            // Failed
-            Diagnostics.ReportError(node->IdentifierToken, L"Cannot resolve Indexators' owner Type");
-        }
-        else
-        {
-            // Checking if owner is type
-            if (!symbol->Parent->IsType())
-            {
-                Diagnostics.ReportError(node->IdentifierToken, L"Indexators cannot be declared outside of Classes or Structures");
-            }
-            else
-            {
-                TypeSymbol* ownerType = static_cast<TypeSymbol*>(symbol->Parent);
+			if (has_access_operator(ownerType) && symbol->get_accesibility() == ACS_PUBLIC)
+				get_diagnostics().report_error(node->get_location(), L"Type declaring access operator ('.') cannot have public fields");
+		}
+	}
 
-                // Assert: static Class cannot have instance Indexators
-                if (symbol->Linking == LINK_INSTANCE && ownerType->Linking == LINK_STATIC)
-                    Diagnostics.ReportError(node->IdentifierToken, L"Cannot declare a non static Indexator in static Type");
-            }
-        }
+	push_scope(symbol);
 
-        if (node->ParametersList != nullptr)
-            VisitParametersList(node->ParametersList.get());
+	if (!(node->get_type() == nullptr))
+		node->get_type()->accept(*this);
 
-        if (node->Getter != nullptr)
-            VisitAccessorDeclaration(node->Getter.get());
+	if (!(node->get_expression() == nullptr))
+		node->get_expression()->accept(*this);
 
-        if (node->Setter != nullptr)
-            VisitAccessorDeclaration(node->Setter.get());
-
-        if (node->Getter == nullptr && node->Setter == nullptr)
-            Diagnostics.ReportError(node->IdentifierToken, L"Indexator should have at least one accessor");
-
-        symbol->AdvanceAnalysisState(SymbolAnalysisState::Collected);
-    }
-
-    PopScope();
+	pop_scope();
 }
 
-void DeclarationCollector::VisitAccessorDeclaration(AccessorDeclarationSyntax* node)
+void DeclarationCollector::visit_function_declaration(const FunctionDeclarationSyntax* node)
 {
-    // Expecting parent node to be property
-    if (node->Parent->Kind != SyntaxKind::PropertyDeclaration && node->Parent->Kind != SyntaxKind::IndexatorDeclaration)
-    {
-        Diagnostics.ReportError(node->KeywordToken, L"Accessors cannot be declared outside of Properties or Indexers");
-        return;
-    }
+	if (node == nullptr)
+		return;
 
-    PropertySymbol* propertySymbol = nullptr;
-    if (node->Parent->Kind == SyntaxKind::PropertyDeclaration)
-    {
-        PropertyDeclarationSyntax* propertyNode = static_cast<PropertyDeclarationSyntax*>(node->Parent);
-        propertySymbol = LookupSymbol<PropertySymbol>(propertyNode).value_or(nullptr);
-    }
-    else if (node->Parent->Kind == SyntaxKind::IndexatorDeclaration)
-    {
-        IndexatorDeclarationSyntax* indexerNode = static_cast<IndexatorDeclarationSyntax*>(node->Parent);
-        propertySymbol = LookupSymbol<IndexatorSymbol>(indexerNode).value_or(nullptr);
-    }
-    else
-    {
-        Diagnostics.ReportError(node->IdentifierToken, L"Accessors cannot be declared outside of Properties or Indexators");
-        return;
-    }
+	MethodSymbol* symbol = lookup_symbol<MethodSymbol>(node);
+	if (symbol == nullptr)
+	{
+		symbol = m_factory.create_method(node, get_declaration_parent());
+		symbol->set_calling_convention(CallingConvention::Managed);
+		declare(symbol);
 
-    AccessorSymbol* symbol = LookupSymbol<AccessorSymbol>(node).value_or(nullptr);
-    if (symbol == nullptr)
-    {
-        // Creating symbol
-        symbol = Factory.Accessor(node, propertySymbol);
-        Declare(symbol);
+		for (const SyntaxToken& modifier : node->get_modifiers())
+		{
+			if (modifier.get_type() == TokenType::AsyncKeyword)
+				symbol->set_is_async(true);
+		}
+	}
 
-        // Resolving owner symbol
-        if (symbol->Parent == nullptr)
-        {
-            // Failed
-            Diagnostics.ReportError(node->IdentifierToken, L"Cannot resolve Accessors' owner Type");
-            return;
-        }
+	push_scope(symbol);
 
-        ApplyMethodAttributes(symbol, node->Attributes);
-    }
+	std::uint16_t ownerParameterOffset = 0;
+	if (!(symbol->get_parent() == nullptr) && symbol->get_parent()->is_type())
+		ownerParameterOffset = static_cast<std::uint16_t>(gmt::as<StructSymbol>(symbol->get_parent())->type_parameters.size());
 
-    if (symbol->AnalysisState == SymbolAnalysisState::JustCreated)
-    {
-        if (node->Body != nullptr)
-        {
-            switch (node->KeywordToken.Type)
-            {
-                case TokenType::GetKeyword:
-                {
-                    symbol->ReturnType = propertySymbol->ReturnType;
-                    break;
-                }
+	collect_type_parameters(symbol, node->get_type_parameters(), ownerParameterOffset);
 
-                case TokenType::SetKeyword:
-                {
-                    symbol->ReturnType = SymbolTable::Primitives::Void;
-                    break;
-                }
-            }
-        }
+	if (!(node->get_parameters_list() == nullptr))
+	{
+		const auto parameters = node->get_parameters_list()->get_parameters();
+		for (ParameterSyntax* const& parameter : parameters)
+			declare(m_factory.create_parameter(parameter, symbol));
+	}
 
-        symbol->AdvanceAnalysisState(SymbolAnalysisState::Collected);
-    }
+	const SyntaxSymbol* parent = symbol->get_parent();
+	if ((parent == nullptr) || is_namespace_scope(parent))
+	{
+		if (symbol->get_linking() == LINK_INSTANCE)
+			symbol->set_linking(LINK_STATIC);
+	}
+	else if (parent->is_type())
+	{
+		StructSymbol* ownerType = gmt::as<StructSymbol>(parent);
+		if (symbol->get_linking() == LINK_INSTANCE && ownerType->get_linking() == LINK_STATIC)
+			get_diagnostics().report_error(node->get_location(), L"Cannot declare a non static Method in static Type");
+	}
+	else if (parent->is_member())
+	{
+		get_diagnostics().report_error(node->get_location(), L"Methods cannot be declared inside of members");
+	}
+	else
+	{
+		get_diagnostics().report_error(node->get_location(), L"Methods cannot be declared inside of UNKNOWN");
+	}
+
+	if ((node->get_body() == nullptr))
+	{
+		bool parentIsInterface = parent != nullptr;
+		parentIsInterface = parentIsInterface && parent->get_kind() == SyntaxKind::InterfaceDeclaration;
+
+		if (!parentIsInterface)
+			get_diagnostics().report_error(node->get_location(), L"Method should have a Body, as it's not marked as 'abstract'");
+	}
+	else
+	{
+		bool parentIsInterface = parent != nullptr;
+		parentIsInterface = parentIsInterface && parent->get_kind() == SyntaxKind::InterfaceDeclaration;
+
+		if (parentIsInterface)
+			get_diagnostics().report_error(node->get_location(), L"Method should not have a Body, as it's declared inside interface");
+	}
+
+	if (symbol->get_name() == L"drop")
+	{
+		// the finalizer the collector and an owned slot run: it takes the instance, so it is an
+		// instance member. Whether the type may carry one is a layout question, settled by the
+		// layout pass, which rejects it where the payload is a C value
+		if (symbol->get_linking() != LINK_INSTANCE)
+			get_diagnostics().report_error(node->get_location(), L"'drop' is an instance member");
+
+	}
+
+	if (!(node->get_return_type() == nullptr))
+		node->get_return_type()->accept(*this);
+
+	if (!(node->get_parameters_list() == nullptr))
+		node->get_parameters_list()->accept(*this);
+
+	if (!(node->get_body() == nullptr))
+		node->get_body()->accept(*this);
+
+	pop_scope();
 }
 
-void DeclarationCollector::VisitVariableStatement(VariableStatementSyntax* node)
+void DeclarationCollector::visit_operator_declaration(const OperatorDeclarationSyntax* node)
 {
-    VariableSymbol* symbol = LookupSymbol<VariableSymbol>(node).value_or(nullptr);
-    if (symbol == nullptr)
-    {
-        std::wstring varName = node->IdentifierToken.Word;
-        symbol = Factory.Variable(node);
-        Declare(symbol);
+	if (node == nullptr)
+		return;
 
-        MethodSymbol* hostMethod = FindHostMethodSymbol().value_or(nullptr);
-        symbol->SlotIndex = hostMethod->GetEvalStackArgumentsCount() + hostMethod->AddVariableCount();
+	OperatorSymbol* symbol = lookup_symbol<OperatorSymbol>(node);
+	if (symbol == nullptr)
+	{
+		symbol = m_factory.create_operator(node, get_declaration_parent());
+		declare(symbol);
 
-        symbol->Parent = OwnerSymbol().value_or(nullptr);
-        if (symbol->Parent != nullptr)
-        {
-            symbol->FullName = symbol->Parent->FullName + L"." + symbol->Name;
-            symbol->Parent->OnSymbolDeclared(symbol);
-        }
-    }
+		if (symbol->get_accesibility() != ACS_PUBLIC)
+			get_diagnostics().report_error(node->get_location(), L"Operator overloads must be declared public");
 
-    PushScope(symbol);
+		if (node->get_operator_token().get_type() != TokenType::Delimeter && symbol->get_linking() != LINK_STATIC)
+			get_diagnostics().report_error(node->get_location(), L"Operator overloads must be declared static");
+	}
 
-    if (symbol->AnalysisState == SymbolAnalysisState::JustCreated)
-    {
-        if (node->Expression != nullptr)
-            VisitExpression(node->Expression.get());
+	push_scope(symbol);
 
-        symbol->AdvanceAnalysisState(SymbolAnalysisState::Collected);
-    }
+	StructSymbol* ownerType = nullptr;
+	if (!(symbol->get_parent() == nullptr) && symbol->get_parent()->is_type())
+		ownerType = gmt::as<StructSymbol>(symbol->get_parent());
 
-    PopScope();
+	if (!(node->get_parameters_list() == nullptr))
+	{
+		const auto parameters = node->get_parameters_list()->get_parameters();
+		for (ParameterSyntax* const& parameter : parameters)
+			declare(m_factory.create_parameter(parameter, symbol));
+	}
+
+	const SyntaxSymbol* parent = symbol->get_parent();
+	if (parent == nullptr)
+	{
+		get_diagnostics().report_error(node->get_location(), L"Cannot resolve Operators' owner Type");
+	}
+	else
+	{
+		if (!parent->is_type())
+		{
+			get_diagnostics().report_error(node->get_location(), L"Operators cannot be declared outside of Structures");
+		}
+		else
+		{
+			if (is_interface_scope(parent))
+			{
+				get_diagnostics().report_error(node->get_location(), L"Operators cannot be declared inside an interface");
+			}
+			else if (ownerType->get_linking() == LINK_STATIC && node->get_operator_token().get_type() != TokenType::Delimeter)
+			{
+				get_diagnostics().report_error(node->get_location(), L"Cannot declare an operator overload in a static Type");
+			}
+		}
+
+		if (!is_interface_scope(parent) && (node->get_body() == nullptr))
+			get_diagnostics().report_error(node->get_location(), L"Operator overload should have a Body");
+	}
+
+	if (!(node->get_return_type() == nullptr))
+		node->get_return_type()->accept(*this);
+
+	if (!(node->get_parameters_list() == nullptr))
+		node->get_parameters_list()->accept(*this);
+
+	if (ownerType != nullptr && node->get_operator_token().get_type() == TokenType::Delimeter)
+	{
+		std::size_t dotCount = 0;
+		for (OperatorSymbol* const& op : ownerType->operators)
+		{
+			if (op->get_operator_token() == TokenType::Delimeter)
+				++dotCount;
+		}
+
+		if (dotCount > 1)
+			get_diagnostics().report_error(node->get_location(), L"Type can only declare one access operator ('.') overload");
+
+		if (symbol->get_return_type() == get_symbol_table().get_void_primitive())
+			get_diagnostics().report_error(node->get_location(), L"Access operator ('.') cannot return 'void'");
+
+		for (FieldSymbol* const& field : ownerType->fields)
+		{
+			if (field->get_accesibility() == ACS_PUBLIC)
+			{
+				get_diagnostics().report_error(node->get_location(), L"Type declaring access operator ('.') cannot have public fields");
+				break;
+			}
+		}
+
+		if ((node->get_parameters_list() == nullptr) || node->get_parameters_list()->get_parameters().size() != 1)
+			get_diagnostics().report_error(node->get_location(), L"Access operator ('.') must take exactly one parameter");
+	}
+
+	if (!(node->get_body() == nullptr))
+		node->get_body()->accept(*this);
+
+	pop_scope();
 }
 
-void DeclarationCollector::VisitDeferStatement(DeferStatementSyntax* node)
+void DeclarationCollector::visit_constructor_declaration(const ConstructorDeclarationSyntax* node)
 {
-    if (node->Statement != nullptr)
-        VisitStatement(node->Statement.get());
+	if (node == nullptr)
+		return;
+
+	ConstructorSymbol* symbol = lookup_symbol<ConstructorSymbol>(node);
+	if (symbol == nullptr)
+	{
+		symbol = m_factory.create_constructor(node, get_declaration_parent());
+		declare(symbol);
+	}
+
+	push_scope(symbol);
+
+	if (!(node->get_parameters_list() == nullptr))
+	{
+		const auto parameters = node->get_parameters_list()->get_parameters();
+		for (ParameterSyntax* const& parameter : parameters)
+			declare(m_factory.create_parameter(parameter, symbol));
+	}
+
+	const SyntaxSymbol* parent = symbol->get_parent();
+	if (parent == nullptr)
+	{
+		get_diagnostics().report_error(node->get_location(), L"Cannot resolve Constructors' owner Type");
+	}
+	else
+	{
+		if (!parent->is_type())
+		{
+			get_diagnostics().report_error(node->get_location(), L"Constructors cannot be declared outside of Structures");
+		}
+		else
+		{
+			if (symbol->get_linking() == LINK_STATIC)
+				get_diagnostics().report_error(node->get_location(), L"Type Constructors' cannot be static");
+
+			if (is_interface_scope(parent))
+				get_diagnostics().report_error(node->get_location(), L"Constructors cannot be declared inside an interface");
+			else if ((node->get_body() == nullptr))
+				get_diagnostics().report_error(node->get_location(), L"Constructor should have a Body, as it's not marked as 'extern' or 'abstract'");
+		}
+	}
+
+	if (!(node->get_parameters_list() == nullptr))
+		node->get_parameters_list()->accept(*this);
+
+	if (!(node->get_body() == nullptr))
+		node->get_body()->accept(*this);
+
+	pop_scope();
 }
 
-void DeclarationCollector::VisitForEachStatement(ForEachStatementSyntax* node)
+void DeclarationCollector::visit_property_declaration(const PropertyDeclarationSyntax* node)
 {
-    VariableSymbol* symbol = LookupSymbol<VariableSymbol>(node).value_or(nullptr);
-    if (symbol == nullptr)
-    {
-		symbol = Factory.Variable(node);
-        Declare(symbol);
+	if (node == nullptr)
+		return;
 
-        MethodSymbol* hostMethod = FindHostMethodSymbol().value_or(nullptr);
-        symbol->SlotIndex = hostMethod->GetEvalStackArgumentsCount() + hostMethod->AddVariableCount();
+	PropertySymbol* symbol = lookup_symbol<PropertySymbol>(node);
+	if (symbol == nullptr)
+	{
+		symbol = m_factory.create_property(node, get_declaration_parent());
+		declare(symbol);
 
-        symbol->Parent = OwnerSymbol().value_or(nullptr);
-        if (symbol->Parent != nullptr)
-        {
-            symbol->FullName = symbol->Parent->FullName + L"." + symbol->Name;
-            symbol->Parent->OnSymbolDeclared(symbol);
-        }
-    }
+		bool isInterfaceProperty = is_interface_scope(symbol->get_parent());
 
-    PushScope(symbol);
+		bool hasAutoAccessor = false;
+		if (!(node->get_getter() == nullptr) && (node->get_getter()->get_body() == nullptr))
+			hasAutoAccessor = true;
 
-    if (symbol->AnalysisState == SymbolAnalysisState::JustCreated)
-    {
-        if (node->RangeExpression != nullptr)
-            VisitExpression(node->RangeExpression.get());
+		if (!(node->get_setter() == nullptr) && (node->get_setter()->get_body() == nullptr))
+			hasAutoAccessor = true;
 
-        if (node->StatementsBlock != nullptr)
-            VisitStatementsBlock(node->StatementsBlock.get());
+		bool isAutoProperty = !isInterfaceProperty && hasAutoAccessor;
 
-        symbol->AdvanceAnalysisState(SymbolAnalysisState::Collected);
-    }
+		if (isAutoProperty)
+		{
+			SyntaxSymbol* owner = const_cast<SyntaxSymbol*>(symbol->get_parent());
+			declare(m_factory.create_backing_field(symbol, owner));
+		}
 
-    PopScope();
+		if (isInterfaceProperty && (node->get_expression() != nullptr))
+			get_diagnostics().report_error(node->get_location(), L"Property should not have an initializer, as it's declared inside interface");
+
+		const SyntaxSymbol* parent = symbol->get_parent();
+		if ((parent == nullptr) || !parent->is_type())
+		{
+			get_diagnostics().report_error(node->get_location(), L"Properties cannot be declared outside of Structures");
+		}
+		else
+		{
+			StructSymbol* ownerType = gmt::as<StructSymbol>(parent);
+			if (symbol->get_linking() == LINK_INSTANCE && ownerType->get_linking() == LINK_STATIC)
+				get_diagnostics().report_error(node->get_location(), L"Cannot declare a non static Property in static Type");
+		}
+	}
+
+	push_scope(symbol);
+
+	if (!(node->get_getter() == nullptr))
+		node->get_getter()->accept(*this);
+
+	if (!(node->get_setter() == nullptr))
+		node->get_setter()->accept(*this);
+
+	if (!(node->get_expression() == nullptr))
+		node->get_expression()->accept(*this);
+
+	pop_scope();
 }
 
-void DeclarationCollector::VisitForInStatement(ForInStatementSyntax* node)
+void DeclarationCollector::visit_indexator_declaration(const IndexatorDeclarationSyntax* node)
 {
-    VariableSymbol* symbol = LookupSymbol<VariableSymbol>(node).value_or(nullptr);
-    if (symbol == nullptr)
-    {
-		symbol = Factory.Variable(node);
-        Declare(symbol);
+	if (node == nullptr)
+		return;
 
-        MethodSymbol* hostMethod = FindHostMethodSymbol().value_or(nullptr);
-        symbol->SlotIndex = hostMethod->GetEvalStackArgumentsCount() + hostMethod->AddVariableCount();
+	IndexatorSymbol* symbol = lookup_symbol<IndexatorSymbol>(node);
+	if (symbol == nullptr)
+	{
+		symbol = m_factory.create_indexator(node, get_declaration_parent());
+		declare(symbol);
+	}
 
-        symbol->Parent = OwnerSymbol().value_or(nullptr);
-        if (symbol->Parent != nullptr)
-        {
-            symbol->FullName = symbol->Parent->FullName + L"." + symbol->Name;
-            symbol->Parent->OnSymbolDeclared(symbol);
-        }
-    }
+	push_scope(symbol);
 
-    PushScope(symbol);
+	if (!(node->get_parameters_list() == nullptr))
+	{
+		const auto parameters = node->get_parameters_list()->get_parameters();
+		for (ParameterSyntax* const& parameter : parameters)
+			declare(m_factory.create_parameter(parameter, symbol));
+	}
 
-    if (symbol->AnalysisState == SymbolAnalysisState::JustCreated)
-    {
-        if (node->RangeExpression != nullptr)
-            VisitExpression(node->RangeExpression.get());
+	const SyntaxSymbol* parent = symbol->get_parent();
+	if (parent == nullptr)
+	{
+		get_diagnostics().report_error(node->get_location(), L"Cannot resolve Indexators' owner Type");
+	}
+	else if (!parent->is_type())
+	{
+		get_diagnostics().report_error(node->get_location(), L"Indexators cannot be declared outside of Structures");
+	}
+	else
+	{
+		StructSymbol* ownerType = gmt::as<StructSymbol>(parent);
+		if (symbol->get_linking() == LINK_INSTANCE && ownerType->get_linking() == LINK_STATIC)
+			get_diagnostics().report_error(node->get_location(), L"Cannot declare a non static Indexator in static Type");
+	}
 
-        if (node->StatementsBlock != nullptr)
-            VisitStatementsBlock(node->StatementsBlock.get());
+	if (!(node->get_parameters_list() == nullptr))
+		node->get_parameters_list()->accept(*this);
 
-        symbol->AdvanceAnalysisState(SymbolAnalysisState::Collected);
-    }
+	if (!(node->get_getter() == nullptr))
+		node->get_getter()->accept(*this);
 
-    PopScope();
+	if (!(node->get_setter() == nullptr))
+		node->get_setter()->accept(*this);
+
+	if ((node->get_getter() == nullptr) && (node->get_setter() == nullptr))
+		get_diagnostics().report_error(node->get_location(), L"Indexator should have at least one accessor");
+
+	pop_scope();
 }
 
-void DeclarationCollector::VisitTryStatement(TryStatementSyntax* node)
+void DeclarationCollector::visit_accessor_declaration(const AccessorDeclarationSyntax* node)
 {
-    if (node->TryBlock != nullptr)
-        VisitStatementsBlock(node->TryBlock.get());
+	if (node == nullptr)
+		return;
 
-    for (const auto& clause : node->CatchClauses)
-    {
-        if (clause->IdentifierToken.Type == TokenType::Unknown)
-            continue;
+	const SyntaxNode* parentNode = node->get_parent();
+	if (parentNode->get_kind() != SyntaxKind::PropertyDeclaration && parentNode->get_kind() != SyntaxKind::IndexatorDeclaration)
+	{
+		get_diagnostics().report_error(node->get_location(), L"Accessors cannot be declared outside of Properties or Indexers");
+		return;
+	}
 
-        VariableSymbol* symbol = LookupSymbol<VariableSymbol>(clause.get()).value_or(nullptr);
-        if (symbol == nullptr)
-        {
-            symbol = Factory.Variable(clause->IdentifierToken.Word, SymbolTable::Primitives::Any);
-            Declare(symbol);
+	PropertySymbol* propertySymbol = nullptr;
+	if (parentNode->get_kind() == SyntaxKind::PropertyDeclaration)
+	{
+		propertySymbol = lookup_symbol<PropertySymbol>(parentNode);
+	}
+	else
+	{
+		IndexatorSymbol* indexator = lookup_symbol<IndexatorSymbol>(parentNode);
+		if (indexator != nullptr)
+			propertySymbol = indexator;
+	}
 
-            MethodSymbol* hostMethod = FindHostMethodSymbol().value_or(nullptr);
-            symbol->SlotIndex = hostMethod->GetEvalStackArgumentsCount() + hostMethod->AddVariableCount();
-        }
+	if (propertySymbol == nullptr)
+		return;
 
-        clause->Symbol = symbol;
-        PushScope(symbol);
+	if (is_interface_scope(propertySymbol->get_parent()) && (node->get_body() != nullptr))
+		get_diagnostics().report_error(node->get_location(), L"Accessor should not have a Body, as it's declared inside interface");
 
-        if (symbol->AnalysisState == SymbolAnalysisState::JustCreated)
-        {
-            if (clause->Body != nullptr)
-                VisitStatementsBlock(clause->Body.get());
+	AccessorSymbol* symbol = lookup_symbol<AccessorSymbol>(node);
+	if (symbol == nullptr)
+	{
+		symbol = m_factory.create_accessor(node, propertySymbol);
+		declare(symbol);
 
-            symbol->AdvanceAnalysisState(SymbolAnalysisState::Collected);
-        }
+		if ((symbol->get_parent() == nullptr))
+			get_diagnostics().report_error(node->get_location(), L"Cannot resolve Accessors' owner Type");
+	}
 
-        PopScope();
-    }
+	if (node->get_body() != nullptr)
+	{
+		push_scope(symbol);
+		node->get_body()->accept(*this);
+		pop_scope();
+	}
 }
 
-void DeclarationCollector::VisitLambdaExpression(LambdaExpressionSyntax* node)
+void DeclarationCollector::visit_variable_statement(const VariableStatementSyntax* node)
 {
-    if (node == nullptr)
-        return;
+	if (node == nullptr)
+		return;
 
-    // Creating anonymous method symbol
-    MethodSymbol* anonymousMethod = Factory.CreateAnonymousMethod(L"Lambda", SymbolTable::Primitives::Any);
-    anonymousMethod->IsAsync = node->AsyncModifierToken.Type != TokenType::Unknown;
+	VariableSymbol* symbol = lookup_symbol<VariableSymbol>(node);
+	if (symbol == nullptr)
+	{
+		symbol = m_factory.create_variable(node, get_owner_symbol());
+		declare(symbol);
+	}
 
-    PushScope(anonymousMethod);
+	push_scope(symbol);
 
-    if (node->ParametersList != nullptr)
-    {
-        std::uint16_t baseIndex = 0;
-        for (const auto& parameter : node->ParametersList->Parameters)
-        {
-            ParameterSymbol* paramSymbol = Factory.Parameter(parameter->Identifier.Word, SymbolTable::Primitives::Any);
-            paramSymbol->SlotIndex = baseIndex++;
-            Declare(paramSymbol);
-        }
-    }
+	if (!(node->get_expression() == nullptr))
+		node->get_expression()->accept(*this);
 
-    // Create delegate after parameters have been declared on the anonymous method
-    DelegateTypeSymbol* delegate = Factory.Delegate(anonymousMethod);
-    node->Symbol = delegate;
-
-    // Body is bound by ExpressionBinder; visiting it here can corrupt the
-    // parameter scope for lambdas passed directly as method arguments.
-
-    PopScope();
+	pop_scope();
 }
 
-void DeclarationCollector::VisitMemberAccessExpression(MemberAccessExpressionSyntax* node)
+void DeclarationCollector::visit_for_in_statement(const ForInStatementSyntax* node)
 {
-    if (node == nullptr)
-        return;
+	if (node == nullptr)
+		return;
 
-    // Base visitor does not walk into PreviousExpression, but lambdas nested
-    // inside chained member accesses must still be collected.
-    if (node->PreviousExpression != nullptr)
-        VisitExpression(node->PreviousExpression.get());
+	VariableSymbol* symbol = lookup_symbol<VariableSymbol>(node);
+	if (symbol == nullptr)
+		symbol = m_factory.create_variable(node, get_owner_symbol());
+
+	// the loop variable is scoped to the loop itself, so sibling loops may
+	// reuse the same identifier
+	push_scope(symbol);
+	declare(symbol);
+
+	if (!(node->get_range_expression() == nullptr))
+		node->get_range_expression()->accept(*this);
+
+	if (!(node->get_block() == nullptr))
+		node->get_block()->accept(*this);
+
+	pop_scope();
 }
 
-void DeclarationCollector::VisitInvocationExpression(InvokationExpressionSyntax* node)
+void DeclarationCollector::visit_try_statement(const TryStatementSyntax* node)
 {
-    if (node == nullptr)
-        return;
+	if (node == nullptr)
+		return;
 
-    // Walk the receiver chain so lambdas in arguments of chained calls are collected.
-    if (node->PreviousExpression != nullptr)
-        VisitExpression(node->PreviousExpression.get());
+	if (!(node->get_try_block() == nullptr))
+		node->get_try_block()->accept(*this);
 
-    SyntaxVisitor::VisitInvocationExpression(node);
+	for (CatchClauseSyntax* const& clause : node->get_catch_clauses())
+	{
+		if (clause->get_identifier().get_type() == TokenType::Unknown)
+		{
+			if (!(clause->get_body() == nullptr))
+				clause->get_body()->accept(*this);
+
+			continue;
+		}
+
+		VariableSymbol* symbol = lookup_symbol<VariableSymbol>(clause);
+		if (symbol == nullptr)
+		{
+			symbol = m_factory.create_variable(clause->get_identifier().get_lexeme(), get_owner_symbol());
+			declare(symbol);
+			get_symbol_table().bind_symbol<VariableSymbol>(clause, symbol);
+		}
+
+		push_scope(symbol);
+
+		if (!(clause->get_body() == nullptr))
+			clause->get_body()->accept(*this);
+
+		pop_scope();
+	}
 }
 
-void DeclarationCollector::ApplyMethodAttributes(MethodSymbol* symbol, const std::vector<std::unique_ptr<AttributeSyntax>>& attributes)
+void DeclarationCollector::visit_lambda_expression(const LambdaExpressionSyntax* node)
 {
-    for (const auto& attr : attributes)
-    {
-        /*
-        if (attr->NameToken.Word == L"link")
-        {
-            if (attr->Arguments.size() == 1)
-            {
-                symbol->LinkSymbol = attr->Arguments[0].Word;
-            }
-            else if (attr->Arguments.size() == 2)
-            {
-                symbol->LinkLibrary = attr->Arguments[0].Word;
-                symbol->LinkSymbol = attr->Arguments[1].Word;
-            }
-        }
-        */
-    }
+	if (node == nullptr)
+		return;
+
+	SyntaxSymbol* owner = get_owner_symbol();
+
+	// the lambda becomes a synthetic capture box: its body is the box's single
+	// instance method and captured variables materialize as the box's fields
+	StructSymbol* captureBox = get_symbol_table().emplace<StructSymbol>(L"CaptureBox", SyntaxKind::StructDeclaration, owner);
+	captureBox->set_accesibility(ACS_PRIVATE);
+
+	MethodSymbol* anonymousMethod = m_factory.create_method(L"Invoke", captureBox, nullptr, LINK_INSTANCE);
+	captureBox->on_symbol_declared(anonymousMethod);
+
+	push_scope(anonymousMethod);
+
+	if (!(node->get_parameters() == nullptr))
+	{
+		const auto parameters = node->get_parameters()->get_parameters();
+		for (ParameterSyntax* const& parameter : parameters)
+			declare(m_factory.create_parameter(parameter, anonymousMethod));
+	}
+
+	DelegateTypeSymbol* delegateType = m_factory.create_delegate(anonymousMethod, owner);
+	get_symbol_table().bind_symbol<DelegateTypeSymbol>(node, delegateType);
+
+	// the delegate signature mirrors the anonymous method; the method itself
+	// is bound to the parameters list node, so the expression binder can
+	// recover it when binding the body
+	if (!(node->get_parameters() == nullptr))
+		get_symbol_table().bind_symbol<MethodSymbol>(node->get_parameters(), anonymousMethod);
+
+	if (!(node->get_body() == nullptr))
+		node->get_body()->accept(*this);
+
+	pop_scope();
+}
+
+void DeclarationCollector::visit_statements_block(const StatementsBlockSyntax* node)
+{
+	if (node == nullptr)
+		return;
+
+	// statement blocks introduce an anonymous scope
+	// so locals shadow outer bindings instead of colliding with them
+	push_scope(nullptr);
+
+	for (StatementSyntax* const& statement : node->get_statements())
+		statement->accept(*this);
+
+	pop_scope();
 }

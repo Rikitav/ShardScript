@@ -1,26 +1,34 @@
 #include <shard/semantic/symbols/IndexatorSymbol.hpp>
-#include <shard/semantic/symbols/TypeParameterSymbol.hpp>
+
+#include <gmt/Containers.hpp>
+#include <gmt/Interner.hpp>
+
+#include <shard/semantic/symbols/AccessorSymbol.hpp>
+#include <shard/semantic/symbols/ParameterSymbol.hpp>
 
 using namespace shard;
 
-void IndexatorSymbol::OnSymbolDeclared(SyntaxSymbol* symbol)
+IndexatorSymbol::IndexatorSymbol(std::wstring_view name, SyntaxSymbol* parent)
+	: IndexatorSymbol(gmt::intern(name), parent) { }
+
+IndexatorSymbol::IndexatorSymbol(gmt::StringReference name, SyntaxSymbol* parent)
+	: PropertySymbol(name, SyntaxKind::IndexatorDeclaration, parent) { }
+
+const gmt::vector<ParameterSymbol*>& IndexatorSymbol::get_parameters() const
 {
-	PropertySymbol::OnSymbolDeclared(symbol);
+	return m_parameters;
+}
 
-	switch (symbol->Kind)
-	{
-		case SyntaxKind::Parameter:
-		{
-			ParameterSymbol* param = static_cast<ParameterSymbol*>(symbol);
-			param->Parent = this;
-			Parameters.push_back(param);
-			break;
-		}
-	}
+void IndexatorSymbol::on_symbol_declared(SyntaxSymbol* symbol)
+{
+	if (symbol->get_kind() == SyntaxKind::Parameter)
+		m_parameters.push_back(static_cast<ParameterSymbol*>(symbol));
 
-	if (Getter != nullptr)
-		Getter->OnSymbolDeclared(symbol);
+	AccessorSymbol* getter = get_getter();
+	if (getter != nullptr)
+		getter->on_symbol_declared(symbol);
 
-	if (Setter != nullptr)
-		Setter->OnSymbolDeclared(symbol);
+	AccessorSymbol* setter = get_setter();
+	if (setter != nullptr)
+		setter->on_symbol_declared(symbol);
 }

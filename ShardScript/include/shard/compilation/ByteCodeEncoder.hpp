@@ -1,12 +1,18 @@
 #pragma once
-#include <shard/ShardScriptAPI.hpp>
+#include <shard/Definitions.hpp>
 
-#include <shard/semantic/symbols/TypeSymbol.hpp>
+#include <shard/semantic/SymbolTable.hpp>
+#include <shard/semantic/symbols/StructSymbol.hpp>
 #include <shard/semantic/symbols/FieldSymbol.hpp>
 #include <shard/semantic/symbols/MethodSymbol.hpp>
 #include <shard/semantic/symbols/ArrayTypeSymbol.hpp>
-#include <shard/semantic/symbols/ConstructorSymbol.hpp>
 #include <shard/semantic/symbols/DelegateTypeSymbol.hpp>
+
+#include <shard/compilation/VirtualProgramImage.hpp>
+#include <shard/compilation/OperationCode.hpp>
+
+#include <gmt/Containers.hpp>
+#include <gmt/Ref.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -14,99 +20,122 @@
 
 namespace shard
 {
+
 	class SHARD_API ByteCodeEncoder
 	{
+		VirtualProgramImage& m_image;
+
 	public:
-		inline ByteCodeEncoder() { }
+		explicit ByteCodeEncoder(VirtualProgramImage& image);
 
-		static void AppendData(std::vector<std::byte>& code, const void* data, std::size_t size);
-		static void PasteData(std::vector<std::byte>& code, std::size_t at, const void* data, std::size_t size);
+		static void append_data(gmt::vector<std::byte>& code, const void* data, std::size_t size);
+		static void paste_data(gmt::vector<std::byte>& code, std::size_t at, const void* data, std::size_t size);
 
-		void EmitNop(std::vector<std::byte>& code);
-		void EmitHalt(std::vector<std::byte>& code);
+		void emit_nop();
+		void emit_halt();
 
-		void EmitPop(std::vector<std::byte>& code);
-		
-		void EmitLoadConstNull(std::vector<std::byte>& code);
-		void EmitLoadConstBool(std::vector<std::byte>& code, bool value);
-		void EmitLoadConstInt8(std::vector<std::byte>& code, std::int8_t value);
-		void EmitLoadConstInt64(std::vector<std::byte>& code, std::int64_t value);
-		void EmitLoadConstNativeInt(std::vector<std::byte>& code, std::intptr_t value);
-		void EmitLoadConstDouble64(std::vector<std::byte>& code, double value);
-		void EmitLoadConstChar16(std::vector<std::byte>& code, wchar_t value);
-		void EmitLoadConstString(std::vector<std::byte>& code, std::vector<std::byte>& data, const wchar_t* value);
-		void EmitDefaultValue(std::vector<std::byte>& code, TypeSymbol* elementType);
-		void EmitDuplicate(std::vector<std::byte>& code);
+		void emit_pop();
 
-		void EmitLoadLocal(std::vector<std::byte>& code, std::uint16_t index);
-		void EmitStoreLocal(std::vector<std::byte>& code, std::uint16_t index);
-		void EmitLoadArg(std::vector<std::byte>& code, std::uint16_t index);
-		void EmitStoreArg(std::vector<std::byte>& code, std::uint16_t index);
+		void emit_load_const_null();
+		void emit_load_const_bool(bool value);
+		void emit_load_const_int8(std::int8_t value);
+		void emit_load_const_int64(std::int64_t value);
+		void emit_load_const_native_int(std::intptr_t value);
+		void emit_load_const_float64(double value);
+		void emit_load_const_char16(wchar_t value);
+		void emit_load_const_string(const wchar_t* value);
+		void emit_default_value(StructSymbol* elementType, SymbolTable& table);
+		void emit_duplicate();
 
-		void EmitJump(std::vector<std::byte>& code, std::size_t jump);
-		void EmitJumpTrue(std::vector<std::byte>& code, std::size_t jump);
-		void EmitJumpFalse(std::vector<std::byte>& code, std::size_t jump);
-		void EmitBranchNull(std::vector<std::byte>& code, std::size_t jump);
-		void EmitJumpTable(std::vector<std::byte>& code, const std::vector<std::size_t>& targets);
+		void emit_load_local(std::uint16_t index);
+		void emit_store_local(std::uint16_t index);
+		void emit_load_arg(std::uint16_t index);
+		void emit_store_arg(std::uint16_t index);
+		void emit_load_slot_addr(std::uint16_t slot);
 
-		void EmitReturn(std::vector<std::byte>& code);
-		void EmitThrow(std::vector<std::byte>& code);
-		void EmitEnterTry(std::vector<std::byte>& code, std::size_t handlerOffset);
-		void EmitLeaveTry(std::vector<std::byte>& code);
-		void EmitRethrow(std::vector<std::byte>& code);
-		void EmitEndCatch(std::vector<std::byte>& code);
-		void EmitLoadCurrentException(std::vector<std::byte>& code);
-		void EmitStoreCurrentException(std::vector<std::byte>& code);
+		void emit_jump(std::size_t jump);
+		void emit_jump_true(std::size_t jump);
+		void emit_jump_false(std::size_t jump);
+		void emit_branch_null(std::size_t jump);
+		void emit_jump_table(const gmt::vector<std::size_t>& targets);
 
-		void EmitDefer(std::vector<std::byte>& code, std::size_t target);
-		void EmitDeferBreak(std::vector<std::byte>& code);
-		void EmitDeferDrain(std::vector<std::byte>& code, std::size_t count);
+		void emit_return();
+		void emit_throw();
+		void emit_enter_try(std::size_t handlerOffset);
+		void emit_leave_try();
+		void emit_rethrow();
+		void emit_end_catch();
+		void emit_load_current_exception();
+		void emit_store_current_exception();
 
-		void EmitMathAdd(std::vector<std::byte>& code);
-		void EmitMathSub(std::vector<std::byte>& code);
-		void EmitMathMult(std::vector<std::byte>& code);
-		void EmitMathDiv(std::vector<std::byte>& code);
-		void EmitMathMod(std::vector<std::byte>& code);
-		void EmitMathPow(std::vector<std::byte>& code);
-		void EmitMathNegative(std::vector<std::byte>& code);
-		void EmitMathShl(std::vector<std::byte>& code);
-		void EmitMathShr(std::vector<std::byte>& code);
+		void emit_defer(std::size_t target);
+		void emit_defer_break();
+		void emit_defer_drain(std::size_t count);
 
-		void EmitCompareEqual(std::vector<std::byte>& code);
-		void EmitCompareNotEqual(std::vector<std::byte>& code);
-		void EmitCompareGreater(std::vector<std::byte>& code);
-		void EmitCompareGreaterOrEqual(std::vector<std::byte>& code);
-		void EmitCompareLess(std::vector<std::byte>& code);
-		void EmitCompareLessOrEqual(std::vector<std::byte>& code);
+		void emit_math_add();
+		void emit_math_sub();
+		void emit_math_mult();
+		void emit_math_div();
+		void emit_math_mod();
+		void emit_math_pow();
+		void emit_math_negative();
+		void emit_math_shl();
+		void emit_math_shr();
+		void emit_math_or();
+		void emit_math_and();
 
-		void EmitLogicalNot(std::vector<std::byte>& code);
-		void EmitLogicalOr(std::vector<std::byte>& code);
-		void EmitLogicalAnd(std::vector<std::byte>& code);
+		void emit_compare_equal();
+		void emit_compare_not_equal();
+		void emit_compare_greater();
+		void emit_compare_greater_or_equal();
+		void emit_compare_less();
+		void emit_compare_less_or_equal();
 
-		void EmitNewObject(std::vector<std::byte>& code, TypeSymbol* type, ConstructorSymbol* ctor);
-		void EmitNewDelegate(std::vector<std::byte>& code, DelegateTypeSymbol* type);
-		void EmitLoadField(std::vector<std::byte>& code, std::uint32_t slot);
-		void EmitStoreField(std::vector<std::byte>& code, std::uint32_t slot);
+		void emit_logical_not();
+		void emit_logical_or();
+		void emit_logical_and();
 
-		void EmitNewArray(std::vector<std::byte>& code, ArrayTypeSymbol* type);
-		void EmitNewArrayDynamic(std::vector<std::byte>& code, ArrayTypeSymbol* type);
-		void EmitCreateRange(std::vector<std::byte>& code, ArrayTypeSymbol* type);
-		void EmitLoadArrayElement(std::vector<std::byte>& code);
-		void EmitStoreArrayElement(std::vector<std::byte>& code);
-		void EmitArrayLength(std::vector<std::byte>& code);
+		void emit_alloc_heap(StructSymbol* type);
+		void emit_new_delegate(DelegateTypeSymbol* type, MethodSymbol* method);
+		void emit_load_field(std::uint32_t slot);
 
-		void EmitLoadStaticField(std::vector<std::byte>& code, FieldSymbol* type);
-		void EmitStoreStaticField(std::vector<std::byte>& code, FieldSymbol* type);
-		void EmitLoadEnumField(std::vector<std::byte>& code, FieldSymbol* type);
+		// which specialized store the emitter proved for a field write; Generic
+		// keeps the runtime classification of the value and the field kind
+		enum class FieldStoreKind : std::uint8_t
+		{
+			Generic,
+			Scalar,
+			InitializeReference,
+			ClearReference,
+			Reference
+		};
 
-		void EmitLoadTypeArgument(std::vector<std::byte>& code, std::uint16_t index, TypeSymbol* type);
-		void EmitCallMethodSymbol(std::vector<std::byte>& code, MethodSymbol* method);
-		void EmitCallDelegate(std::vector<std::byte>& code, DelegateTypeSymbol* type);
-		void EmitCallInterface(std::vector<std::byte>& code, MethodSymbol* interfaceMethod);
-		void EmitIsInstance(std::vector<std::byte>& code, TypeSymbol* type);
-		void EmitCastAs(std::vector<std::byte>& code, TypeSymbol* type);
-		void EmitCast(std::vector<std::byte>& code, TypeSymbol* type);
-		void EmitCastPrimitive(std::vector<std::byte>& code, TypeSymbol* type);
-		//void EmitCallFunction(std::vector<std::byte>& code, MethodSymbolDelegate* func);
+		void emit_store_field(std::uint32_t slot, FieldStoreKind kind = FieldStoreKind::Generic);
+
+		void emit_new_array(ArrayTypeSymbol* type);
+		void emit_new_array_dynamic(ArrayTypeSymbol* type);
+		void emit_create_range(StructSymbol* type);
+		void emit_load_array_element();
+		void emit_store_array_element();
+		void emit_array_length();
+
+		void emit_load_static_field(FieldSymbol* field);
+		void emit_store_static_field(FieldSymbol* field);
+
+		void emit_is_not_null();
+		void emit_assert_nonnull();
+		void emit_load_enum_field(FieldSymbol* field);
+
+		void emit_load_type_argument(std::uint16_t index, StructSymbol* type);
+		void emit_call_method_symbol(MethodSymbol* method, std::uint32_t interfaceSlot, std::uint16_t returnSlot = ReturnSlotSentinel);
+		void emit_call_method_into(MethodSymbol* method, std::uint16_t slot);
+		void emit_call_delegate(DelegateTypeSymbol* type);
+		void emit_return_placed();
+		void emit_finalize();
+	void emit_await();
+		void emit_is_instance(StructSymbol* type);
+		void emit_cast_as(StructSymbol* type);
+		void emit_cast(StructSymbol* type);
+		void emit_cast_primitive(StructSymbol* type);
 	};
 }

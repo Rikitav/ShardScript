@@ -1,32 +1,30 @@
 #pragma once
-#include <shard/ShardScriptAPI.hpp>
+#include <shard/Definitions.hpp>
 
 #include <shard/parsing/SyntaxKind.hpp>
-#include <shard/semantic/SyntaxSymbol.hpp>
-#include <shard/parsing/SyntaxToken.hpp>
+#include <shard/parsing/TokenType.hpp>
 #include <shard/semantic/symbols/MethodSymbol.hpp>
 
-#include <string>
+#include <string_view>
 
 namespace shard
 {
-	class SHARD_API OperatorSymbol : public MethodSymbol
+	class SHARD_API OperatorSymbol final : public MethodSymbol
 	{
+		TokenType m_operatorToken;
+
 	public:
-		TokenType OperatorToken;
+		OperatorSymbol(std::wstring_view name, const TokenType operator_token, SyntaxSymbol* parent);
+		OperatorSymbol(gmt::StringReference name, const TokenType operator_token, SyntaxSymbol* parent);
+		virtual ~OperatorSymbol() = default;
 
-		inline OperatorSymbol(std::wstring name, TokenType opToken)
-			: MethodSymbol(name, SyntaxKind::OperatorDeclaration), OperatorToken(opToken) { }
+		OperatorSymbol(const OperatorSymbol& other) = delete;
+		OperatorSymbol& operator=(const OperatorSymbol& other) = delete;
 
-		inline OperatorSymbol(std::wstring name, TokenType opToken, MethodSymbolDelegate delegate)
-			: MethodSymbol(name, SyntaxKind::OperatorDeclaration), OperatorToken(opToken)
-		{
-			FunctionPointer = delegate;
-			HandleType = MethodHandleType::External;
-		}
+		OperatorSymbol(OperatorSymbol&& other) = delete;
+		OperatorSymbol& operator=(OperatorSymbol&& other) = delete;
 
-		inline OperatorSymbol(const OperatorSymbol& other) = delete;
-
-		inline virtual ~OperatorSymbol() = default;
+		TokenType get_operator_token() const;
+		void set_operator_token(const TokenType operator_token);
 	};
 }

@@ -1,33 +1,45 @@
 #pragma once
-#include <shard/ShardScriptAPI.hpp>
+#include <shard/Definitions.hpp>
 
 #include <shard/parsing/SyntaxKind.hpp>
 #include <shard/semantic/SyntaxSymbol.hpp>
-#include <shard/semantic/NamespaceTree.hpp>
 
-#include <string>
+#include <gmt/Arena.hpp>
+#include <gmt/Containers.hpp>
+#include <gmt/FlatMap.hpp>
+#include <gmt/Interner.hpp>
+
+#include <string_view>
 #include <vector>
 
 namespace shard
 {
-	class NamespaceNode;
-}
+	class SymbolTable;
 
-namespace shard
-{
 	class SHARD_API NamespaceSymbol : public SyntaxSymbol
 	{
+		gmt::FlatMap<gmt::StringReference, NamespaceSymbol*> m_children;
+
 	public:
-		std::vector<SyntaxSymbol*> Members;
-		shard::NamespaceNode* Node = nullptr;
+		gmt::vector<SyntaxSymbol*> members;
 
-		inline NamespaceSymbol(std::wstring name)
-			: SyntaxSymbol(name, SyntaxKind::NamespaceDeclaration) { }
+		NamespaceSymbol(std::wstring_view name, NamespaceSymbol* parent);
+		NamespaceSymbol(gmt::StringReference name, NamespaceSymbol* parent);
+		virtual ~NamespaceSymbol() = default;
 
-		inline NamespaceSymbol(const NamespaceSymbol& other) = delete;
+		NamespaceSymbol(const NamespaceSymbol& other) = delete;
+		NamespaceSymbol& operator=(const NamespaceSymbol& other) = delete;
 
-		inline virtual ~NamespaceSymbol() = default;
+		NamespaceSymbol(NamespaceSymbol&& other) = delete;
+		NamespaceSymbol& operator=(NamespaceSymbol&& other) = delete;
 
-		void OnSymbolDeclared(SyntaxSymbol* symbol) override;
+		void on_symbol_declared(SyntaxSymbol* symbol) override;
+
+		const gmt::FlatMap<gmt::StringReference, NamespaceSymbol*>& get_children() const;
+
+		NamespaceSymbol* lookup(std::wstring_view name) const;
+		NamespaceSymbol* lookup(gmt::StringReference name) const;
+		NamespaceSymbol* lookup_or_create(std::wstring_view name, SymbolTable& table);
+		NamespaceSymbol* lookup_or_create(gmt::StringReference, SymbolTable& table);
 	};
 }

@@ -1,35 +1,38 @@
 #pragma once
-#include <shard/ShardScriptAPI.hpp>
+#include <shard/Definitions.hpp>
 
 #include <shard/parsing/SyntaxKind.hpp>
-#include <shard/semantic/SyntaxSymbol.hpp>
+#include <shard/semantic/symbols/StructSymbol.hpp>
 
-#include <shard/semantic/symbols/TypeSymbol.hpp>
+#include <gmt/Arena.hpp>
+#include <gmt/Containers.hpp>
 
 #include <cstdint>
-#include <string>
+#include <string_view>
+#include <vector>
 
 namespace shard
 {
-	class TypeSymbol;
-}
-
-namespace shard
-{
-	class SHARD_API TypeParameterSymbol : public TypeSymbol
+	class SHARD_API TypeParameterSymbol final : public StructSymbol
 	{
+		gmt::vector<StructSymbol*> m_constraints;
+		std::uint16_t m_typeArgumentIndex = 0;
+
 	public:
-		std::vector<TypeSymbol*> Constraints;
+		TypeParameterSymbol(std::wstring_view name, SyntaxSymbol* parent);
+		TypeParameterSymbol(gmt::StringReference name, SyntaxSymbol* parent);
+		virtual ~TypeParameterSymbol() = default;
 
-		std::uint16_t TypeArgumentIndex = 0;
+		TypeParameterSymbol(const TypeParameterSymbol& other) = delete;
+		TypeParameterSymbol& operator=(const TypeParameterSymbol& other) = delete;
 
-		inline TypeParameterSymbol(std::wstring name) : TypeSymbol(name, SyntaxKind::TypeParameter)
-		{
-			Accesibility = SymbolAccesibility::Public;
-		}
+		TypeParameterSymbol(TypeParameterSymbol&& other) = delete;
+		TypeParameterSymbol& operator=(TypeParameterSymbol&& other) = delete;
 
-		inline TypeParameterSymbol(const TypeParameterSymbol& other) = delete;
+		const gmt::vector<StructSymbol*>& get_constraints() const;
+		void add_constraint(StructSymbol* constraint);
 
-		inline virtual ~TypeParameterSymbol() override = default;
+		std::uint16_t get_type_argument_index() const;
+		void set_type_argument_index(std::uint16_t index);
 	};
 }

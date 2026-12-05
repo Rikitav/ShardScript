@@ -1,106 +1,128 @@
 #pragma once
-#include <shard/ShardScriptAPI.hpp>
+#include <shard/Definitions.hpp>
 
 #include <shard/parsing/SyntaxVisitor.hpp>
-
-#include <shard/analysis/DiagnosticsContext.hpp>
-
-#include <shard/semantic/ScopeVisitor.hpp>
 #include <shard/semantic/SemanticModel.hpp>
+#include <shard/semantic/SemanticVisitor.hpp>
 #include <shard/semantic/SymbolFactory.hpp>
 
-#include <shard/semantic/symbols/EnumSymbol.hpp>
-#include <shard/semantic/symbols/InterfaceSymbol.hpp>
-#include <shard/semantic/symbols/TypeSymbol.hpp>
-#include <shard/semantic/symbols/TypeParameterSymbol.hpp>
-
+#include <shard/parsing/nodes/TranslationUnitSyntax.hpp>
 #include <shard/parsing/nodes/MemberDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/WhereClauseSyntax.hpp>
-#include <shard/parsing/nodes/CompilationUnitSyntax.hpp>
 #include <shard/parsing/nodes/TypeSyntax.hpp>
-#include <shard/parsing/nodes/ParametersListSyntax.hpp>
 
-#include <shard/parsing/nodes/Directives/UsingDirectiveSyntax.hpp>
+#include <shard/parsing/nodes/directives/UsingDirectiveSyntax.hpp>
 
-#include <shard/parsing/nodes/Expressions/ObjectExpressionSyntax.hpp>
-//#include <shard/parsing/nodes/Expressions/CollectionExpressionSyntax.hpp>
-//#include <shard/parsing/nodes/Expressions/LinkedExpressionSyntax.hpp>
+#include <shard/parsing/nodes/lists/ParametersListSyntax.hpp>
+#include <shard/parsing/nodes/lists/ArgumentsListSyntax.hpp>
+#include <shard/parsing/nodes/lists/WhereClausesListSyntax.hpp>
 
-#include <shard/parsing/nodes/Statements/VariableStatementSyntax.hpp>
-#include <shard/parsing/nodes/Statements/TryStatementSyntax.hpp>
+#include <shard/parsing/nodes/statements/ConditionalClauseSyntax.hpp>
+#include <shard/parsing/nodes/statements/DeferStatementSyntax.hpp>
+#include <shard/parsing/nodes/statements/ElseStatementSyntax.hpp>
+#include <shard/parsing/nodes/statements/ExpressionStatementSyntax.hpp>
+#include <shard/parsing/nodes/statements/IfStatementSyntax.hpp>
+#include <shard/parsing/nodes/statements/ReturnStatementSyntax.hpp>
+#include <shard/parsing/nodes/statements/ThrowStatementSyntax.hpp>
+#include <shard/parsing/nodes/statements/TryStatementSyntax.hpp>
+#include <shard/parsing/nodes/statements/UnlessStatementSyntax.hpp>
+#include <shard/parsing/nodes/statements/VariableStatementSyntax.hpp>
+#include <shard/parsing/nodes/expressions/LambdaExpressionSyntax.hpp>
+#include <shard/parsing/nodes/expressions/ObjectExpressionSyntax.hpp>
 
-#include <shard/parsing/nodes/MemberDeclarations/ClassDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/EnumDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/EnumFieldDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/FieldDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/MethodDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/OperatorDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/PropertyDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/NamespaceDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/StructDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/InterfaceDeclarationSyntax.hpp>
-#include <shard/parsing/nodes/MemberDeclarations/ConstructorDeclarationSyntax.hpp>
+#include <shard/parsing/nodes/loops/ForInStatementSyntax.hpp>
+#include <shard/parsing/nodes/loops/UntilStatementSyntax.hpp>
+#include <shard/parsing/nodes/loops/WhileStatementSyntax.hpp>
 
-#include <shard/parsing/nodes/Types/ArrayTypeSyntax.hpp>
-#include <shard/parsing/nodes/Types/GenericTypeSyntax.hpp>
-#include <shard/parsing/nodes/Types/IdentifierNameTypeSyntax.hpp>
-#include <shard/parsing/nodes/Types/QualifiedNameTypeSyntax.hpp>
-#include <shard/parsing/nodes/Types/NullableTypeSyntax.hpp>
-#include <shard/parsing/nodes/Types/PredefinedTypeSyntax.hpp>
+#include <shard/parsing/nodes/members/AccessorDeclarationSyntax.hpp>
+#include <shard/parsing/nodes/members/ConstructorDeclarationSyntax.hpp>
+#include <shard/parsing/nodes/members/DelegateDeclarationSyntax.hpp>
+#include <shard/parsing/nodes/members/EnumDeclarationSyntax.hpp>
+#include <shard/parsing/nodes/members/FieldDeclarationSyntax.hpp>
+#include <shard/parsing/nodes/members/FunctionDeclarationSyntax.hpp>
+#include <shard/parsing/nodes/members/IndexatorDeclarationSyntax.hpp>
+#include <shard/parsing/nodes/members/InterfaceDeclarationSyntax.hpp>
+#include <shard/parsing/nodes/members/OperatorDeclarationSyntax.hpp>
+#include <shard/parsing/nodes/members/PropertyDeclarationSyntax.hpp>
+#include <shard/parsing/nodes/members/StructDeclarationSyntax.hpp>
+
+#include <shard/parsing/nodes/types/ArrayTypeSyntax.hpp>
+#include <shard/parsing/nodes/types/GenericTypeSyntax.hpp>
+#include <shard/parsing/nodes/types/IdentifierNameTypeSyntax.hpp>
+#include <shard/parsing/nodes/types/NullableTypeSyntax.hpp>
+#include <shard/parsing/nodes/types/PredefinedTypeSyntax.hpp>
+#include <shard/parsing/nodes/types/QualifiedNameTypeSyntax.hpp>
+
+#include <gmt/Containers.hpp>
+
+#include <string_view>
+#include <unordered_set>
+#include <vector>
 
 namespace shard
 {
-	class SHARD_API TypeBinder : public SyntaxVisitor, public ScopeVisitor
+	class SHARD_API TypeBinder final : public SemanticVisitor
 	{
-		SymbolFactory Factory;
+		SymbolFactory m_factory;
+		gmt::unordered_set<std::wstring_view> m_ambiguousNames;
+
+		void import_namespace(const UsingDirectiveSyntax* node, NamespaceSymbol* namespaceSymbol);
+		bool is_ambiguous_name(std::wstring_view name);
+
+		NamespaceSymbol* resolve_namespace_type(const TypeSyntax* type);
+		StructSymbol* resolve_type(const TypeSyntax* node);
+
+		void bind_expression(const ExpressionSyntax* expression);
+		void bind_arguments(const ArgumentsListSyntax* arguments);
+
+		void bind_where_clauses(const WhereClausesListSyntax* clauses, const gmt::vector<TypeParameterSymbol*>& typeParameters);
+		void bind_base_types(StructSymbol* symbol, const BaseTypesListSyntax* baseTypes);
+		void validate_interface_conformance(StructSymbol* symbol, const StructDeclarationSyntax* node);
 
 	public:
-	public:
-		inline TypeBinder(shard::SemanticModel& model, shard::DiagnosticsContext& diagnostics)
-			: SyntaxVisitor(model, diagnostics), ScopeVisitor(model.Table.get()), Factory(model.Table.get()) { }
+		TypeBinder(SemanticModel& model, DiagnosticsContext& diagnostics);
 
-		void VisitCompilationUnit(shard::CompilationUnitSyntax* node) override;
-		void VisitUsingDirective(shard::UsingDirectiveSyntax* node) override;
+		void visit_translation_unit(const TranslationUnitSyntax* node) override;
+		void visit_using_directive(const UsingDirectiveSyntax* node) override;
 
-	private:
-		void ImportNamespace(shard::UsingDirectiveSyntax* node, shard::NamespaceNode* nsNode);
-		bool IsAmbiguousName(const std::wstring& name);
-		shard::NamespaceNode* ResolveNamespaceType(shard::TypeSyntax* type);
+		void visit_struct_declaration(const StructDeclarationSyntax* node) override;
+		void visit_interface_declaration(const InterfaceDeclarationSyntax* node) override;
+		void visit_delegate_declaration(const DelegateDeclarationSyntax* node) override;
+		void visit_enum_declaration(const EnumDeclarationSyntax* node) override;
 
-		bool TypeSatisfiesConstraint(shard::TypeSymbol* typeArg, shard::TypeSymbol* constraint);
-		bool TypeImplementsInterface(shard::TypeSymbol* typeArg, shard::InterfaceSymbol* interfaceSymbol);
-		void BindWhereClauses(shard::MemberDeclarationSyntax* node, const std::vector<shard::TypeParameterSymbol*>& typeParams);
+		void visit_constructor_declaration(const ConstructorDeclarationSyntax* node) override;
+		void visit_function_declaration(const FunctionDeclarationSyntax* node) override;
+		void visit_operator_declaration(const OperatorDeclarationSyntax* node) override;
+		void visit_field_declaration(const FieldDeclarationSyntax* node) override;
+		void visit_property_declaration(const PropertyDeclarationSyntax* node) override;
+		void visit_indexator_declaration(const IndexatorDeclarationSyntax* node) override;
+		void visit_accessor_declaration(const AccessorDeclarationSyntax* node) override;
 
-	public:
+		void visit_variable_statement(const VariableStatementSyntax* node) override;
+		void visit_try_statement(const TryStatementSyntax* node) override;
+		void visit_lambda_expression(const LambdaExpressionSyntax* node) override;
+		void visit_object_creation_expression(const ObjectExpressionSyntax* node) override;
 
-		void VisitNamespaceDeclaration(shard::NamespaceDeclarationSyntax* node) override;
-		void VisitClassDeclaration(shard::ClassDeclarationSyntax* node) override;
-		void VisitStructDeclaration(shard::StructDeclarationSyntax* node) override;
-		void VisitInterfaceDeclaration(shard::InterfaceDeclarationSyntax* node) override;
-		void VisitDelegateDeclaration(shard::DelegateDeclarationSyntax* node) override;
-		void VisitEnumDeclaration(shard::EnumDeclarationSyntax* node) override;
+		void visit_expression_statement(const ExpressionStatementSyntax* node) override;
+		void visit_return_statement(const ReturnStatementSyntax* node) override;
+		void visit_arrow_clause(const ArrowClauseSyntax* node) override;
+		void visit_throw_statement(const ThrowStatementSyntax* node) override;
+		void visit_defer_statement(const DeferStatementSyntax* node) override;
+		void visit_if_statement(const IfStatementSyntax* node) override;
+		void visit_unless_statement(const UnlessStatementSyntax* node) override;
+		void visit_else_statement(const ElseStatementSyntax* node) override;
+		void visit_while_statement(const WhileStatementSyntax* node) override;
+		void visit_until_statement(const UntilStatementSyntax* node) override;
+		void visit_for_in_statement(const ForInStatementSyntax* node) override;
+		void visit_statements_block(const StatementsBlockSyntax* node) override;
 
-		void VisitConstructorDeclaration(shard::ConstructorDeclarationSyntax* node) override;
-		void VisitMethodDeclaration(shard::MethodDeclarationSyntax* node) override;
-		void VisitOperatorDeclaration(shard::OperatorDeclarationSyntax* node) override;
-		void VisitFieldDeclaration(shard::FieldDeclarationSyntax* node) override;
-		void VisitPropertyDeclaration(shard::PropertyDeclarationSyntax* node) override;
-		void VisitIndexatorDeclaration(shard::IndexatorDeclarationSyntax* node) override;
-		void VisitAccessorDeclaration(shard::AccessorDeclarationSyntax* node) override;
-		void VisitVariableStatement(shard::VariableStatementSyntax* node) override;
-		void VisitDeferStatement(shard::DeferStatementSyntax* node) override;
-		void VisitTryStatement(shard::TryStatementSyntax* node) override;
+		void visit_parameter(const ParameterSyntax* node) override;
 
-		void VisitObjectCreationExpression(shard::ObjectExpressionSyntax* node) override;
-
-		void VisitParameter(shard::ParameterSyntax* node) override;
-
-		void VisitPredefinedType(shard::PredefinedTypeSyntax* node) override;
-		void VisitIdentifierNameType(shard::IdentifierNameTypeSyntax* node) override;
-		void VisitQualifiedNameType(shard::QualifiedNameTypeSyntax* node) override;
-		void VisitArrayType(shard::ArrayTypeSyntax* node) override;
-		void VisitNullableType(shard::NullableTypeSyntax* node) override;
-		void VisitGenericType(shard::GenericTypeSyntax* node) override;
-		void VisitDelegateType(shard::DelegateTypeSyntax* node) override;
+		void visit_predefined_type(const PredefinedTypeSyntax* node) override;
+		void visit_identifier_name_type(const IdentifierNameTypeSyntax* node) override;
+		void visit_qualified_name_type(const QualifiedNameTypeSyntax* node) override;
+		void visit_array_type(const ArrayTypeSyntax* node) override;
+		void visit_nullable_type(const NullableTypeSyntax* node) override;
+		void visit_default_expression(const DefaultExpressionSyntax* node) override;
+		void visit_generic_type(const GenericTypeSyntax* node) override;
 	};
 }

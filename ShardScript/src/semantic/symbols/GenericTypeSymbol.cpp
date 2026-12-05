@@ -1,109 +1,48 @@
-#include <shard/parsing/SyntaxKind.hpp>
-
 #include <shard/semantic/symbols/GenericTypeSymbol.hpp>
-#include <shard/semantic/symbols/FieldSymbol.hpp>
-#include <shard/semantic/symbols/MethodSymbol.hpp>
-#include <shard/semantic/symbols/PropertySymbol.hpp>
-#include <shard/semantic/symbols/TypeSymbol.hpp>
-#include <shard/semantic/symbols/IndexatorSymbol.hpp>
-#include <shard/semantic/SemanticModel.hpp>
-#include <shard/semantic/symbols/ParameterSymbol.hpp>
+
 #include <shard/semantic/symbols/TypeParameterSymbol.hpp>
-
-#include <shard/semantic/SymbolTable.hpp>
-
-#include <vector>
-#include <string>
-#include <algorithm>
 
 using namespace shard;
 
-void GenericTypeSymbol::AddTypeParameter(TypeParameterSymbol* typeParam, TypeSymbol* constraintType)
+GenericTypeSymbol::GenericTypeSymbol(StructSymbol* underlayingType, SyntaxSymbol* parent)
+	: StructSymbol(gmt::intern(underlayingType->get_name()), SyntaxKind::GenericType, parent), m_underlayingType(underlayingType) { }
+
+StructSymbol* GenericTypeSymbol::get_underlaying_type() const
 {
-	_typeParametersMap[typeParam] = constraintType;
+	return m_underlayingType;
 }
 
-TypeSymbol* GenericTypeSymbol::SubstituteTypeParameters(TypeParameterSymbol* typeParam)
+const gmt::FlatMap<gmt::StringReference, StructSymbol*>& GenericTypeSymbol::get_type_arguments() const
 {
-	auto find = _typeParametersMap.find(typeParam);
-	return find == _typeParametersMap.end() ? nullptr : find->second;
+	return m_typeArguments;
 }
 
-std::size_t GenericTypeSymbol::GetFieldOffset(FieldSymbol* field) const
+bool GenericTypeSymbol::add_type_parameter(TypeParameterSymbol* typeParameter, StructSymbol* argumentType)
 {
-	auto it = FieldOffsets.find(field);
-	if (it != FieldOffsets.end())
-		return it->second;
-
-	return field->MemoryBytesOffset;
+	return m_typeArguments.try_emplace(gmt::intern(typeParameter->get_name()), argumentType);
 }
 
-MethodSymbol* GenericTypeSymbol::FindMethod(std::wstring& name, const std::vector<TypeSymbol*>& parameterTypes)
+StructSymbol* GenericTypeSymbol::substitute_type_parameter(TypeParameterSymbol* typeParameter) const
 {
-	static const auto predicate = [this](ParameterSymbol* left, TypeSymbol* right)
+	// type parameters substitute by name, so a foreign parameter that happens
+	// to share a name with one of this type's own (a method's T against the
+	// receiver's T) must not resolve through this construction
+	bool owned = false;
+	for (TypeParameterSymbol* parameter : m_underlayingType->type_parameters)
 	{
-		TypeSymbol* leftType = left->Type;
-		if (leftType == SymbolTable::Primitives::Any)
-			return true;
-
-		if (leftType->Kind == SyntaxKind::TypeParameter)
-			leftType = this->SubstituteTypeParameters(static_cast<TypeParameterSymbol*>(leftType));
-
-		return SemanticModel::AreTypesEqual(leftType, right);
-	};
-
-	for (MethodSymbol* symbol : UnderlayingType->Methods)
-	{
-		if (symbol->Name != name)
-			continue;
-
-		if (symbol->Parameters.size() != parameterTypes.size())
-			continue;
-
-		if (std::equal(symbol->Parameters.begin(), symbol->Parameters.end(), parameterTypes.begin(), predicate))
-			return symbol;
+		if (parameter == typeParameter)
+		{
+			owned = true;
+			break;
+		}
 	}
 
-	return nullptr;
-}
+	if (!owned)
+		return nullptr;
 
-IndexatorSymbol* GenericTypeSymbol::FindIndexator(const std::vector<TypeSymbol*>& parameterTypes)
-{
-	static const auto predicate = [this](ParameterSymbol* left, TypeSymbol* right)
-	{
-		TypeSymbol* leftType = left->Type;
-		if (leftType == SymbolTable::Primitives::Any)
-			return true;
+	StructSymbol* const* argument = m_typeArguments.find(gmt::intern(typeParameter->get_name()));
+	if (argument == nullptr)
+		return nullptr;
 
-		if (leftType->Kind == SyntaxKind::TypeParameter)
-			leftType = this->SubstituteTypeParameters(static_cast<TypeParameterSymbol*>(leftType));
-
-		return SemanticModel::AreTypesEqual(leftType, right);
-	};
-
-	for (IndexatorSymbol* symbol : UnderlayingType->Indexators)
-	{
-		if (symbol->Parameters.size() != parameterTypes.size())
-			continue;
-
-		if (std::equal(symbol->Parameters.begin(), symbol->Parameters.end(), parameterTypes.begin(), predicate))
-			return symbol;
-	}
-
-	return nullptr;
-}
-
-MethodSymbol* GenericTypeSymbol::FindInterfaceImplementation(const MethodSymbol* interfaceMethod)
-{
-	return UnderlayingType->FindInterfaceImplementation(interfaceMethod);
-}
-
-FieldSymbol* GenericTypeSymbol::FindField(std::wstring& name)
-{
-	return UnderlayingType->FindField(name);
-}
-
-PropertySymbol* GenericTypeSymbol::FindProperty(std::wstring& name)
-{
-	return UnderlayingType->FindProperty(name);
+	return *argument;
 }

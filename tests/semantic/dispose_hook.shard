@@ -1,0 +1,108 @@
+using stdio;
+
+// A resource is released by the scope that owns it: `defer v: T = expr;` calls
+// IDisposable.Dispose when the enclosing function exits, including through a
+// return or an exception. The collector never runs a finalizer, so an object
+// dropped without one is reclaimed silently and its Dispose never runs.
+
+struct Resource : IDisposable
+{
+    public Value: int;
+
+    public static Opened: int;
+    public static Released: int;
+
+    public new(value: int)
+    {
+        this.Value = value;
+        Resource.Opened = Resource.Opened + 1;
+    }
+
+    public func Dispose() -> void
+    {
+        Resource.Released = Resource.Released + 1;
+    }
+
+    public func Use() -> int
+    {
+        return this.Value;
+    }
+}
+
+func Scoped() -> int
+{
+    defer resource: Resource = new Resource(7);
+    return resource.Use();
+}
+
+func ScopedEarlyReturn(flag: bool) -> void
+{
+    defer resource: Resource = new Resource(8);
+
+    if flag
+    {
+        return;
+    }
+
+    println("not reached");
+}
+
+func ScopedByThrow() -> void
+{
+    defer resource: Resource = new Resource(9);
+
+    throw new RuntimeException();
+}
+
+struct Holder
+{
+    public Slot: Resource?;
+}
+
+// a nullable slot owns whatever it holds, and a null one owns nothing
+func ScopedNullable(value: Resource?) -> void
+{
+    defer scoped: Resource? = value;
+    println("nullable body");
+}
+
+public static func Main() -> void
+{
+    // released exactly once, when Scoped returns
+    println(Scoped());
+    println(Resource.Released);
+
+    // the return path drains the defer
+    ScopedEarlyReturn(true);
+    println(Resource.Released);
+
+    // the unwind path drains it too
+    try
+    {
+        ScopedByThrow();
+    }
+    catch error: RuntimeException
+    {
+        println("caught");
+    }
+    println(Resource.Released);
+
+    // a nullable defer releases a value it holds and skips a null one
+    ScopedNullable(new Resource(11));
+    println(Resource.Released);
+
+    ScopedNullable(null);
+    println(Resource.Released);
+
+    // a dropped reference is reclaimed but never disposed: no scope owns it
+    holder: Holder = new Holder();
+    i: int = 0;
+    while (i < 20000)
+    {
+        holder.Slot = new Resource(i);
+        i = i + 1;
+    }
+    println(Resource.Released);
+
+    println(Resource.Opened);
+}

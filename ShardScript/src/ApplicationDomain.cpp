@@ -1,35 +1,31 @@
 #include <shard/ApplicationDomain.hpp>
-#include <shard/runtime/EventLoop.hpp>
 
 using namespace shard;
 
-ApplicationDomain::ApplicationDomain(std::unique_ptr<ProgramVirtualImage> program)
-	: virtualProgram(std::move(program)), garbageCollector(this), eventLoop(std::make_unique<EventLoop>()), virtualMachine(this)
-{
+ApplicationDomain::ApplicationDomain(gmt::unique_ptr<VirtualProgramImage> program, gmt::shared_ptr<CompilationState> state)
+	: m_state(std::move(state))
+	, m_program(std::move(program))
+	, m_machine(*m_program, m_state->m_model, m_state->m_pragmatic)
+{ }
 
+ApplicationDomain::~ApplicationDomain() = default;
+
+VirtualProgramImage& ApplicationDomain::get_program() const
+{
+	return *m_program;
 }
 
-ApplicationDomain::~ApplicationDomain()
+SemanticModel& ApplicationDomain::get_semantic_model() const
 {
-	garbageCollector.Terminate();
+	return m_state->m_model;
 }
 
-ProgramVirtualImage& ApplicationDomain::GetProgram()
+PragmaticModel& ApplicationDomain::get_pragmatic_model() const
 {
-	return *virtualProgram;
+	return m_state->m_pragmatic;
 }
 
-EventLoop& ApplicationDomain::GetEventLoop()
+VirtualMachine& ApplicationDomain::get_virtual_machine()
 {
-	return *eventLoop;
-}
-
-GarbageCollector& ApplicationDomain::GetGarbageCollector()
-{
-	return garbageCollector;
-}
-
-VirtualMachine& ApplicationDomain::GetVirtualMachine()
-{
-	return virtualMachine;
+	return m_machine;
 }
