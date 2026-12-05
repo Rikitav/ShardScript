@@ -48456,23 +48456,6 @@ extern "C"
 	}
 	}
 
-	SHARD_API shard_SymbolBuilder_StructSymbol_t shard_SymbolBuilder_StructSymbol_set_native_layout(shard_SymbolBuilder_StructSymbol_t self, uint32_t byteSize)
-	{
-	if (!self)
-	{
-		return nullptr;
-	}
-	try
-	{
-		auto&& result = self->set_native_layout(static_cast<std::uint32_t>(byteSize));
-		return std::addressof(result);
-	}
-	catch (...)
-	{
-		return nullptr;
-	}
-	}
-
 	SHARD_API shard_status_t shard_SymbolBuilder_TypeParameterSymbol_SymbolBuilder_create_from_context(shard_CompilationContext_t context, const wchar_t* name, shard_SyntaxSymbol_t parent, shard_SymbolBuilder_TypeParameterSymbol_t* out_handle)
 	{
 	if (!out_handle)
@@ -49768,43 +49751,6 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_SymbolTable_declare_native_storage(shard_SymbolTable_t self, shard_StructSymbol_t type, uint32_t declaredBytes)
-	{
-	if (!self)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	try
-	{
-		self->declare_native_storage(type, static_cast<std::uint32_t>(declaredBytes));
-		return SHARD_STATUS_OK;
-	}
-		catch (const std::invalid_argument&)
-		{
-			return SHARD_STATUS_ERROR_INVALID_ARGUMENT;
-		}
-		catch (const std::out_of_range&)
-		{
-			return SHARD_STATUS_ERROR_INDEX_OUT_OF_BOUNDS;
-		}
-		catch (const std::length_error&)
-		{
-			return SHARD_STATUS_ERROR_LENGTH_EXCEEDED;
-		}
-		catch (const std::bad_alloc&)
-		{
-			return SHARD_STATUS_ERROR_OUT_OF_MEMORY;
-		}
-		catch (const std::exception&)
-		{
-			return SHARD_STATUS_ERROR_EXECUTION_FAILED;
-		}
-		catch (...)
-		{
-			return SHARD_STATUS_ERROR_UNHANDLED_EXCEPTION;
-		}
-	}
-
 	SHARD_API shard_ArrayTypeSymbol_t shard_SymbolTable_find_array_type(shard_SymbolTable_t self, shard_StructSymbol_t underlaying)
 	{
 	if (!self)
@@ -50109,23 +50055,6 @@ extern "C"
 	}
 	}
 
-	SHARD_API uint32_t shard_SymbolTable_get_declared_native_bytes(shard_SymbolTable_t self, shard_StructSymbol_t type)
-	{
-	if (!self)
-	{
-		return 0;
-	}
-	try
-	{
-		auto result = self->get_declared_native_bytes(type);
-		return static_cast<uint32_t>(result);
-	}
-	catch (...)
-	{
-		return 0;
-	}
-	}
-
 	SHARD_API shard_StructSymbol_t shard_SymbolTable_get_float_primitive(shard_SymbolTable_t self)
 	{
 	if (!self)
@@ -50259,23 +50188,6 @@ extern "C"
 	catch (...)
 	{
 		return nullptr;
-	}
-	}
-
-	SHARD_API int shard_SymbolTable_is_native_storage(shard_SymbolTable_t self, shard_StructSymbol_t type)
-	{
-	if (!self)
-	{
-		return 0;
-	}
-	try
-	{
-		auto result = self->is_native_storage(type);
-		return (result ? 1 : 0);
-	}
-	catch (...)
-	{
-		return 0;
 	}
 	}
 
@@ -54078,6 +53990,43 @@ extern "C"
 	}
 	}
 
+	SHARD_API shard_status_t shard_PragmaticModel_declare_native_layout(shard_PragmaticModel_t self, shard_StructSymbol_t type, uint32_t declaredBytes)
+	{
+	if (!self)
+	{
+		return SHARD_STATUS_ERROR_NULL_POINTER;
+	}
+	try
+	{
+		self->declare_native_layout(type, static_cast<std::uint32_t>(declaredBytes));
+		return SHARD_STATUS_OK;
+	}
+		catch (const std::invalid_argument&)
+		{
+			return SHARD_STATUS_ERROR_INVALID_ARGUMENT;
+		}
+		catch (const std::out_of_range&)
+		{
+			return SHARD_STATUS_ERROR_INDEX_OUT_OF_BOUNDS;
+		}
+		catch (const std::length_error&)
+		{
+			return SHARD_STATUS_ERROR_LENGTH_EXCEEDED;
+		}
+		catch (const std::bad_alloc&)
+		{
+			return SHARD_STATUS_ERROR_OUT_OF_MEMORY;
+		}
+		catch (const std::exception&)
+		{
+			return SHARD_STATUS_ERROR_EXECUTION_FAILED;
+		}
+		catch (...)
+		{
+			return SHARD_STATUS_ERROR_UNHANDLED_EXCEPTION;
+		}
+	}
+
 	SHARD_API shard_FrameLayout_t shard_PragmaticModel_find_frame_layout(shard_PragmaticModel_t self, shard_MethodSymbol_t method)
 	{
 	if (!self)
@@ -54471,6 +54420,23 @@ extern "C"
 	catch (...)
 	{
 		return nullptr;
+	}
+	}
+
+	SHARD_API int shard_PragmaticModel_is_native_layout(shard_PragmaticModel_t self, shard_StructSymbol_t type)
+	{
+	if (!self)
+	{
+		return 0;
+	}
+	try
+	{
+		auto result = self->is_native_layout(type);
+		return (result ? 1 : 0);
+	}
+	catch (...)
+	{
+		return 0;
 	}
 	}
 
@@ -55470,6 +55436,43 @@ extern "C"
 	}
 	}
 
+	SHARD_API shard_status_t shard_TypeShapeCache_declare_native_layout(shard_TypeShapeCache_t self, shard_StructSymbol_t type, uint32_t declaredBytes)
+	{
+	if (!self)
+	{
+		return SHARD_STATUS_ERROR_NULL_POINTER;
+	}
+	try
+	{
+		self->declare_native_layout(type, static_cast<std::uint32_t>(declaredBytes));
+		return SHARD_STATUS_OK;
+	}
+		catch (const std::invalid_argument&)
+		{
+			return SHARD_STATUS_ERROR_INVALID_ARGUMENT;
+		}
+		catch (const std::out_of_range&)
+		{
+			return SHARD_STATUS_ERROR_INDEX_OUT_OF_BOUNDS;
+		}
+		catch (const std::length_error&)
+		{
+			return SHARD_STATUS_ERROR_LENGTH_EXCEEDED;
+		}
+		catch (const std::bad_alloc&)
+		{
+			return SHARD_STATUS_ERROR_OUT_OF_MEMORY;
+		}
+		catch (const std::exception&)
+		{
+			return SHARD_STATUS_ERROR_EXECUTION_FAILED;
+		}
+		catch (...)
+		{
+			return SHARD_STATUS_ERROR_UNHANDLED_EXCEPTION;
+		}
+	}
+
 	SHARD_API shard_TypeShape_t shard_TypeShapeCache_find_or_create_type_shape(shard_TypeShapeCache_t self, shard_SemanticModel_t model, shard_StructSymbol_t baseType, shard_StructSymbol_t* genericArgs, size_t genericArgs_count)
 	{
 	if (!self)
@@ -55501,6 +55504,40 @@ extern "C"
 	catch (...)
 	{
 		return nullptr;
+	}
+	}
+
+	SHARD_API uint32_t shard_TypeShapeCache_get_declared_native_bytes(shard_TypeShapeCache_t self, shard_StructSymbol_t type)
+	{
+	if (!self)
+	{
+		return 0;
+	}
+	try
+	{
+		auto result = self->get_declared_native_bytes(type);
+		return static_cast<uint32_t>(result);
+	}
+	catch (...)
+	{
+		return 0;
+	}
+	}
+
+	SHARD_API int shard_TypeShapeCache_is_native_layout(shard_TypeShapeCache_t self, shard_StructSymbol_t type)
+	{
+	if (!self)
+	{
+		return 0;
+	}
+	try
+	{
+		auto result = self->is_native_layout(type);
+		return (result ? 1 : 0);
+	}
+	catch (...)
+	{
+		return 0;
 	}
 	}
 
@@ -71830,6 +71867,54 @@ extern "C"
 		}
 	}
 
+	SHARD_API shard_status_t shard_FuncCallState_borrow_argument(shard_FuncCallState_t self, size_t index, void** out_value)
+	{
+	if (!self)
+	{
+		return SHARD_STATUS_ERROR_NULL_POINTER;
+	}
+	if (!out_value)
+	{
+		return SHARD_STATUS_ERROR_NULL_POINTER;
+	}
+	*out_value = nullptr;
+	try
+	{
+		auto result = self->borrow_argument(static_cast<std::size_t>(index));
+		auto* boxed = shard_box_value<shard::Borrowed<shard::ObjectInstance>>(std::move(result));
+		if (!boxed)
+		{
+			return SHARD_STATUS_ERROR_UNSUPPORTED;
+		}
+		*out_value = boxed;
+		return SHARD_STATUS_OK;
+	}
+		catch (const std::invalid_argument&)
+		{
+			return SHARD_STATUS_ERROR_INVALID_ARGUMENT;
+		}
+		catch (const std::out_of_range&)
+		{
+			return SHARD_STATUS_ERROR_INDEX_OUT_OF_BOUNDS;
+		}
+		catch (const std::length_error&)
+		{
+			return SHARD_STATUS_ERROR_LENGTH_EXCEEDED;
+		}
+		catch (const std::bad_alloc&)
+		{
+			return SHARD_STATUS_ERROR_OUT_OF_MEMORY;
+		}
+		catch (const std::exception&)
+		{
+			return SHARD_STATUS_ERROR_EXECUTION_FAILED;
+		}
+		catch (...)
+		{
+			return SHARD_STATUS_ERROR_UNHANDLED_EXCEPTION;
+		}
+	}
+
 	SHARD_API shard_status_t shard_FuncCallState_complete(shard_FuncCallState_t self, shard_ObjectInstance_t task)
 	{
 	if (!self)
@@ -72380,6 +72465,54 @@ extern "C"
 	{
 		return nullptr;
 	}
+	}
+
+	SHARD_API shard_status_t shard_FuncCallState_heaped(shard_FuncCallState_t self, shard_ObjectInstance_t value_, void** out_value)
+	{
+	if (!self)
+	{
+		return SHARD_STATUS_ERROR_NULL_POINTER;
+	}
+	if (!out_value)
+	{
+		return SHARD_STATUS_ERROR_NULL_POINTER;
+	}
+	*out_value = nullptr;
+	try
+	{
+		auto result = self->heaped(*value_);
+		auto* boxed = shard_box_value<shard::Heaped<shard::ObjectInstance>>(std::move(result));
+		if (!boxed)
+		{
+			return SHARD_STATUS_ERROR_UNSUPPORTED;
+		}
+		*out_value = boxed;
+		return SHARD_STATUS_OK;
+	}
+		catch (const std::invalid_argument&)
+		{
+			return SHARD_STATUS_ERROR_INVALID_ARGUMENT;
+		}
+		catch (const std::out_of_range&)
+		{
+			return SHARD_STATUS_ERROR_INDEX_OUT_OF_BOUNDS;
+		}
+		catch (const std::length_error&)
+		{
+			return SHARD_STATUS_ERROR_LENGTH_EXCEEDED;
+		}
+		catch (const std::bad_alloc&)
+		{
+			return SHARD_STATUS_ERROR_OUT_OF_MEMORY;
+		}
+		catch (const std::exception&)
+		{
+			return SHARD_STATUS_ERROR_EXECUTION_FAILED;
+		}
+		catch (...)
+		{
+			return SHARD_STATUS_ERROR_UNHANDLED_EXCEPTION;
+		}
 	}
 
 	SHARD_API shard_status_t shard_FuncCallState_invoke_native_from_list(shard_FuncCallState_t self, shard_func_handler_t handler, const void* args, shard_ObjectInstance_t* out_value)
@@ -74387,6 +74520,11 @@ extern "C"
 		}
 	}
 
+	SHARD_API int shard_SinkRank(int value)
+	{
+	return value;
+	}
+
 	SHARD_API int shard_detail_unwrap_arg(shard_ObjectInstance_t value_, bool* bool_)
 	{
 	try
@@ -74445,6 +74583,16 @@ extern "C"
 	SHARD_API void shard_dispose_rs_stringintern_stringreference(void* value)
 	{
 		shard_release<rs::stringintern::StringReference>(static_cast<rs::stringintern::StringReference*>(value));
+	}
+
+	SHARD_API void shard_dispose_shard_borrowed_shard_objectinstance(void* value)
+	{
+		shard_release<shard::Borrowed<shard::ObjectInstance>>(static_cast<shard::Borrowed<shard::ObjectInstance>*>(value));
+	}
+
+	SHARD_API void shard_dispose_shard_heaped_shard_objectinstance(void* value)
+	{
+		shard_release<shard::Heaped<shard::ObjectInstance>>(static_cast<shard::Heaped<shard::ObjectInstance>*>(value));
 	}
 
 	SHARD_API void shard_dispose_std_optional_bool(void* value)

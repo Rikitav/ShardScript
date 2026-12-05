@@ -257,7 +257,7 @@ void TypeShapeCache::build(TypeShape* shape, SemanticModel& model)
 
 	// an FFI struct publishes a packed C layout: its fields sit inline and the
 	// collector must leave the payload alone
-	const bool nativeLayout = table.is_native_storage(baseType);
+	const bool nativeLayout = is_native_layout(baseType);
 	if (nativeLayout)
 		flags = flags | TypeShape::ShapeFlag::NativeLayout;
 
@@ -345,7 +345,7 @@ void TypeShapeCache::build(TypeShape* shape, SemanticModel& model)
 
 	if (nativeLayout)
 	{
-		const std::uint32_t declared = table.get_declared_native_bytes(fieldOwner);
+		const std::uint32_t declared = get_declared_native_bytes(fieldOwner);
 		shape->m_size = declared > 0 ? declared : offset;
 	}
 	else if (offset == 0)

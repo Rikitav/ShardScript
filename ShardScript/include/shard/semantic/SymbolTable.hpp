@@ -72,7 +72,6 @@ namespace shard
 		/// <summary>
 		/// The declared native payload sizes, keyed by the declaring type.
 		/// </summary>
-		gmt::unordered_map<const StructSymbol*, std::uint32_t> m_nativeStorage;
 
 		// ---- methods -----------------------------------------------------------
 
@@ -170,15 +169,6 @@ namespace shard
 		SyntaxSymbol* get_standard_type(StandardTypes type);
 		void set_standard_type(StandardTypes type, SyntaxSymbol* symbol);
 
-		// ---- native storage ----------------------------------------------------
-
-		/// <summary>
-		/// The one memory fact a library declares about its own type: the payload is a C value, so
-		/// the collector must not box or scan it. Zero bytes means derive it from the fields.
-		/// </summary>
-		void declare_native_storage(StructSymbol* type, std::uint32_t declaredBytes = 0);
-		bool is_native_storage(const StructSymbol* type) const;
-		std::uint32_t get_declared_native_bytes(const StructSymbol* type) const;
 	};
 }
 

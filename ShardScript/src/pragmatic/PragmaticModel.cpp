@@ -422,3 +422,13 @@ const gmt::vector<SyntaxSymbol*>* PragmaticModel::get_lambda_captures(MethodSymb
 
 	return &choice->second;
 }
+
+void PragmaticModel::declare_native_layout(StructSymbol* type, std::uint32_t declaredBytes)
+{
+	m_typeShapeCache.declare_native_layout(type, declaredBytes);
+}
+
+bool PragmaticModel::is_native_layout(const StructSymbol* type) const
+{
+	return m_typeShapeCache.is_native_layout(type);
+}

@@ -167,14 +167,6 @@ SymbolBuilder<StructSymbol>& SymbolBuilder<StructSymbol>::declare_global()
 	return *this;
 }
 
-SymbolBuilder<StructSymbol>& SymbolBuilder<StructSymbol>::set_native_layout(std::uint32_t byteSize)
-{
-	// recorded on the table, not on the symbol: the payload layout is the pragmatic
-	// layer's business and this is only the declaration it derives the shape from
-	m_table->declare_native_storage(m_symbol, byteSize);
-	return *this;
-}
-
 // =========================================================================
 // InterfaceSymbol
 // =========================================================================

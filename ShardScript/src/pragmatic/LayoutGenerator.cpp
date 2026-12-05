@@ -147,6 +147,7 @@ void LayoutGenerator::visit_function_declaration(const FunctionDeclarationSyntax
 	if (symbol == nullptr)
 		return;
 
+
 	build_frame(symbol);
 
 	SyntaxVisitor::visit_function_declaration(node);
@@ -223,6 +224,20 @@ void LayoutGenerator::visit_struct_declaration(const StructDeclarationSyntax* no
 	StructSymbol* symbol = lookup_symbol<StructSymbol>(node);
 	if (symbol == nullptr)
 		return;
+
+	// a payload that is a C value owns no counted slot, so nothing it held could be
+	// finalized through the collector: rejected here, where the layout is known
+	if (m_pragmatic.is_native_layout(symbol))
+	{
+		for (MethodSymbol* method : symbol->methods)
+		{
+			if (method != nullptr && method->get_name() == L"drop")
+			{
+				get_diagnostics().report_error(node->get_location(), L"'drop' needs a reference type");
+				break;
+			}
+		}
+	}
 
 	for (ConstructorSymbol* constructor : symbol->constructors)
 	{

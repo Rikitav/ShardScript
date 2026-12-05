@@ -44,6 +44,8 @@ namespace shard
 		/// </summary>
 		mutable const TypeShape* m_memo[MemoSize] = {};
 
+		gmt::unordered_map<const StructSymbol*, std::uint32_t> m_nativeLayouts;
+
 		// ---- methods -----------------------------------------------------------
 
 		static std::size_t hash_key(const void* key);
@@ -66,6 +68,32 @@ namespace shard
 		// ---- methods -----------------------------------------------------------
 
 		TypeShape* find_type_shape(SemanticModel& model, StructSymbol* baseType, std::span<StructSymbol* const> genericArgs = {}) const;
+		// ---- native layout -----------------------------------------------------
+
+		/// <summary>
+		/// Declares that a type payload is a C value rather than a set of slots, so the
+		/// collector neither boxes nor scans it. Zero bytes means derive the size from the fields.
+		/// </summary>
+		void declare_native_layout(StructSymbol* type, std::uint32_t declaredBytes = 0)
+		{
+			if (type != nullptr)
+				m_nativeLayouts[type] = declaredBytes;
+		}
+
+		bool is_native_layout(const StructSymbol* type) const
+		{
+			return type != nullptr && m_nativeLayouts.find(type) != m_nativeLayouts.end();
+		}
+
+		std::uint32_t get_declared_native_bytes(const StructSymbol* type) const
+		{
+			if (type == nullptr)
+				return 0;
+
+			const auto it = m_nativeLayouts.find(type);
+			return it != m_nativeLayouts.end() ? it->second : 0;
+		}
+
 		TypeShape* find_or_create_type_shape(SemanticModel& model, StructSymbol* baseType, std::span<StructSymbol* const> genericArgs = {});
 	};
 }

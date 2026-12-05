@@ -115,8 +115,6 @@ namespace shard
 
 		SymbolBuilder<StructSymbol>& implements(StructSymbol* interface);
 		SymbolBuilder<StructSymbol>& declare_global();
-
-		SymbolBuilder<StructSymbol>& set_native_layout(std::uint32_t byteSize = 0);
 	};
 
 	// ---- InterfaceSymbol ----

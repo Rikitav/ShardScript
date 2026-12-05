@@ -96,6 +96,16 @@ namespace shard
 
 		// ---- methods -----------------------------------------------------------
 
+		// ---- native layout -----------------------------------------------------
+
+		/// <summary>
+		/// Declares that a type payload is the C value itself, not a set of slots. This is a layout
+		/// fact, so it is stated here rather than on the symbol the semantic layer owns.
+		/// </summary>
+		void declare_native_layout(StructSymbol* type, std::uint32_t declaredBytes = 0);
+
+		bool is_native_layout(const StructSymbol* type) const;
+
 		// ---- allocation sites --------------------------------------------------
 
 		void set_allocation_site_verdict(const ExpressionSyntax* site, PlacementVerdict verdict);

@@ -332,28 +332,3 @@ void SymbolTable::set_standard_type(StandardTypes type, SyntaxSymbol* symbol)
 {
 	m_standardTypes[static_cast<std::size_t>(type)] = symbol;
 }
-
-void SymbolTable::declare_native_storage(StructSymbol* type, std::uint32_t declaredBytes)
-{
-	if (type == nullptr)
-		return;
-
-	m_nativeStorage[type] = declaredBytes;
-}
-
-bool SymbolTable::is_native_storage(const StructSymbol* type) const
-{
-	if (type == nullptr)
-		return false;
-
-	return m_nativeStorage.find(type) != m_nativeStorage.end();
-}
-
-std::uint32_t SymbolTable::get_declared_native_bytes(const StructSymbol* type) const
-{
-	if (type == nullptr)
-		return 0;
-
-	const auto it = m_nativeStorage.find(type);
-	return it != m_nativeStorage.end() ? it->second : 0;
-}
