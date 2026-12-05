@@ -269,6 +269,11 @@ FieldView FuncCallState::field(std::uint32_t slot) const
 	return FieldView(get_argument(0), slot);
 }
 
+ArrayView FuncCallState::array(ObjectInstance value) const
+{
+	return ArrayView(value);
+}
+
 bool FuncCallState::get_boolean_argument(std::size_t index) const
 {
 	return get_argument(index).as_boolean();

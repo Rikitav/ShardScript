@@ -6,6 +6,7 @@
 #include <shard/runtime/ObjectInstance.hpp>
 #include <shard/runtime/VirtualMachine.hpp>
 
+#include <shard/libframework/ArrayView.hpp>
 #include <shard/libframework/FieldView.hpp>
 #include <shard/libframework/NativeHandlers.hpp>
 #include <shard/libframework/Sink.hpp>
@@ -190,6 +191,12 @@ namespace shard
 		/// claim: the same instance store_field writes a reference into.
 		/// </summary>
 		FieldView field(std::uint32_t slot) const;
+
+		/// <summary>
+		/// An array seen as its length and its elements: a field's array, an argument, or one the
+		/// engine just allocated.
+		/// </summary>
+		ArrayView array(ObjectInstance value) const;
 
 		bool get_boolean_argument(std::size_t index) const;
 		std::int64_t get_integer_argument(std::size_t index) const;

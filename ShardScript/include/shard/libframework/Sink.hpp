@@ -52,7 +52,9 @@ namespace shard
 		Borrowed(T value)
 			: m_value(value) { }
 
-		/// <summary>A stronger claim satisfies a weaker one.</summary>
+		/// <summary>
+		/// A stronger claim satisfies a weaker one.
+		/// </summary>
 		template <class From, class = std::enable_if_t<(static_cast<int>(From::Rank) > static_cast<int>(SinkRank::Borrowed))>>
 		Borrowed(const From& other)
 			: m_value(other.raw()) { }
@@ -91,7 +93,9 @@ namespace shard
 		explicit Bounded(T value)
 			: m_value(value) { }
 
-		/// <summary>A stronger claim satisfies a weaker one.</summary>
+		/// <summary>
+		/// A stronger claim satisfies a weaker one.
+		/// </summary>
 		template <class From, class = std::enable_if_t<(static_cast<int>(From::Rank) > static_cast<int>(SinkRank::Bounded))>>
 		Bounded(const From& other)
 			: m_value(other.raw()) { }
@@ -148,7 +152,9 @@ namespace shard
 
 		// ---- methods -----------------------------------------------------------
 
-		/// <summary>Gives the count away, leaving an empty holder.</summary>
+		/// <summary>
+		/// Gives the count away, leaving an empty holder.
+		/// </summary>
 		T release_ownership();
 
 		bool is_null() const { return m_value == nullptr; }

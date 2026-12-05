@@ -1,6 +1,7 @@
 #pragma once
 #include <shard/Definitions.hpp>
 
+#include <shard/libframework/ArrayView.hpp>
 #include <shard/runtime/ObjectInstance.hpp>
 
 #include <cstdint>
@@ -57,10 +58,19 @@ namespace shard
 			m_instance.set_field(m_slot, value);
 		}
 
-		/// <summary>A scalar field by value. Only the kinds the engine stores in a cell.</summary>
-		template <class T>
-		T read_as() const
+		/// <summary>
+		/// The field read as an array, for the fields that hold one.
+		/// </summary>
+		ArrayView elements() const
 		{
+			return ArrayView(read());
+		}
+
+		/// <summary>
+		/// A scalar field by value. Only the kinds the engine stores in a cell.
+		/// </summary>
+		template <class T>
+		T read_as() const		{
 			const ObjectInstance value = read();
 
 			if constexpr (std::is_same_v<T, bool>)
