@@ -246,6 +246,13 @@ void AsyncRuntime::complete_status(ObjectInstance state, int status, ObjectInsta
 	if (record.completed)
 		return;
 
+	// The root was taken to keep the state reachable until the task finished, and completion is
+	// the one point every path reaches - a native callback that completes synchronously, a token
+	// that completes later, a timer that fires. Releasing it anywhere else means the paths that
+	// forget leave an uncounted reference to a state the wrapper alone counts, which frees the
+	// state and dangles the root.
+	vm.get_collector().remove_root(state);
+
 	state.get_field(0u).write_integer(status);
 	if (static_cast<TaskStatus>(status) == TaskStatus::Faulted)
 		state.set_field(1u, exception);
