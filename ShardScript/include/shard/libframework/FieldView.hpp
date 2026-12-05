@@ -50,8 +50,9 @@ namespace shard
 		}
 
 		/// <summary>
-		/// Stores a reference, counting it as the language's own field write does. The receiver
-		/// is what keeps it, so the claim that comes back is instance-bounded.
+		/// Stores a reference, counting it as the language's own field write does. Nothing comes
+		/// back: the claim a store establishes is minted by FuncCallState::store_field, which is
+		/// the call that knows the instance is the receiver.
 		/// </summary>
 		void write(ObjectInstance value)
 		{

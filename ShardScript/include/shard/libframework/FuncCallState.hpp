@@ -50,6 +50,12 @@ namespace shard
 
 		ObjectInstance get_value() const;
 		ObjectInstance get_exception() const;
+
+		/// <summary>
+		/// Takes the produced value as one that outlives the call. The value carries the collector
+		/// that counts it, so the claim needs nothing else; a failed result gives an empty holder.
+		/// </summary>
+		Heaped<ObjectInstance> take_owned() const;
 	};
 
 	/// <summary>
@@ -309,6 +315,22 @@ namespace shard
 		InvokeResult new_object(StructSymbol* type);
 		InvokeResult new_object(StructSymbol* type, ConstructorSymbol* ctor, std::span<const ObjectInstance> args);
 		InvokeResult new_object(StructSymbol* type, ConstructorSymbol* ctor, std::initializer_list<ObjectInstance> args);
+
+		/// <summary>
+		/// Builds an object in storage the caller owns instead of on the heap: the call's return
+		/// slot, an alloca, or a buffer of its own. The destination must have room for the type
+		/// and be aligned for it, which a frame slot and an alloca are and a plain byte array is
+		/// not.
+		///
+		/// The object is pinned for the construction, so a constructor that allocates cannot
+		/// collect what it has already built. Only the return slot is scanned as a root, so a
+		/// destination that is anything else may not hold references: nothing would keep them
+		/// reachable once this call returns.
+		///
+		/// A null value means the constructor raised, and the raise is on the frame already.
+		/// </summary>
+		Borrowed<ObjectInstance> new_object_into(std::byte* destination, std::size_t bytes, StructSymbol* type, ConstructorSymbol* ctor, std::span<const ObjectInstance> args);
+		Borrowed<ObjectInstance> new_object_into(std::byte* destination, std::size_t bytes, StructSymbol* type, ConstructorSymbol* ctor, std::initializer_list<ObjectInstance> args);
 
 		InvokeResult get_property(ObjectInstance obj, PropertySymbol* property);
 		InvokeResult set_property(ObjectInstance obj, PropertySymbol* property, ObjectInstance value);

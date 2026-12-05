@@ -1,5 +1,5 @@
 #include <shard/libframework/FuncCallState.hpp>
-
+#include <shard/libframework/ScopedPin.hpp>
 
 #include <shard/runtime/GarbageCollector.hpp>
 #include <shard/runtime/AsyncRuntime.hpp>
@@ -656,6 +656,83 @@ InvokeResult FuncCallState::new_object(StructSymbol* type, ConstructorSymbol* ct
 InvokeResult FuncCallState::new_object(StructSymbol* type, ConstructorSymbol* ctor, std::initializer_list<ObjectInstance> args)
 {
 	return new_object(type, ctor, std::span<const ObjectInstance>(args.begin(), args.size()));
+}
+
+namespace
+{
+	// a destination that is anything but the return slot is storage the collector does not scan,
+	// so a shape carrying references into it could have them collected under the buffer
+	bool shape_holds_references(const shard::TypeShape* shape)
+	{
+		if (shape == nullptr)
+			return false;
+
+		for (std::size_t i = 0; i < shape->get_slot_count(); ++i)
+		{
+			const shard::TypeShape::SlotInfo& slot = shape->get_slot(static_cast<std::uint32_t>(i));
+			if (slot.fieldShape != nullptr && (slot.fieldShape->is_reference() || slot.isNullable))
+				return true;
+		}
+
+		return false;
+	}
+}
+
+Heaped<ObjectInstance> InvokeResult::take_owned() const
+{
+	return Heaped<ObjectInstance>(m_value);
+}
+
+Borrowed<ObjectInstance> FuncCallState::new_object_into(std::byte* destination, std::size_t bytes, StructSymbol* type, ConstructorSymbol* ctor, std::span<const ObjectInstance> args)
+{
+	if (destination == nullptr || type == nullptr)
+		throw std::invalid_argument("a placement needs a destination and a type");
+
+	const TypeShape* shape = m_vm.get_pragmatic().find_or_create_type_shape(m_vm.get_model(), type);
+	const std::size_t size = shape != nullptr ? shape->get_size() : 0;
+	if (size == 0 || size > bytes)
+		throw std::invalid_argument("the destination cannot hold the placed type");
+
+	// the call's own return slot is a frame slot of the caller, which the collector scans; any
+	// other destination is storage of the caller's that nothing keeps a reference in alive
+	const ObjectInstance returnSlot = get_return_destination();
+	const bool isReturnSlot = !returnSlot.is_null() && returnSlot.get_memory() == destination;
+	if (!isReturnSlot && shape_holds_references(shape))
+		throw std::invalid_argument("a destination that is not the return slot may not hold references");
+
+	ObjectHeader* header = header_of(destination);
+	header->shape = shape;
+	header->control = ObjectHeader::STACK_PINNED;
+	header->payloadBytes = static_cast<std::uint32_t>(size);
+
+	// frame-resident storage is never counted, so the pin is the only thing keeping a constructor
+	// that allocates from collecting what it has built so far; the guard drops it on every path
+	ObjectInstance instance(shape, destination, &m_vm.get_collector());
+	ScopedPin pinned(m_vm.get_collector(), instance);
+
+	ObjectInstance exception = ObjectInstance::null();
+	if (ctor != nullptr)
+	{
+		gmt::inline_vector<ObjectInstance, 8> fullArgs;
+		fullArgs.push_back(instance);
+		for (const ObjectInstance& arg : args)
+			fullArgs.push_back(arg);
+
+		m_vm.try_invoke(ctor, fullArgs.get_vector(), exception);
+	}
+
+	if (exception != nullptr)
+	{
+		propagate(exception);
+		return Borrowed<ObjectInstance>(ObjectInstance::null());
+	}
+
+	return Borrowed<ObjectInstance>(instance);
+}
+
+Borrowed<ObjectInstance> FuncCallState::new_object_into(std::byte* destination, std::size_t bytes, StructSymbol* type, ConstructorSymbol* ctor, std::initializer_list<ObjectInstance> args)
+{
+	return new_object_into(destination, bytes, type, ctor, std::span<const ObjectInstance>(args.begin(), args.size()));
 }
 
 InvokeResult FuncCallState::get_property(ObjectInstance obj, PropertySymbol* property)
