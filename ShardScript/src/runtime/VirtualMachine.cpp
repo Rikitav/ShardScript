@@ -472,6 +472,209 @@ void VirtualMachine::execute_frame(CallStackFrame* frame)
 	}
 }
 
+void VirtualMachine::release_interactive_locals()
+{
+	for (const ObjectInstance& value : m_interactiveLocals)
+		m_collector.remove_root(value);
+
+	m_interactiveLocals.clear();
+}
+
+void VirtualMachine::copy_interactive_payload(ObjectInstance destination, ObjectInstance source, const TypeShape* shape)
+{
+	if (destination == nullptr || source == nullptr || shape == nullptr)
+		return;
+
+	if (shape->is_native_layout() || shape->get_slot_count() == 0)
+	{
+		std::memcpy(destination.get_memory(), source.get_memory(), shape->get_size());
+		return;
+	}
+
+	for (std::uint32_t i = 0; i < shape->get_slot_count(); ++i)
+	{
+		const TypeShape::SlotInfo& slot = shape->get_slot(i);
+		if (slot.fieldShape == nullptr)
+			continue;
+
+		ObjectInstance field = source.get_field(i);
+		if (slot.fieldShape->is_reference() && !slot.isNullable)
+		{
+			// a field may point at frame storage too, so it goes through the same
+			// rule: a heap target is shared, a frame-resident one is copied
+			destination.set_field(i, snapshot_interactive_value(field));
+			continue;
+		}
+
+		if (field == nullptr)
+		{
+			if (slot.isNullable)
+				destination.set_field(i, ObjectInstance::null());
+
+			continue;
+		}
+
+		if (slot.isNullable)
+		{
+			ObjectInstance copy = m_collector.allocate_instance(slot.fieldShape);
+			copy_interactive_payload(copy, field, slot.fieldShape);
+			destination.set_field(i, copy);
+			continue;
+		}
+
+		copy_interactive_payload(destination.get_field(i), field, slot.fieldShape);
+	}
+}
+
+ObjectInstance VirtualMachine::snapshot_interactive_value(ObjectInstance value)
+{
+	if (value == nullptr)
+		return ObjectInstance::null();
+
+	const TypeShape* shape = value.get_concrete_shape();
+	if (shape == nullptr)
+		return ObjectInstance::null();
+
+	// a heap object already outlives the frame; only a frame-resident one has to be
+	// copied out before the frame is recycled
+	if (shape->is_reference())
+	{
+		ObjectHeader* header = GarbageCollector::get_header(value.get_memory());
+		if (header != nullptr && !header->is_stack_pinned())
+			return value;
+
+		if (shape->is_array())
+		{
+			const TypeShape* elementShape = shape->get_element_shape();
+			const std::int64_t length = value.array_length();
+			ObjectInstance copy = m_collector.allocate_array(shape, elementShape, length);
+
+			if (elementShape != nullptr)
+				for (std::int64_t i = 0; i < length; ++i)
+					copy.set_array_element(i, value.array_element(i, elementShape), elementShape);
+
+			return copy;
+		}
+
+		if (shape->get_value_kind() == TypeShape::ValueKind::String)
+			return m_collector.allocate_string(value.as_string());
+	}
+
+	// a value lives in the frame's locals or eval region, which the next pop invalidates
+	ObjectInstance cell = m_collector.allocate_instance(shape);
+	copy_interactive_payload(cell, value, shape);
+	return cell;
+}
+
+void VirtualMachine::capture_interactive_locals(CallStackFrame* frame)
+{
+	release_interactive_locals();
+	if (frame == nullptr)
+		return;
+
+	const std::uint16_t count = frame->get_local_count();
+	m_interactiveLocals.reserve(count);
+
+	for (std::uint16_t slot = 0; slot < count; ++slot)
+	{
+		ObjectInstance value = frame->get_local(slot);
+		if (value == nullptr || value.get_shape() == nullptr)
+		{
+			m_interactiveLocals.push_back(ObjectInstance::null());
+			continue;
+		}
+
+		// a value slot and a frame-resident reference would point into the frame that is
+		// about to be recycled, so they travel as copies; a heap object just gets a root
+		ObjectInstance snapshot = snapshot_interactive_value(value);
+		if (snapshot != nullptr)
+			m_collector.add_root(snapshot);
+
+		m_interactiveLocals.push_back(snapshot);
+	}
+}
+
+void VirtualMachine::restore_interactive_locals(CallStackFrame* frame)
+{
+	if (frame == nullptr)
+	{
+		release_interactive_locals();
+		return;
+	}
+
+	const std::size_t count = frame->get_local_count();
+	const std::size_t limit = m_interactiveLocals.size() < count ? m_interactiveLocals.size() : count;
+
+	for (std::size_t slot = 0; slot < limit; ++slot)
+	{
+		ObjectInstance value = m_interactiveLocals[slot];
+		if (value != nullptr)
+			frame->set_local(static_cast<std::uint16_t>(slot), value);
+	}
+
+	// the frame holds everything now, so the roots that carried the values here can go
+	release_interactive_locals();
+}
+
+void VirtualMachine::release_previous_interactive_state()
+{
+	if (m_hasUnhandledException && m_unhandledException != nullptr)
+		m_collector.remove_root(m_unhandledException);
+
+	m_hasUnhandledException = false;
+	m_unhandledException = ObjectInstance::null();
+
+	if (m_interactiveResult != nullptr)
+		m_collector.remove_root(m_interactiveResult);
+
+	m_interactiveResult = ObjectInstance::null();
+}
+
+ObjectInstance VirtualMachine::run_interactive(MethodSymbol* method, std::size_t offset)
+{
+	if (method != m_interactiveMethod)
+	{
+		release_interactive_locals();
+		m_interactiveMethod = method;
+	}
+
+	const FrameLayout* layout = m_pragmatic.find_frame_layout(method);
+	CallStackFrame* frame = push_frame(method, layout);
+
+	// restore before dropping the previous round's roots: a restored reference has to be
+	// reachable from the frame before the only root that kept it goes away
+	restore_interactive_locals(frame);
+	release_previous_interactive_state();
+
+	frame->set_instruction_pointer(offset);
+	execute_frame(frame);
+
+	const bool raised = frame->get_interruption() == InterruptionReason::ExceptionRaised;
+	ObjectInstance exception = frame->get_current_exception();
+
+	ObjectInstance value = ObjectInstance::null();
+	if (!raised && frame->get_eval_depth() > 0)
+	{
+		value = snapshot_interactive_value(frame->peek_entry());
+		if (value != nullptr)
+			m_collector.add_root(value);
+	}
+
+	capture_interactive_locals(frame);
+	pop_frame();
+
+	if (raised)
+	{
+		m_hasUnhandledException = true;
+		m_unhandledException = exception;
+		m_collector.add_root(exception);
+		return ObjectInstance::null();
+	}
+
+	m_interactiveResult = value;
+	return value;
+}
+
 void VirtualMachine::finalize_instance(ObjectInstance instance)
 {
 	if (instance == nullptr)

@@ -188,6 +188,23 @@ std::size_t FrameLayout::planned_locals_bytes() const
 	return bytes;
 }
 
+void FrameLayout::reset_arguments()
+{
+	m_argumentTypes.clear();
+	m_argumentShapes.clear();
+	m_argumentCount = 0;
+	invalidate_slot_plans();
+}
+
+void FrameLayout::reset_variables()
+{
+	m_variableSlots.clear();
+	m_variableShapes.clear();
+	m_variableCount = 0;
+	m_localsBytes = 0;
+	invalidate_slot_plans();
+}
+
 std::uint16_t FrameLayout::add_variable(StructSymbol* type, PlacementVerdict verdict)
 {
 	FrameSlotRecipe recipe = make_recipe(type);

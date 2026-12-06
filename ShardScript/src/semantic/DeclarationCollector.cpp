@@ -200,6 +200,34 @@ void DeclarationCollector::collect_type_parameters(MethodSymbol* owner, const Ty
 	}
 }
 
+void DeclarationCollector::declare_parameters(SyntaxSymbol* symbol, const gmt::vector<ParameterSymbol*>& existing, std::span<ParameterSyntax* const> parameters)
+{
+	if (symbol == nullptr)
+		return;
+
+	if (existing.empty())
+	{
+		for (ParameterSyntax* const& parameter : parameters)
+		{
+			ParameterSymbol* parameterSymbol = lookup_symbol<ParameterSymbol>(parameter);
+			if (parameterSymbol == nullptr)
+				parameterSymbol = m_factory.create_parameter(parameter, symbol);
+
+			declare(parameterSymbol);
+		}
+
+		return;
+	}
+
+	// a later pass over an already-declared callable: its parameters are on the symbol,
+	// so put them in the fresh scope without announcing them a second time
+	for (ParameterSymbol* parameter : existing)
+	{
+		if (get_current_scope()->find_local(parameter->get_name_reference()) == nullptr)
+			get_current_scope()->declare_symbol(parameter);
+	}
+}
+
 void DeclarationCollector::visit_translation_unit(const TranslationUnitSyntax* node)
 {
 	if (node == nullptr)
@@ -484,11 +512,7 @@ void DeclarationCollector::visit_function_declaration(const FunctionDeclarationS
 	collect_type_parameters(symbol, node->get_type_parameters(), ownerParameterOffset);
 
 	if (!(node->get_parameters_list() == nullptr))
-	{
-		const auto parameters = node->get_parameters_list()->get_parameters();
-		for (ParameterSyntax* const& parameter : parameters)
-			declare(m_factory.create_parameter(parameter, symbol));
-	}
+		declare_parameters(symbol, symbol->get_parameters(), node->get_parameters_list()->get_parameters());
 
 	const SyntaxSymbol* parent = symbol->get_parent();
 	if ((parent == nullptr) || is_namespace_scope(parent))
@@ -575,11 +599,7 @@ void DeclarationCollector::visit_operator_declaration(const OperatorDeclarationS
 		ownerType = gmt::as<StructSymbol>(symbol->get_parent());
 
 	if (!(node->get_parameters_list() == nullptr))
-	{
-		const auto parameters = node->get_parameters_list()->get_parameters();
-		for (ParameterSyntax* const& parameter : parameters)
-			declare(m_factory.create_parameter(parameter, symbol));
-	}
+		declare_parameters(symbol, symbol->get_parameters(), node->get_parameters_list()->get_parameters());
 
 	const SyntaxSymbol* parent = symbol->get_parent();
 	if (parent == nullptr)
@@ -663,11 +683,7 @@ void DeclarationCollector::visit_constructor_declaration(const ConstructorDeclar
 	push_scope(symbol);
 
 	if (!(node->get_parameters_list() == nullptr))
-	{
-		const auto parameters = node->get_parameters_list()->get_parameters();
-		for (ParameterSyntax* const& parameter : parameters)
-			declare(m_factory.create_parameter(parameter, symbol));
-	}
+		declare_parameters(symbol, symbol->get_parameters(), node->get_parameters_list()->get_parameters());
 
 	const SyntaxSymbol* parent = symbol->get_parent();
 	if (parent == nullptr)
@@ -774,11 +790,7 @@ void DeclarationCollector::visit_indexator_declaration(const IndexatorDeclaratio
 	push_scope(symbol);
 
 	if (!(node->get_parameters_list() == nullptr))
-	{
-		const auto parameters = node->get_parameters_list()->get_parameters();
-		for (ParameterSyntax* const& parameter : parameters)
-			declare(m_factory.create_parameter(parameter, symbol));
-	}
+		declare_parameters(symbol, symbol->get_parameters(), node->get_parameters_list()->get_parameters());
 
 	const SyntaxSymbol* parent = symbol->get_parent();
 	if (parent == nullptr)

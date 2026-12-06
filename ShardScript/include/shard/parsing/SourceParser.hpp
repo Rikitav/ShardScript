@@ -181,6 +181,24 @@ namespace shard
 
 		void FromSourceProvider(SourceProvider& reader);
 
+		/// <summary>
+		/// Parses one statement into an existing body. The interactive host feeds the parser
+		/// a line at a time, so it needs the body-level entry rather than a translation unit.
+		/// </summary>
+		StatementSyntax* parse_statement(SourceProvider& reader, SyntaxNode* parent);
+
+		/// <summary>
+		/// Parses one member declaration into an existing type, for the interactive host that
+		/// grows a type body one line at a time.
+		/// </summary>
+		MemberDeclarationSyntax* parse_member(SourceProvider& reader, SyntaxNode* parent);
+
+		/// <summary>
+		/// Parses one using directive against an existing translation unit, for the interactive
+		/// host that loads a namespace after the unit already exists.
+		/// </summary>
+		UsingDirectiveSyntax* parse_using(SourceProvider& reader, SyntaxNode* parent);
+
 	private:
 		static AnchorClass anchor_class_of(SyntaxKind kind) noexcept;
 		static bool is_resume_anchor(std::uint32_t anchors, TokenType type) noexcept;

@@ -65,6 +65,15 @@ namespace shard
 		/// </summary>
 		gmt::unique_ptr<AsyncRuntime> m_async;
 
+		/// <summary>
+		/// The line the prompt is running, and its locals carried from one line to the next.
+		/// A frame cannot be kept between lines because its size is fixed when it is made,
+		/// while each line may add slots the earlier layout never had.
+		/// </summary>
+		MethodSymbol* m_interactiveMethod = nullptr;
+		gmt::vector<ObjectInstance> m_interactiveLocals;
+		ObjectInstance m_interactiveResult;
+
 		// ---- methods -----------------------------------------------------------
 
 		// ---- types and dispatch ------------------------------------------------
@@ -87,6 +96,15 @@ namespace shard
 
 		void execute_frame(CallStackFrame* frame);
 		void process_code(CallStackFrame* frame, ByteCodeDecoder& decoder, OpCode opcode);
+
+		// ---- interactive -------------------------------------------------------
+
+		ObjectInstance snapshot_interactive_value(ObjectInstance value);
+		void copy_interactive_payload(ObjectInstance destination, ObjectInstance source, const TypeShape* shape);
+		void capture_interactive_locals(CallStackFrame* frame);
+		void restore_interactive_locals(CallStackFrame* frame);
+		void release_interactive_locals();
+		void release_previous_interactive_state();
 		bool handle_exception_in_frame(CallStackFrame* frame, ByteCodeDecoder& decoder);
 		void drain_defers(CallStackFrame* frame, ByteCodeDecoder& decoder, std::size_t count);
 		void run_defer_body(CallStackFrame* frame, ByteCodeDecoder& decoder, std::size_t target);
@@ -151,6 +169,16 @@ namespace shard
 		/// the destination only ever receives value bytes.
 		/// </summary>
 		ObjectInstance invoke(MethodSymbol* method, std::span<const ObjectInstance> arguments, std::byte* destination = nullptr, std::size_t destinationBytes = 0, const FrameLayout* layout = nullptr, std::uint32_t interfaceSlot = DirectCallSlot);
+
+		/// <summary>
+		/// Runs one line of an interactive method from <paramref name="offset"/> to the RETURN
+		/// that closes it, on a frame freshly laid out for the method as it stands now. Locals
+		/// survive between lines through a snapshot, not through a retained frame.
+		/// </summary>
+		/// <returns>
+		/// The value the line left on the eval stack, or null when it left none.
+		/// </returns>
+		ObjectInstance run_interactive(MethodSymbol* method, std::size_t offset);
 
 		/// <summary>
 		/// Runs the drop the instance's type declares, once per object. The collector calls it at

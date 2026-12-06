@@ -45,6 +45,12 @@ void LayoutGenerator::build_frame(MethodSymbol* method)
 	SemanticModel& model = get_model();
 	FrameLayout& layout = m_pragmatic.get_or_create_frame_layout(method);
 
+	// the pass may run again over a tree that only grew: an interactive line is
+	// appended and the whole tree is re-analyzed. Rebuild from the current node
+	// list instead of appending a second copy of every slot.
+	layout.reset_arguments();
+	layout.reset_variables();
+
 	gmt::inline_vector<StructSymbol*, 4> argumentTypes;
 	if (method->get_linking() == LINK_INSTANCE)
 	{

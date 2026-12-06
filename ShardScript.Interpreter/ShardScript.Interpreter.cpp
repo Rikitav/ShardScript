@@ -21,6 +21,7 @@
 #include <gmt/Containers.hpp>
 #include <gmt/Strings.hpp>
 
+#include "InteractiveConsole.hpp"
 #include "StandardLibrary.hpp"
 
 #include "utilities/flag.h"
@@ -162,6 +163,7 @@ int main(int argc, char* argv[])
 	bool argExcludeStd = false;
 	bool argStats = false;
 	bool argGcStress = false;
+	bool argInteractive = false;
 	Flag_List_Mut argsLibraries{};
 
 	flag_c_bool_var(flagCtx, &argShowHelp, "help", false, "Show this help screen");
@@ -173,6 +175,12 @@ int main(int argc, char* argv[])
 	flag_c_bool_var(flagCtx, &argStats, "stats", false, "Print memory subsystem counters after the program finishes");
 
 	flag_c_bool_var(flagCtx, &argGcStress, "gc-stress", false, "Reconcile before every allocation, to expose a native that holds a fresh object across an allocating call");
+
+	flag_c_bool_var(flagCtx, &argInteractive, "interactive", false, "Start the interactive console");
+	flag_c_set_short_name_by_name(flagCtx, "interactive", "i");
+
+	flag_c_bool_var(flagCtx, &argInteractive, "repl", false, "Start the interactive console");
+	flag_c_set_short_name_by_name(flagCtx, "repl", "r");
 
 	flag_c_bool_var(flagCtx, &argLintOnly, "lint", false, "Check source files for errors without running them");
 
@@ -207,6 +215,57 @@ int main(int argc, char* argv[])
 
 	try
 	{
+		if (argInteractive)
+		{
+			if (hasFiles)
+				std::cout << "warning: source files are ignored in interactive mode" << std::endl;
+
+			CompilationContext context;
+			DiagnosticsContext& diagnostics = context.get_diagnostics();
+
+			gmt::vector<std::filesystem::path> libraryPaths;
+
+			if (!argExcludeStd)
+				collect_libraries_from_directory(std::filesystem::path(whereami::executable_dir()) / "system", libraryPaths);
+
+			for (std::size_t i = 0; i < argsLibraries.count; ++i)
+			{
+				const std::filesystem::path libraryPath(argsLibraries.items[i]);
+				if (!std::filesystem::exists(libraryPath))
+				{
+					std::cerr << "Library not found: " << argsLibraries.items[i] << std::endl;
+					return 1;
+				}
+
+				libraryPaths.push_back(libraryPath);
+			}
+
+			context.add_libraries(libraryPaths);
+
+			if (!flush_diagnostics(diagnostics))
+				return 1;
+
+			register_standard_library(context.get_semantic_model());
+
+			InteractiveConsole console(context);
+
+			context.analyze_tree();
+			if (!flush_diagnostics(diagnostics))
+				return 1;
+
+			context.emit_program();
+			if (!flush_diagnostics(diagnostics))
+				return 1;
+
+			gmt::unique_ptr<ApplicationDomain> domain = context.compile();
+
+			if (argGcStress)
+				domain->get_virtual_machine().get_collector().set_stress_mode(true);
+
+			console.Run(*domain);
+			return 0;
+		}
+
 		if (!hasFiles)
 		{
 			std::cout << "Nothing to do. Run with --help to see usage." << std::endl;

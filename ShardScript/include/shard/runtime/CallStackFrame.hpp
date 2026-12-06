@@ -335,6 +335,7 @@ namespace shard
 
 		SHARD_FORCE_INLINE std::uint16_t get_argument_count() const { return m_argumentCount; }
 		SHARD_FORCE_INLINE std::uint16_t get_variable_count() const { return m_variableCount; }
+		SHARD_FORCE_INLINE std::uint16_t get_local_count() const { return m_localCount; }
 
 		SHARD_FORCE_INLINE ObjectInstance get_local(std::uint16_t slot) const
 		{

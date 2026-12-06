@@ -601,6 +601,79 @@ void ByteCodeEmitter::emit(SyntaxTree& tree)
 	pick_entry_points();
 }
 
+std::size_t ByteCodeEmitter::emit_interactive_statement(MethodSymbol* method, const StatementSyntax* statement)
+{
+	if (method == nullptr || statement == nullptr)
+		return 0;
+
+	m_generatingFor = method;
+	m_layout = m_pragmatic.find_frame_layout(method);
+	m_methodStart = mark_position();
+	const std::size_t lineStart = m_methodStart;
+
+	m_loops.clear();
+	m_clauseEndBacktracks.clear();
+	m_deferScopes.clear();
+	m_discardedCalls.clear();
+
+	m_evalDepth = 0;
+	m_maxEvalDepth = 0;
+	m_maxEvalPayload = 0;
+	m_evalPoisoned = false;
+
+	// the line is its own scope: a defer written at the prompt runs when the line ends
+	m_deferScopes.push_back(0);
+
+	if (statement->get_kind() == SyntaxKind::ExpressionStatement)
+	{
+		const ExpressionStatementSyntax* expressionStatement = gmt::as<ExpressionStatementSyntax>(statement);
+		const ExpressionSyntax* expression = expressionStatement != nullptr ? expressionStatement->get_expression() : nullptr;
+
+		if (expression != nullptr)
+		{
+			// the result is what the prompt prints, so it stays on the stack instead of
+			// being popped the way a discarded statement would
+			expression->accept(*this);
+		}
+	}
+	else
+	{
+		statement->accept(*this);
+	}
+
+	emit_scope_defers();
+	m_encoder.emit_return();
+
+	if (m_layout != nullptr)
+	{
+		// the layout's published depth covers every earlier line, and the frame must be
+		// sized for the deepest line, so this one only ever raises it
+		const std::uint32_t depth = (std::max)(m_layout->get_max_eval_depth(), m_maxEvalDepth);
+		const std::size_t payload = (std::max)(m_layout->get_eval_slot_payload(), m_maxEvalPayload);
+		m_layout->publish_eval_layout(depth, payload, m_evalPoisoned);
+	}
+
+	m_generatingFor = nullptr;
+	m_layout = nullptr;
+
+	// nested bodies are placed after this line so its text range stays contiguous
+	while (!m_pendingLambdaBodies.empty())
+	{
+		auto [node, lambdaMethod] = m_pendingLambdaBodies.front();
+		m_pendingLambdaBodies.erase(m_pendingLambdaBodies.begin());
+
+		begin_method(lambdaMethod);
+		emit_body(node->get_body());
+		end_method();
+	}
+
+	emit_pending_instantiations();
+
+	// begin_method moved m_methodStart on while the nested bodies were emitted; the
+	// host resumes at this line, not at the last body placed after it
+	return lineStart;
+}
+
 bool ByteCodeEmitter::is_entry_point_candidate(MethodSymbol* method)
 {
 	if (method->get_name() != L"Main")

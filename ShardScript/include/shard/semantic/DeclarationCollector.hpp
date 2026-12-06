@@ -25,6 +25,7 @@
 #include <shard/parsing/nodes/members/StructDeclarationSyntax.hpp>
 
 #include <cstdint>
+#include <span>
 
 namespace shard
 {
@@ -34,6 +35,13 @@ namespace shard
 
 		void collect_type_parameters(StructSymbol* owner, const TypeParametersListSyntax* list, std::uint16_t ownerParameterOffset = 0);
 		void collect_type_parameters(MethodSymbol* owner, const TypeParametersListSyntax* list, std::uint16_t ownerParameterOffset = 0);
+
+		/// <summary>
+		/// Declares a callable's parameters, reusing the symbols a first pass created.
+		/// The interactive host re-analyzes a tree it only appended to, and a pass that
+		/// declared a second 'name' into the same method scope would fault.
+		/// </summary>
+		void declare_parameters(SyntaxSymbol* symbol, const gmt::vector<ParameterSymbol*>& existing, std::span<ParameterSyntax* const> parameters);
 
 		SyntaxSymbol* get_declaration_parent();
 

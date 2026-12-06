@@ -129,6 +129,18 @@ namespace shard
 
 		// ---- variables ---------------------------------------------------------
 
+		/// <summary>
+		/// Drops every argument a previous layout pass added, so a repeated pass rebuilds
+		/// the list instead of appending to it a second time.
+		/// </summary>
+		void reset_arguments();
+
+		/// <summary>
+		/// Drops every variable a previous layout pass added. Emitter temporaries are
+		/// dropped with them, and a fresh pass adds the ones the new code needs.
+		/// </summary>
+		void reset_variables();
+
 		std::uint16_t add_variable(StructSymbol* type, PlacementVerdict verdict = PlacementVerdict::Heap);
 		std::uint16_t add_temporary(StructSymbol* type, const TypeShape* shape, PlacementVerdict verdict);
 		bool seal_variable(std::uint16_t variableIndex, StructSymbol* type, PlacementVerdict verdict = PlacementVerdict::Heap);

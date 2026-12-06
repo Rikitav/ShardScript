@@ -327,6 +327,21 @@ void SourceParser::FromSourceProvider(SourceProvider& reader)
 	m_syntaxTree.add_unit(unit);
 }
 
+StatementSyntax* SourceParser::parse_statement(SourceProvider& reader, SyntaxNode* parent)
+{
+	return read_statement(reader, parent);
+}
+
+MemberDeclarationSyntax* SourceParser::parse_member(SourceProvider& reader, SyntaxNode* parent)
+{
+	return read_member_declaration(reader, parent);
+}
+
+UsingDirectiveSyntax* SourceParser::parse_using(SourceProvider& reader, SyntaxNode* parent)
+{
+	return read_using_directive(reader, parent);
+}
+
 TranslationUnitSyntax* SourceParser::read_compilation_unit(SourceProvider& reader)
 {
 	gmt::Arena& arena = m_syntaxTree.get_arena();

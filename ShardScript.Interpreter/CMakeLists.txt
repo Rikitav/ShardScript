@@ -5,6 +5,7 @@ include("cmake/cppdap.cmake")
 
 set(INTERPRETER_SOURCES
 	ShardScript.Interpreter.cpp
+	InteractiveConsole.cpp
 	StandardLibrary.cpp
 	utilities/impls/flag.cpp
 	utilities/impls/glob.cpp
@@ -12,6 +13,7 @@ set(INTERPRETER_SOURCES
 )
 
 set(INTERPRETER_HEADERS
+	InteractiveConsole.hpp
 	StandardLibrary.hpp
 	utilities/flag.h
 	utilities/glob.h

@@ -5,6 +5,7 @@
 #include <shard/parsing/nodes/BlockSyntax.hpp>
 #include <shard/parsing/nodes/ExpressionSyntax.hpp>
 #include <shard/parsing/nodes/StatementSyntax.hpp>
+#include <shard/parsing/nodes/statements/ExpressionStatementSyntax.hpp>
 #include <shard/parsing/nodes/expressions/BinaryExpressionSyntax.hpp>
 #include <shard/parsing/nodes/expressions/IndexatorExpressionSyntax.hpp>
 #include <shard/parsing/nodes/expressions/LambdaExpressionSyntax.hpp>
@@ -190,6 +191,16 @@ namespace shard
 		ByteCodeEmitter(VirtualProgramImage& image, SemanticModel& model, PragmaticModel& pragmatic, DiagnosticsContext& diagnostics);
 
 		void emit(SyntaxTree& tree);
+
+		/// <summary>
+		/// Emits one more statement into an interactive entry point, after the code already
+		/// emitted for that method, and closes the line with a RETURN so the host can run it
+		/// alone. An expression statement keeps its value on the eval stack for the host.
+		/// </summary>
+		/// <returns>
+		/// The text offset the line starts at, which is where the host resumes the method.
+		/// </returns>
+		std::size_t emit_interactive_statement(MethodSymbol* method, const StatementSyntax* statement);
 
 		void visit_function_declaration(const FunctionDeclarationSyntax* node) override;
 		void visit_operator_declaration(const OperatorDeclarationSyntax* node) override;
