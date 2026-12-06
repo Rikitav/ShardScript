@@ -7,6 +7,7 @@ set(INTERPRETER_SOURCES
 	ShardScript.Interpreter.cpp
 	InteractiveConsole.cpp
 	StandardLibrary.cpp
+	utilities/impls/console.cpp
 	utilities/impls/flag.cpp
 	utilities/impls/glob.cpp
 	utilities/impls/whereami.cpp
@@ -15,6 +16,7 @@ set(INTERPRETER_SOURCES
 set(INTERPRETER_HEADERS
 	InteractiveConsole.hpp
 	StandardLibrary.hpp
+	utilities/console.hpp
 	utilities/flag.h
 	utilities/glob.h
 	utilities/whereami.h

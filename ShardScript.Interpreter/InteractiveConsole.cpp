@@ -4,6 +4,8 @@
 #include <ShardScript.hpp>
 #include <InteractiveConsole.hpp>
 
+#include "utilities/console.hpp"
+
 using namespace shard;
 
 namespace
@@ -603,6 +605,8 @@ void InteractiveConsole::Run(ApplicationDomain& domain)
 	{
 		try
 		{
+			shard::interpreter::move_to_new_line_if_needed();
+
 			const gmt::wstring line = read_line();
 			if (line.empty())
 				continue;
