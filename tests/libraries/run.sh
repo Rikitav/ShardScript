@@ -2,9 +2,9 @@
 # Tests for the native libraries under ShardScript.Framework.
 #
 # They are kept out of tests/semantic and tests/async because those run with no
-# -l flags: a script here needs the framework DLLs loaded next to shard.exe.
+# -l flags: a script here needs the framework libraries loaded next to shard.
 #
-#   ./tests/libraries/run.sh [build-dir]        default: out/build/x64-clang-debug-optimized
+#   ./tests/libraries/run.sh [build-dir]
 #
 # Every script runs twice. The second run passes --gc-stress, so a reconcile
 # fires before every single allocation and any native code that holds a fresh
@@ -21,18 +21,67 @@ set -uo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
 
-build="${1:-out/build/x64-clang-debug-optimized}"
+if [ $# -ge 1 ]; then
+	build="$1"
+else
+	case "$(uname -s)" in
+		MINGW*|MSYS*|CYGWIN*|Windows_NT)
+			candidates=(
+				out/build/windows/x64-clang-debug
+				out/build/windows/x64-clang-release
+				out/build/windows/x64-debug
+				out/build/windows/x64-release
+			)
+			;;
+		*)
+			candidates=(
+				out/build/linux/x64-debug
+				out/build/linux/x64-clang-debug
+				out/build/linux/x64-release
+				out/build/linux/x64-clang-release
+			)
+			;;
+	esac
+	build="${candidates[0]}"
+	for candidate in "${candidates[@]}"; do
+		if [ -x "$candidate/bin/shard.exe" ] || [ -x "$candidate/bin/shard" ]; then
+			build="$candidate"
+			break
+		fi
+	done
+fi
+
 bin="$build/bin"
 
-if [ ! -x "$bin/shard.exe" ]; then
-	echo "no interpreter at $bin/shard.exe (build it first, or pass a build dir)" >&2
+if [ ! -d "$bin" ]; then
+	echo "no output directory at $bin (build it first, or pass a build dir)" >&2
+	exit 1
+fi
+
+abs_bin="$(cd "$bin" && pwd)"
+
+if [ -x "$bin/shard.exe" ]; then
+	shard_bin="$bin/shard.exe"
+	lib_ext="dll"
+	use_win_paths=1
+elif [ -x "$bin/shard" ]; then
+	shard_bin="$bin/shard"
+	lib_ext="so"
+	use_win_paths=0
+else
+	echo "no interpreter at $bin/shard[.exe] (build it first, or pass a build dir)" >&2
 	exit 1
 fi
 
 libraries=()
-for name in Streams Collections Linq; do
-	if [ -f "$bin/$name.dll" ]; then
-		libraries+=(-l "$bin/$name.dll")
+for name in Mathlib Streams Collections Linq FileSystem; do
+	lib_file="$abs_bin/lib$name.$lib_ext"
+	if [ -f "$lib_file" ]; then
+		if [ "$use_win_paths" -eq 1 ] && command -v cygpath >/dev/null 2>&1; then
+			libraries+=(-l "$(cygpath -w "$lib_file")")
+		else
+			libraries+=(-l "$lib_file")
+		fi
 	fi
 done
 
@@ -48,7 +97,7 @@ run_script()
 {
 	local script="$1"
 	shift
-	"$bin/shard.exe" "${libraries[@]}" "$@" "$script" 2>&1
+	"$shard_bin" "${libraries[@]}" "$@" "$script" 2>&1
 }
 
 failed=0

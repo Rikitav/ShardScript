@@ -2,30 +2,82 @@
   "version": 6,
   "cmakeMinimumRequired": {
     "major": 3,
-    "minor": 30,
+    "minor": 25,
     "patch": 0
   },
   "configurePresets": [
     {
-      "name": "x64-clang-debug",
-      "displayName": "x64 clang-cl Debug (AVX2, ThinLTO)",
-      "description": "Native x86-64 Windows Debug build. Run from a Visual Studio developer environment (or use build_optimized.bat).",
+      "name": "windows-base",
+      "hidden": true,
       "generator": "Ninja",
-      "binaryDir": "${sourceDir}/out/build/x64-clang-debug-optimized",
+      "architecture": {
+        "value": "x64",
+        "strategy": "external"
+      },
+      "toolset": {
+        "value": "host=x64",
+        "strategy": "external"
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      }
+    },
+    {
+      "name": "linux-base",
+      "hidden": true,
+      "generator": "Ninja",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      }
+    },
+    {
+      "name": "windows-x64-debug",
+      "displayName": "Windows x64 MSVC Debug",
+      "description": "Native x86-64 Windows Debug build using MSVC (cl).",
+      "inherits": "windows-base",
+      "binaryDir": "${sourceDir}/out/build/windows/x64-debug",
+      "installDir": "${sourceDir}/out/install/windows/x64-debug",
       "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Debug",
-        "CMAKE_C_COMPILER": "clang-cl",
-        "CMAKE_CXX_COMPILER": "clang-cl",
+        "CMAKE_BUILD_TYPE": "Debug"
+      }
+    },
+    {
+      "name": "windows-x64-release",
+      "displayName": "Windows x64 MSVC Release (AVX2, LTCG)",
+      "description": "Native x86-64 Windows Release build using MSVC (cl).",
+      "inherits": "windows-base",
+      "binaryDir": "${sourceDir}/out/build/windows/x64-release",
+      "installDir": "${sourceDir}/out/install/windows/x64-release",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
         "SHARD_ENABLE_AVX2": "ON",
         "SHARD_ENABLE_LTO": "ON"
       }
     },
     {
-      "name": "x64-clang-release",
-      "displayName": "x64 clang-cl Release (AVX2, ThinLTO)",
-      "description": "Native x86-64 Windows Release build. Run from a Visual Studio developer environment (or use build_optimized.bat).",
-      "generator": "Ninja",
-      "binaryDir": "${sourceDir}/out/build/x64-clang-release-optimized",
+      "name": "windows-x64-clang-debug",
+      "displayName": "Windows x64 clang-cl Debug",
+      "description": "Native x86-64 Windows Debug build using clang-cl.",
+      "inherits": "windows-base",
+      "binaryDir": "${sourceDir}/out/build/windows/x64-clang-debug",
+      "installDir": "${sourceDir}/out/install/windows/x64-clang-debug",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_C_COMPILER": "clang-cl",
+        "CMAKE_CXX_COMPILER": "clang-cl"
+      }
+    },
+    {
+      "name": "windows-x64-clang-release",
+      "displayName": "Windows x64 clang-cl Release (AVX2, ThinLTO)",
+      "description": "Native x86-64 Windows Release build using clang-cl with AVX2 and ThinLTO.",
+      "inherits": "windows-base",
+      "binaryDir": "${sourceDir}/out/build/windows/x64-clang-release",
+      "installDir": "${sourceDir}/out/install/windows/x64-clang-release",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
         "CMAKE_C_COMPILER": "clang-cl",
@@ -35,24 +87,164 @@
       }
     },
     {
-      "name": "x64-clang-pgo",
-      "displayName": "x64 clang-cl Release (PGO, AVX2, ThinLTO)",
-      "description": "Release build using the merged LLVM profile in out/perf/pgo.profdata. Generate it with out/perf/build_pgo_instr.bat + run_pgo_workload.sh.",
-      "inherits": "x64-clang-release",
-      "binaryDir": "${sourceDir}/out/build/x64-clang-pgo-optimized",
+      "name": "windows-x64-clang-asan",
+      "displayName": "Windows x64 clang-cl Debug (ASan)",
+      "description": "Native x86-64 Windows Debug build using clang-cl with AddressSanitizer.",
+      "inherits": "windows-x64-clang-debug",
+      "binaryDir": "${sourceDir}/out/build/windows/x64-clang-asan",
+      "installDir": "${sourceDir}/out/install/windows/x64-clang-asan",
+      "cacheVariables": {
+        "ENABLE_ASAN": "ON"
+      }
+    },
+    {
+      "name": "windows-x64-clang-pgo",
+      "displayName": "Windows x64 clang-cl Release (PGO, AVX2, ThinLTO)",
+      "description": "Release build using the merged LLVM profile in out/perf/pgo.profdata.",
+      "inherits": "windows-x64-clang-release",
+      "binaryDir": "${sourceDir}/out/build/windows/x64-clang-pgo",
+      "installDir": "${sourceDir}/out/install/windows/x64-clang-pgo",
       "cacheVariables": {
         "SHARD_PGO_PROFILE": "${sourceDir}/out/perf/pgo.profdata"
+      }
+    },
+    {
+      "name": "linux-x64-debug",
+      "displayName": "Linux x64 Debug",
+      "description": "Native x86-64 Linux Debug build using the system default compiler.",
+      "inherits": "linux-base",
+      "binaryDir": "${sourceDir}/out/build/linux/x64-debug",
+      "installDir": "${sourceDir}/out/install/linux/x64-debug",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug"
+      }
+    },
+    {
+      "name": "linux-x64-release",
+      "displayName": "Linux x64 Release (AVX2, LTO)",
+      "description": "Native x86-64 Linux Release build using the system default compiler.",
+      "inherits": "linux-base",
+      "binaryDir": "${sourceDir}/out/build/linux/x64-release",
+      "installDir": "${sourceDir}/out/install/linux/x64-release",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "SHARD_ENABLE_AVX2": "ON",
+        "SHARD_ENABLE_LTO": "ON"
+      }
+    },
+    {
+      "name": "linux-x64-clang-debug",
+      "displayName": "Linux x64 Clang Debug",
+      "description": "Native x86-64 Linux Debug build using Clang.",
+      "inherits": "linux-base",
+      "binaryDir": "${sourceDir}/out/build/linux/x64-clang-debug",
+      "installDir": "${sourceDir}/out/install/linux/x64-clang-debug",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_C_COMPILER": "clang",
+        "CMAKE_CXX_COMPILER": "clang++"
+      }
+    },
+    {
+      "name": "linux-x64-clang-release",
+      "displayName": "Linux x64 Clang Release (AVX2, ThinLTO)",
+      "description": "Native x86-64 Linux Release build using Clang with AVX2 and ThinLTO.",
+      "inherits": "linux-base",
+      "binaryDir": "${sourceDir}/out/build/linux/x64-clang-release",
+      "installDir": "${sourceDir}/out/install/linux/x64-clang-release",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_C_COMPILER": "clang",
+        "CMAKE_CXX_COMPILER": "clang++",
+        "SHARD_ENABLE_AVX2": "ON",
+        "SHARD_ENABLE_LTO": "ON"
+      }
+    },
+    {
+      "name": "linux-x64-asan",
+      "displayName": "Linux x64 Debug (ASan)",
+      "description": "Native x86-64 Linux Debug build with AddressSanitizer.",
+      "inherits": "linux-x64-debug",
+      "binaryDir": "${sourceDir}/out/build/linux/x64-asan",
+      "installDir": "${sourceDir}/out/install/linux/x64-asan",
+      "cacheVariables": {
+        "ENABLE_ASAN": "ON"
       }
     }
   ],
   "buildPresets": [
     {
-      "name": "x64-clang-release",
-      "configurePreset": "x64-clang-release"
+      "name": "windows-build-base",
+      "hidden": true,
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      }
     },
     {
-      "name": "x64-clang-pgo",
-      "configurePreset": "x64-clang-pgo"
+      "name": "linux-build-base",
+      "hidden": true,
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      }
+    },
+    {
+      "name": "windows-x64-debug",
+      "inherits": "windows-build-base",
+      "configurePreset": "windows-x64-debug"
+    },
+    {
+      "name": "windows-x64-release",
+      "inherits": "windows-build-base",
+      "configurePreset": "windows-x64-release"
+    },
+    {
+      "name": "windows-x64-clang-debug",
+      "inherits": "windows-build-base",
+      "configurePreset": "windows-x64-clang-debug"
+    },
+    {
+      "name": "windows-x64-clang-release",
+      "inherits": "windows-build-base",
+      "configurePreset": "windows-x64-clang-release"
+    },
+    {
+      "name": "windows-x64-clang-asan",
+      "inherits": "windows-build-base",
+      "configurePreset": "windows-x64-clang-asan"
+    },
+    {
+      "name": "windows-x64-clang-pgo",
+      "inherits": "windows-build-base",
+      "configurePreset": "windows-x64-clang-pgo"
+    },
+    {
+      "name": "linux-x64-debug",
+      "inherits": "linux-build-base",
+      "configurePreset": "linux-x64-debug"
+    },
+    {
+      "name": "linux-x64-release",
+      "inherits": "linux-build-base",
+      "configurePreset": "linux-x64-release"
+    },
+    {
+      "name": "linux-x64-clang-debug",
+      "inherits": "linux-build-base",
+      "configurePreset": "linux-x64-clang-debug"
+    },
+    {
+      "name": "linux-x64-clang-release",
+      "inherits": "linux-build-base",
+      "configurePreset": "linux-x64-clang-release"
+    },
+    {
+      "name": "linux-x64-asan",
+      "inherits": "linux-build-base",
+      "configurePreset": "linux-x64-asan"
     }
   ]
 }

@@ -32,4 +32,4 @@ else()
     set(CPPDAP_LIBRARIES Threads::Threads)
 endif()
 
-set_source_files_properties(${CPPDAP_SOURCES} PROPERTIES COMPILE_FLAGS "-w")
+shard_suppress_warnings(${CPPDAP_SOURCES})

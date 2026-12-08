@@ -1,2 +1,6 @@
-cmake -S . -B out/build/x64-debug -G Ninja -DCMAKE_BUILD_TYPE=Debug
-cmake --build out/build/x64-debug -j$(nproc)
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+
+cmake --preset linux-x64-debug
+cmake --build --preset linux-x64-debug -j"$(nproc)"

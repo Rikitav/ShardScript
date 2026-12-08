@@ -366,6 +366,7 @@ FodyWeavers.xsd
 RCa*
 /build
 /build-vs
+/cmake-build-*/
 /.idea
 
 # documentation Artifacts

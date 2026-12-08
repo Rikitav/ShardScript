@@ -31,14 +31,23 @@ ACCEPTED_EXIT_CODES = {0, 1, 2, 3}
 
 
 def find_compiler() -> str:
-    candidates = [
-        os.environ.get("SHARD_BIN"),
-        "out/build/collections-check/bin/shard.exe",
-        "out/build/x64-clang-debug-optimized/bin/shard.exe",
-        "out/build/x64-clang-release-optimized/bin/shard.exe",
-        "build/bin/shard.exe",
-        "build/bin/shard",
-    ]
+    if os.name == "nt":
+        platform_candidates = [
+            "out/build/windows/x64-clang-debug/bin/shard.exe",
+            "out/build/windows/x64-clang-release/bin/shard.exe",
+            "out/build/windows/x64-debug/bin/shard.exe",
+            "out/build/windows/x64-release/bin/shard.exe",
+            "build/bin/shard.exe",
+        ]
+    else:
+        platform_candidates = [
+            "out/build/linux/x64-debug/bin/shard",
+            "out/build/linux/x64-clang-debug/bin/shard",
+            "out/build/linux/x64-release/bin/shard",
+            "out/build/linux/x64-clang-release/bin/shard",
+            "build/bin/shard",
+        ]
+    candidates = [os.environ.get("SHARD_BIN"), *platform_candidates]
     # look next to the current directory first, then from the repository root
     roots = [Path.cwd(), Path(__file__).resolve().parent.parent.parent]
     for candidate in candidates:
