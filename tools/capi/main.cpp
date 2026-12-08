@@ -83,13 +83,38 @@ enum class Shape
 	NarrowStringView,
 	Path,
 	Enum,
-	Handle,       // a record from the API, passed as its handle typedef
-	Pointer,      // void* or a pointer to an element the surface already knows
-	OwningRecord, // a unique_ptr<Record>: boxed on the way out, moved on the way in
-	Span,         // not expressible in C without an element size contract
-	Vector,       // same
+	Handle,          // a record from the API, passed as its handle typedef
+	Pointer,         // void* or a pointer to an element the surface already knows
+	OwningRecord,    // a unique_ptr<Record>: released on the way out, moved on the way in
+	Span,            // std::span<T>: (ptr, count) in, buffer-fill or boxed span out
+	InitializerList, // std::initializer_list<T>: (ptr, count) in
+	Vector,          // std::vector / gmt::vector: (ptr, count) in, buffer-fill out
+	FlatMap,         // gmt::FlatMap<K, V>: buffer-fill out
+	Set,             // std::unordered_set / gmt::unordered_set: buffer-fill out
+	Map,             // std::unordered_map / gmt::unordered_map: buffer-fill out
+	Optional,        // std::optional<T>: boxed on the way out
+	Function,        // std::function<...>: C callback typedef
 	Iterator,
 	Unknown,
+};
+
+/// How a classified parameter or return lowers across the C ABI boundary.
+enum class Lowering
+{
+	Void,
+	Direct,       // passed/returned directly as C value
+	Pointer,      // void* or T* passed/returned as pointer
+	Handle,       // opaque shard_T_t handle
+	CString,      // const char* / const wchar_t* input string or path
+	PointerCount, // (const Elem* ptr, size_t count) input array-like
+	OpaqueHandle, // non-const lvalue ref to container/string passed as opaque pointer
+	BufferFill,   // (Elem* buffer, size_t buffer_len, size_t* out_len) -> shard_status_t
+	Callback,     // C function pointer typedef
+	OwnedRelease, // unique_ptr<T> return: releases raw T* via out_handle
+	OwnedTake,    // unique_ptr<T> param: takes ownership from caller
+	OutBox,       // std::optional<T> or std::span<ValueRecord>: boxed void** out_value
+	OutHandle,    // value-returned API record: allocated/boxed out_value + status
+	Unsupported,
 };
 
 static llvm::StringRef shape_name(Shape S)
@@ -112,26 +137,134 @@ static llvm::StringRef shape_name(Shape S)
 	case Shape::Pointer: return "pointer";
 	case Shape::OwningRecord: return "unique_ptr";
 	case Shape::Span: return "span";
+	case Shape::InitializerList: return "initializer_list";
 	case Shape::Vector: return "vector";
+	case Shape::FlatMap: return "flat_map";
+	case Shape::Set: return "set";
+	case Shape::Map: return "map";
+	case Shape::Optional: return "optional";
+	case Shape::Function: return "function";
 	case Shape::Iterator: return "iterator";
 	default: return "unknown";
 	}
 }
 
-static bool expressible(Shape S)
+static llvm::StringRef lowering_name(Lowering L)
 {
-	return (S != Shape::Span) && (S != Shape::Vector) && (S != Shape::Iterator) && (S != Shape::Unknown);
+	switch (L)
+	{
+	case Lowering::Void: return "void";
+	case Lowering::Direct: return "direct";
+	case Lowering::Pointer: return "pointer";
+	case Lowering::Handle: return "handle";
+	case Lowering::CString: return "cstring";
+	case Lowering::PointerCount: return "pointer_count";
+	case Lowering::OpaqueHandle: return "opaque_handle";
+	case Lowering::BufferFill: return "buffer_fill";
+	case Lowering::Callback: return "callback";
+	case Lowering::OwnedRelease: return "owned_release";
+	case Lowering::OwnedTake: return "owned_take";
+	case Lowering::OutBox: return "out_box";
+	case Lowering::OutHandle: return "out_handle";
+	default: return "unsupported";
+	}
 }
 
-/// One classified type, plus the record it names when it names one.
+/// One classified type, plus the record it names and its ABI lowering.
 struct MappedType
 {
 	QualType Type;
 	Shape ShapeKind = Shape::Unknown;
+	Lowering Abi = Lowering::Unsupported;
 	const CXXRecordDecl* Record = nullptr;
-	QualType Element; // span/vector element, unique_ptr pointee
+	QualType Key;     // map key
+	QualType Element; // span/vector/set/map/optional/function/unique_ptr pointee
+	bool IndirectContainer = false;
 	std::string Spelling;
 };
+
+static Lowering compute_lowering(const MappedType& M, bool IsReturn)
+{
+	const QualType T = M.Type;
+	const bool IsNonConstLValRef = T->isLValueReferenceType() && !T->getPointeeType().isConstQualified();
+
+	switch (M.ShapeKind)
+	{
+	case Shape::Void:
+		return Lowering::Void;
+
+	case Shape::Boolean:
+	case Shape::Integer:
+	case Shape::Unsigned:
+	case Shape::Floating:
+	case Shape::Character:
+	case Shape::Enum:
+		if (!IsReturn && IsNonConstLValRef)
+			return Lowering::Pointer;
+		return Lowering::Direct;
+
+	case Shape::Pointer:
+		return Lowering::Pointer;
+
+	case Shape::WideString:
+	case Shape::WideStringView:
+	case Shape::NarrowString:
+	case Shape::NarrowStringView:
+	case Shape::Path:
+		if (IsReturn)
+			return Lowering::BufferFill;
+		if (IsNonConstLValRef &&
+			(M.ShapeKind == Shape::WideString || M.ShapeKind == Shape::NarrowString || M.ShapeKind == Shape::Path))
+			return Lowering::OpaqueHandle;
+		return Lowering::CString;
+
+	case Shape::InitializerList:
+		return IsReturn ? Lowering::Unsupported : Lowering::PointerCount;
+
+	case Shape::Span:
+		if (!IsReturn)
+			return Lowering::PointerCount;
+		// Spans of value records keep the box because a C caller cannot size or build elements;
+		// spans of pointers/handles/scalars fill a caller buffer.
+		if (!M.Element.isNull() && !M.Element->isPointerType() && !M.Element->isBuiltinType() && !M.Element->isEnumeralType())
+			return Lowering::OutBox;
+		return Lowering::BufferFill;
+
+	case Shape::Vector:
+	case Shape::FlatMap:
+	case Shape::Set:
+	case Shape::Map:
+		if (IsReturn)
+			return Lowering::BufferFill;
+		if (IsNonConstLValRef)
+			return Lowering::OpaqueHandle;
+		return Lowering::PointerCount;
+
+	case Shape::OwningRecord:
+		return IsReturn ? Lowering::OwnedRelease : Lowering::OwnedTake;
+
+	case Shape::Optional:
+		return IsReturn ? Lowering::OutBox : Lowering::Unsupported;
+
+	case Shape::Function:
+		return Lowering::Callback;
+
+	case Shape::Handle:
+		if (IsReturn)
+			return (T->isPointerType() || T->isReferenceType()) ? Lowering::Handle : Lowering::OutHandle;
+		return Lowering::Handle;
+
+	case Shape::Iterator:
+	case Shape::Unknown:
+	default:
+		return Lowering::Unsupported;
+	}
+}
+
+static bool expressible(const MappedType& M)
+{
+	return M.ShapeKind != Shape::Unknown && M.Abi != Lowering::Unsupported;
+}
 
 /// One parameter or return of a scanned declaration.
 struct ParamInfo
@@ -198,30 +331,46 @@ static const CXXRecordDecl* record_of(QualType T)
 	return nullptr;
 }
 
-/// The template arguments of a specialization, empty when the type is not one.
-static llvm::SmallVector<QualType, 2> template_arguments(QualType T)
+/// Extracts the canonical template name and type arguments when T is a template
+/// specialization (handling typedefs and alias templates like gmt::wstring and
+/// gmt::vector by inspecting the canonical RecordType when concrete).
+static bool decompose_template(QualType T, std::string& OutName, llvm::SmallVectorImpl<QualType>& OutArgs)
 {
-	T = T.getCanonicalType();
-	if (const auto* Spec = T->getAs<TemplateSpecializationType>())
-	{
-		llvm::SmallVector<QualType, 2> Args;
-		for (const TemplateArgument& Arg : Spec->template_arguments())
-			if (Arg.getKind() == TemplateArgument::Type)
-				Args.push_back(Arg.getAsType());
-		return Args;
-	}
+	OutArgs.clear();
+	QualType Canon = T.getCanonicalType();
 
-	if (const auto* RT = T->getAs<RecordType>())
+	if (const auto* RT = Canon->getAs<RecordType>())
+	{
 		if (const auto* Spec = dyn_cast<ClassTemplateSpecializationDecl>(RT->getDecl()))
 		{
-			llvm::SmallVector<QualType, 2> Args;
-			for (const TemplateArgument& Arg : Spec->getTemplateArgs().asArray())
-				if (Arg.getKind() == TemplateArgument::Type)
-					Args.push_back(Arg.getAsType());
-			return Args;
+			if (const auto* TD = Spec->getSpecializedTemplate())
+			{
+				OutName = TD->getQualifiedNameAsString();
+				for (const TemplateArgument& Arg : Spec->getTemplateArgs().asArray())
+				{
+					if (Arg.getKind() == TemplateArgument::Type)
+						OutArgs.push_back(Arg.getAsType());
+				}
+				return true;
+			}
 		}
+	}
 
-	return {};
+	if (const auto* Spec = T->getAs<TemplateSpecializationType>())
+	{
+		if (const auto* TD = Spec->getTemplateName().getAsTemplateDecl())
+		{
+			OutName = TD->getQualifiedNameAsString();
+			for (const TemplateArgument& Arg : Spec->template_arguments())
+			{
+				if (Arg.getKind() == TemplateArgument::Type)
+					OutArgs.push_back(Arg.getAsType());
+			}
+			return true;
+		}
+	}
+
+	return false;
 }
 
 static bool has_dependent_arguments(llvm::SmallVectorImpl<QualType>& Args)
@@ -240,46 +389,37 @@ class Classifier
 	ASTContext& Context;
 	Inventory& Out;
 
-public:
-	Classifier(ASTContext& Context, Inventory& Out) : Context(Context), Out(Out) {}
-
-	MappedType classify(QualType T)
+	bool classify_bare(QualType Bare, MappedType& Info)
 	{
-		MappedType Info;
-		Info.Type = T;
-		Info.Spelling = T.getAsString(Context.getPrintingPolicy());
-
-		QualType Bare = T.getNonReferenceType().getUnqualifiedType();
-
 		if (Bare->isVoidType())
 		{
 			Info.ShapeKind = Shape::Void;
-			return Info;
+			return true;
 		}
 
 		if (Bare->isNullPtrType())
 		{
 			// std::nullptr_t crosses the boundary as a null void*, which is what it holds
 			Info.ShapeKind = Shape::Pointer;
-			return Info;
+			return true;
 		}
 
 		if (Bare->isBooleanType())
 		{
 			Info.ShapeKind = Shape::Boolean;
-			return Info;
+			return true;
 		}
 
 		if (Bare->isEnumeralType())
 		{
 			Info.ShapeKind = Shape::Enum;
-			return Info;
+			return true;
 		}
 
 		if (Bare->isFloatingType())
 		{
 			Info.ShapeKind = Shape::Floating;
-			return Info;
+			return true;
 		}
 
 		if (Bare->isIntegerType())
@@ -287,88 +427,156 @@ public:
 			Info.ShapeKind = Bare->isUnsignedIntegerType() ? Shape::Unsigned : Shape::Integer;
 			if (Bare->isWideCharType())
 				Info.ShapeKind = Shape::Character;
-			return Info;
-		}
-
-		// a pointer is expressible as itself; the element only has to exist
-		if (Bare->isPointerType())
-		{
-			Info.ShapeKind = Shape::Pointer;
-			Info.Element = Bare->getPointeeType();
-			return Info;
+			return true;
 		}
 
 		// std::filesystem::path, the one non-string type that carries text
-		if (const auto* RT = Bare->getAs<RecordType>())
+		if (const auto* RT = Bare.getCanonicalType()->getAs<RecordType>())
 		{
 			const std::string Name = qualified_name(RT->getDecl());
-			if (Name == "std::filesystem::path")
+			if (Name == "std::filesystem::path" || Name == "std::filesystem::__cxx11::path")
 			{
 				Info.ShapeKind = Shape::Path;
-				return Info;
+				return true;
 			}
 		}
 
-		if (const auto* Spec = Bare->getAs<TemplateSpecializationType>())
+		std::string TplName;
+		llvm::SmallVector<QualType, 4> Args;
+		if (decompose_template(Bare, TplName, Args))
 		{
-			if (const auto* TD = Spec->getTemplateName().getAsTemplateDecl())
+			if (TplName == "std::basic_string" || TplName == "std::basic_string_view")
 			{
-				const std::string Name = TD->getQualifiedNameAsString();
-				llvm::SmallVector<QualType, 2> Args = template_arguments(Bare);
+				const bool Wide = !Args.empty() && Args[0]->isWideCharType();
+				const bool View = TplName.ends_with("_view");
+				Info.ShapeKind = Wide ? (View ? Shape::WideStringView : Shape::WideString)
+				                      : (View ? Shape::NarrowStringView : Shape::NarrowString);
+				return true;
+			}
 
-				if (Name == "std::basic_string" || Name == "std::basic_string_view")
-				{
-					const bool Wide = !Args.empty() && Args[0]->isWideCharType();
-					const bool View = Name.ends_with("_view");
-					Info.ShapeKind = Wide ? (View ? Shape::WideStringView : Shape::WideString)
-					                      : (View ? Shape::NarrowStringView : Shape::NarrowString);
-					return Info;
-				}
+			if (TplName == "std::span")
+			{
+				Info.ShapeKind = Shape::Span;
+				Info.Element = Args.empty() ? QualType() : Args[0];
+				return true;
+			}
 
-				if (Name == "std::span")
-				{
-					Info.ShapeKind = Shape::Span;
-					Info.Element = Args.empty() ? QualType() : Args[0];
-					return Info;
-				}
+			if (TplName == "std::initializer_list")
+			{
+				Info.ShapeKind = Shape::InitializerList;
+				Info.Element = Args.empty() ? QualType() : Args[0];
+				return true;
+			}
 
-				if (Name == "std::vector")
-				{
-					Info.ShapeKind = Shape::Vector;
-					Info.Element = Args.empty() ? QualType() : Args[0];
-					return Info;
-				}
+			if (TplName == "std::vector")
+			{
+				Info.ShapeKind = Shape::Vector;
+				Info.Element = Args.empty() ? QualType() : Args[0];
+				return true;
+			}
 
-				// a specialization is only interesting when its arguments are concrete: a dependent
-				// one has no C type, a concrete one is a record whose name the surface can hold
-				if (has_dependent_arguments(Args))
-				{
-					Out.UnsupportedTypes.insert(Info.Spelling);
-					return Info;
-				}
+			if (TplName == "gmt::FlatMap")
+			{
+				Info.ShapeKind = Shape::FlatMap;
+				Info.Key = Args.size() > 0 ? Args[0] : QualType();
+				Info.Element = Args.size() > 1 ? Args[1] : QualType();
+				return true;
+			}
 
-				if (Name == "std::unique_ptr")
-				{
-					Info.ShapeKind = Shape::OwningRecord;
-					Info.Element = Args.empty() ? QualType() : Args[0];
-					Info.Record = record_of(Info.Element);
-					return Info;
-				}
+			if (TplName == "std::unordered_set" || TplName == "std::set")
+			{
+				Info.ShapeKind = Shape::Set;
+				Info.Element = Args.empty() ? QualType() : Args[0];
+				return true;
+			}
 
-				// any other concrete specialization is a record with a name: SymbolBuilder<StructSymbol>
-				// is exactly this case, and the surface can hold it behind a handle
+			if (TplName == "std::unordered_map" || TplName == "std::map")
+			{
+				Info.ShapeKind = Shape::Map;
+				Info.Key = Args.size() > 0 ? Args[0] : QualType();
+				Info.Element = Args.size() > 1 ? Args[1] : QualType();
+				return true;
+			}
+
+			if (TplName == "std::optional")
+			{
+				Info.ShapeKind = Shape::Optional;
+				Info.Element = Args.empty() ? QualType() : Args[0];
+				return true;
+			}
+
+			if (TplName == "std::function")
+			{
+				Info.ShapeKind = Shape::Function;
+				Info.Element = Args.empty() ? QualType() : Args[0];
+				return true;
+			}
+
+			if (has_dependent_arguments(Args))
+			{
+				return false;
+			}
+
+			if (TplName == "std::unique_ptr")
+			{
+				Info.ShapeKind = Shape::OwningRecord;
+				Info.Element = Args.empty() ? QualType() : Args[0];
+				Info.Record = record_of(Info.Element);
+				return true;
 			}
 		}
 
-		// a record from the API is passed as its handle
+		// A pointer to a known container (such as PragmaticModel::get_local_order returning
+		// const gmt::vector<SyntaxSymbol*>*) keeps the container's shape so returns lower
+		// to buffer-filling instead of leaking a raw container pointer.
+		if (Bare->isPointerType())
+		{
+			QualType Pointee = Bare->getPointeeType().getUnqualifiedType();
+			MappedType PointeeInfo;
+			if (classify_bare(Pointee, PointeeInfo) &&
+				(PointeeInfo.ShapeKind == Shape::Vector || PointeeInfo.ShapeKind == Shape::FlatMap ||
+				 PointeeInfo.ShapeKind == Shape::Set || PointeeInfo.ShapeKind == Shape::Map))
+			{
+				Info.ShapeKind = PointeeInfo.ShapeKind;
+				Info.Key = PointeeInfo.Key;
+				Info.Element = PointeeInfo.Element;
+				Info.IndirectContainer = true;
+				return true;
+			}
+
+			Info.ShapeKind = Shape::Pointer;
+			Info.Element = Bare->getPointeeType();
+			return true;
+		}
+
+		// A record from the API is passed as its handle
 		if (const CXXRecordDecl* Record = record_of(Bare))
 		{
 			Info.Record = Record;
 			Info.ShapeKind = Shape::Handle;
+			return true;
+		}
+
+		return false;
+	}
+
+public:
+	Classifier(ASTContext& Context, Inventory& Out) : Context(Context), Out(Out) {}
+
+	MappedType classify(QualType T, bool IsReturn)
+	{
+		MappedType Info;
+		Info.Type = T;
+		Info.Spelling = T.getAsString(Context.getPrintingPolicy());
+
+		QualType Bare = T.getNonReferenceType().getUnqualifiedType();
+		if (!classify_bare(Bare, Info))
+		{
+			Out.UnsupportedTypes.insert(Info.Spelling);
 			return Info;
 		}
 
-		Out.UnsupportedTypes.insert(Info.Spelling);
+		Info.Abi = compute_lowering(Info, IsReturn);
 		return Info;
 	}
 };
@@ -503,17 +711,17 @@ class ApiScanner : public RecursiveASTVisitor<ApiScanner>
 		Entity.Line = Context.getSourceManager().getSpellingLineNumber(Method->getLocation());
 		Entity.Static = Method->isStatic();
 		Entity.Deleted = Method->isDeleted();
-		Entity.Return = Types.classify(Method->getReturnType());
+		Entity.Return = Types.classify(Method->getReturnType(), /*IsReturn=*/true);
 
-		if (!expressible(Entity.Return.ShapeKind))
+		if (!expressible(Entity.Return))
 			Entity.Unsupported.push_back("return " + Entity.Return.Spelling);
 
 		for (const ParmVarDecl* Param : Method->parameters())
 		{
 			ParamInfo Info;
 			Info.Name = Param->getNameAsString();
-			Info.Info = Types.classify(Param->getType());
-			if (!expressible(Info.Info.ShapeKind))
+			Info.Info = Types.classify(Param->getType(), /*IsReturn=*/false);
+			if (!expressible(Info.Info))
 				Entity.Unsupported.push_back("param " + Info.Info.Spelling);
 			Entity.Params.push_back(Info);
 		}
@@ -571,11 +779,8 @@ public:
 
 	bool VisitFunctionDecl(FunctionDecl* Function)
 	{
-		if ((Out.Entities.size() % 200) == 0)
-		if (!Function->isThisDeclarationADefinition() && !Function->doesThisDeclarationHaveABody())
-		{
-			// free functions may be declared without a body in the umbrella chain
-		}
+		if (isa<CXXMethodDecl>(Function))
+			return true; // methods are scanned under their owning class
 
 		if (inside_template(Function))
 			return true;
@@ -588,17 +793,17 @@ public:
 		Entity.Qualified = qualified_name(Function);
 		Entity.File = Context.getSourceManager().getFilename(Function->getLocation()).str();
 		Entity.Line = Context.getSourceManager().getSpellingLineNumber(Function->getLocation());
-		Entity.Return = Types.classify(Function->getReturnType());
+		Entity.Return = Types.classify(Function->getReturnType(), /*IsReturn=*/true);
 
-		if (!expressible(Entity.Return.ShapeKind))
+		if (!expressible(Entity.Return))
 			Entity.Unsupported.push_back("return " + Entity.Return.Spelling);
 
 		for (const ParmVarDecl* Param : Function->parameters())
 		{
 			ParamInfo Info;
 			Info.Name = Param->getNameAsString();
-			Info.Info = Types.classify(Param->getType());
-			if (!expressible(Info.Info.ShapeKind))
+			Info.Info = Types.classify(Param->getType(), /*IsReturn=*/false);
+			if (!expressible(Info.Info))
 				Entity.Unsupported.push_back("param " + Info.Info.Spelling);
 			Entity.Params.push_back(Info);
 		}
@@ -687,12 +892,14 @@ static void print_inventory(Inventory& Data)
 		}
 
 		llvm::outs() << "    " << Entity.Kind << " " << Entity.Qualified << " -> "
-		             << shape_name(Entity.Return.ShapeKind) << "(";
+		             << shape_name(Entity.Return.ShapeKind) << "[" << lowering_name(Entity.Return.Abi) << "](";
 		for (size_t i = 0; i < Entity.Params.size(); ++i)
 		{
 			if (i != 0)
 				llvm::outs() << ", ";
-			llvm::outs() << shape_name(Entity.Params[i].Info.ShapeKind) << " " << Entity.Params[i].Name;
+			llvm::outs() << shape_name(Entity.Params[i].Info.ShapeKind)
+			             << "[" << lowering_name(Entity.Params[i].Info.Abi) << "] "
+			             << Entity.Params[i].Name;
 		}
 		llvm::outs() << ")\n";
 	}
@@ -735,13 +942,15 @@ int main(int argc, const char** argv)
 		{
 			const EntityInfo& Entity = Data.Entities[i];
 			llvm::outs() << "    {\"kind\": \"" << Entity.Kind << "\", \"qualified\": \"" << Entity.Qualified
-			             << "\", \"return\": \"" << shape_name(Entity.Return.ShapeKind) << "\", \"params\": [";
+			             << "\", \"return\": {\"shape\": \"" << shape_name(Entity.Return.ShapeKind)
+			             << "\", \"lowering\": \"" << lowering_name(Entity.Return.Abi) << "\"}, \"params\": [";
 			for (size_t p = 0; p < Entity.Params.size(); ++p)
 			{
 				if (p != 0)
 					llvm::outs() << ", ";
 				llvm::outs() << "{\"name\": \"" << Entity.Params[p].Name << "\", \"shape\": \""
-				             << shape_name(Entity.Params[p].Info.ShapeKind) << "\"}";
+				             << shape_name(Entity.Params[p].Info.ShapeKind) << "\", \"lowering\": \""
+				             << lowering_name(Entity.Params[p].Info.Abi) << "\"}";
 			}
 			llvm::outs() << "]}";
 			llvm::outs() << (i + 1 == Data.Entities.size() ? "\n" : ",\n");

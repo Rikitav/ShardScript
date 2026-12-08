@@ -52,6 +52,26 @@ namespace
 
 		return nullptr;
 	}
+
+	// a delegate value is a capture box instance: its single method is the lambda body,
+	// invoked with the box itself as the receiver. The true box type comes from the
+	// object's header, which a frame-resident box keeps exactly like a heap one
+	void prepare_delegate_call(const ObjectInstance& box, std::span<const ObjectInstance> args,
+		MethodSymbol*& target, gmt::inline_vector<ObjectInstance, 8>& arguments)
+	{
+		const TypeShape* boxShape = box.get_concrete_shape();
+		if (boxShape == nullptr)
+			throw std::runtime_error("delegate target is not callable");
+
+		StructSymbol* boxType = boxShape->get_base_type();
+		if ((boxType == nullptr) || boxType->methods.empty())
+			throw std::runtime_error("delegate target is not callable");
+
+		target = boxType->methods.front();
+		arguments.push_back(box);
+		for (const ObjectInstance& arg : args)
+			arguments.push_back(arg);
+	}
 }
 
 InvokeResult::InvokeResult(ObjectInstance value, ObjectInstance exception)
@@ -119,30 +139,7 @@ InvokeScratch::InvokeScratch()
 	header->payloadBytes = static_cast<std::uint32_t>(PayloadBytes);
 }
 
-namespace
-{
-	// a delegate value is a capture box instance: its single method is the lambda body,
-	// invoked with the box itself as the receiver. The true box type comes from the
-	// object's header, which a frame-resident box keeps exactly like a heap one
-	void prepare_delegate_call(const ObjectInstance& box, std::initializer_list<ObjectInstance> args,
-		MethodSymbol*& target, gmt::inline_vector<ObjectInstance, 8>& arguments)
-	{
-		const TypeShape* boxShape = box.get_concrete_shape();
-		if (boxShape == nullptr)
-			throw std::runtime_error("delegate target is not callable");
-
-		StructSymbol* boxType = boxShape->get_base_type();
-		if ((boxType == nullptr) || boxType->methods.empty())
-			throw std::runtime_error("delegate target is not callable");
-
-		target = boxType->methods.front();
-		arguments.push_back(box);
-		for (const ObjectInstance& arg : args)
-			arguments.push_back(arg);
-	}
-}
-
-ObjectInstance DelegateRef::operator()(std::initializer_list<ObjectInstance> args) const
+ObjectInstance DelegateRef::operator()(std::span<const ObjectInstance> args) const
 {
 	if (!is_valid())
 		throw std::runtime_error("DelegateRef is not valid");
@@ -153,7 +150,12 @@ ObjectInstance DelegateRef::operator()(std::initializer_list<ObjectInstance> arg
 	return m_vm->invoke(target, arguments.get_vector());
 }
 
-ObjectInstance DelegateRef::operator()(ObjectInstance destination, std::initializer_list<ObjectInstance> args) const
+ObjectInstance DelegateRef::operator()(std::initializer_list<ObjectInstance> args) const
+{
+	return (*this)(std::span<const ObjectInstance>(args.begin(), args.size()));
+}
+
+ObjectInstance DelegateRef::operator()(ObjectInstance destination, std::span<const ObjectInstance> args) const
 {
 	if (!is_valid())
 		throw std::runtime_error("DelegateRef is not valid");
@@ -165,18 +167,33 @@ ObjectInstance DelegateRef::operator()(ObjectInstance destination, std::initiali
 	return m_vm->invoke(target, arguments.get_vector(), destination.get_memory(), shape != nullptr ? shape->get_size() : 0);
 }
 
-std::optional<std::int64_t> DelegateRef::call_integer(std::initializer_list<ObjectInstance> args) const
+ObjectInstance DelegateRef::operator()(ObjectInstance destination, std::initializer_list<ObjectInstance> args) const
+{
+	return (*this)(destination, std::span<const ObjectInstance>(args.begin(), args.size()));
+}
+
+std::optional<std::int64_t> DelegateRef::call_integer(std::span<const ObjectInstance> args) const
 {
 	return call_scalar<std::int64_t>(args, m_vm->get_model().get_table().get_integer_primitive());
 }
 
-std::optional<bool> DelegateRef::call_boolean(std::initializer_list<ObjectInstance> args) const
+std::optional<std::int64_t> DelegateRef::call_integer(std::initializer_list<ObjectInstance> args) const
+{
+	return call_integer(std::span<const ObjectInstance>(args.begin(), args.size()));
+}
+
+std::optional<bool> DelegateRef::call_boolean(std::span<const ObjectInstance> args) const
 {
 	return call_scalar<bool>(args, m_vm->get_model().get_table().get_boolean_primitive());
 }
 
+std::optional<bool> DelegateRef::call_boolean(std::initializer_list<ObjectInstance> args) const
+{
+	return call_boolean(std::span<const ObjectInstance>(args.begin(), args.size()));
+}
+
 template<typename T>
-std::optional<T> DelegateRef::call_scalar(std::initializer_list<ObjectInstance> args, StructSymbol* expected) const
+std::optional<T> DelegateRef::call_scalar(std::span<const ObjectInstance> args, StructSymbol* expected) const
 {
 	if (!is_valid())
 		throw std::runtime_error("DelegateRef is not valid");

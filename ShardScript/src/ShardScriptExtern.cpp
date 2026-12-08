@@ -405,21 +405,49 @@ extern "C"
 	}
 	}
 
-	SHARD_API void* gmt_SharedLibrary_get_path(gmt_SharedLibrary_t self)
+	SHARD_API shard_status_t gmt_SharedLibrary_get_path(gmt_SharedLibrary_t self, wchar_t* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
-		return nullptr;
+		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
 	try
 	{
-		auto&& result = self->get_path();
-		return const_cast<void*>(static_cast<const void*>(std::addressof(result)));
+		auto result = self->get_path().wstring();
+		std::wstring_view view(result);
+		if (out_len) *out_len = view.size();
+		if (buffer && buffer_len > 0)
+		{
+			const std::size_t count = view.size() < buffer_len - 1 ? view.size() : buffer_len - 1;
+			view.copy(buffer, count);
+			buffer[count] = L'\0';
+		}
+		return SHARD_STATUS_OK;
 	}
-	catch (...)
-	{
-		return nullptr;
-	}
+		catch (const std::invalid_argument&)
+		{
+			return SHARD_STATUS_ERROR_INVALID_ARGUMENT;
+		}
+		catch (const std::out_of_range&)
+		{
+			return SHARD_STATUS_ERROR_INDEX_OUT_OF_BOUNDS;
+		}
+		catch (const std::length_error&)
+		{
+			return SHARD_STATUS_ERROR_LENGTH_EXCEEDED;
+		}
+		catch (const std::bad_alloc&)
+		{
+			return SHARD_STATUS_ERROR_OUT_OF_MEMORY;
+		}
+		catch (const std::exception&)
+		{
+			return SHARD_STATUS_ERROR_EXECUTION_FAILED;
+		}
+		catch (...)
+		{
+			return SHARD_STATUS_ERROR_UNHANDLED_EXCEPTION;
+		}
 	}
 
 	SHARD_API int gmt_SharedLibrary_is_loaded(gmt_SharedLibrary_t self)
@@ -6392,15 +6420,22 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_AttributeSyntax_set_arguments(shard_AttributeSyntax_t self, const void* arguments)
+	SHARD_API shard_status_t shard_AttributeSyntax_set_arguments(shard_AttributeSyntax_t self, const shard_SyntaxToken_t* arguments, size_t arguments_count)
 	{
 	if (!self)
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
+	if (arguments_count > 0 && !arguments)
+	{
+		return SHARD_STATUS_ERROR_NULL_POINTER;
+	}
 	try
 	{
-		self->set_arguments(*static_cast<const std::span<shard::SyntaxToken>*>(arguments));
+		gmt::inline_vector<shard::SyntaxToken, 8> tokenList;
+		tokenList.get_vector().reserve(arguments_count);
+		for (size_t i = 0; i < arguments_count; ++i) tokenList.push_back(arguments[i] ? *arguments[i] : shard::SyntaxToken());
+		self->set_arguments(tokenList.get_vector());
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -20447,15 +20482,22 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_MemberDeclarationSyntax_set_modifiers(shard_MemberDeclarationSyntax_t self, const void* modifiers)
+	SHARD_API shard_status_t shard_MemberDeclarationSyntax_set_modifiers(shard_MemberDeclarationSyntax_t self, const shard_SyntaxToken_t* modifiers, size_t modifiers_count)
 	{
 	if (!self)
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
+	if (modifiers_count > 0 && !modifiers)
+	{
+		return SHARD_STATUS_ERROR_NULL_POINTER;
+	}
 	try
 	{
-		self->set_modifiers(*static_cast<const std::span<shard::SyntaxToken>*>(modifiers));
+		gmt::inline_vector<shard::SyntaxToken, 8> tokenList;
+		tokenList.get_vector().reserve(modifiers_count);
+		for (size_t i = 0; i < modifiers_count; ++i) tokenList.push_back(modifiers[i] ? *modifiers[i] : shard::SyntaxToken());
+		self->set_modifiers(tokenList.get_vector());
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -20856,15 +20898,22 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_NamespaceDirectiveSyntax_set_qualifier(shard_NamespaceDirectiveSyntax_t self, const void* qualifier)
+	SHARD_API shard_status_t shard_NamespaceDirectiveSyntax_set_qualifier(shard_NamespaceDirectiveSyntax_t self, const shard_SyntaxToken_t* qualifier, size_t qualifier_count)
 	{
 	if (!self)
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
+	if (qualifier_count > 0 && !qualifier)
+	{
+		return SHARD_STATUS_ERROR_NULL_POINTER;
+	}
 	try
 	{
-		self->set_qualifier(*static_cast<const std::span<shard::SyntaxToken>*>(qualifier));
+		gmt::inline_vector<shard::SyntaxToken, 8> tokenList;
+		tokenList.get_vector().reserve(qualifier_count);
+		for (size_t i = 0; i < qualifier_count; ++i) tokenList.push_back(qualifier[i] ? *qualifier[i] : shard::SyntaxToken());
+		self->set_qualifier(tokenList.get_vector());
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -33652,15 +33701,22 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_UsingDirectiveSyntax_set_qualifier(shard_UsingDirectiveSyntax_t self, const void* qualifier)
+	SHARD_API shard_status_t shard_UsingDirectiveSyntax_set_qualifier(shard_UsingDirectiveSyntax_t self, const shard_SyntaxToken_t* qualifier, size_t qualifier_count)
 	{
 	if (!self)
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
+	if (qualifier_count > 0 && !qualifier)
+	{
+		return SHARD_STATUS_ERROR_NULL_POINTER;
+	}
 	try
 	{
-		self->set_qualifier(*static_cast<const std::span<shard::SyntaxToken>*>(qualifier));
+		gmt::inline_vector<shard::SyntaxToken, 8> tokenList;
+		tokenList.get_vector().reserve(qualifier_count);
+		for (size_t i = 0; i < qualifier_count; ++i) tokenList.push_back(qualifier[i] ? *qualifier[i] : shard::SyntaxToken());
+		self->set_qualifier(tokenList.get_vector());
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)
@@ -44301,21 +44357,47 @@ extern "C"
 		}
 	}
 
-	SHARD_API void* shard_SemanticScope_get_imported_namespaces(shard_SemanticScope_t self)
+	SHARD_API shard_status_t shard_SemanticScope_get_imported_namespaces(shard_SemanticScope_t self, shard_NamespaceSymbol_t* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
-		return nullptr;
+		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
 	try
 	{
-		auto&& result = self->get_imported_namespaces();
-		return const_cast<void*>(static_cast<const void*>(std::addressof(result)));
+		const auto& result = self->get_imported_namespaces();
+		if (out_len) *out_len = result.size();
+		if (buffer && buffer_len > 0)
+		{
+			size_t i = 0;
+			for (shard::NamespaceSymbol* ns : result) { if (i >= buffer_len) break; buffer[i++] = ns; }
+		}
+		return SHARD_STATUS_OK;
 	}
-	catch (...)
-	{
-		return nullptr;
-	}
+		catch (const std::invalid_argument&)
+		{
+			return SHARD_STATUS_ERROR_INVALID_ARGUMENT;
+		}
+		catch (const std::out_of_range&)
+		{
+			return SHARD_STATUS_ERROR_INDEX_OUT_OF_BOUNDS;
+		}
+		catch (const std::length_error&)
+		{
+			return SHARD_STATUS_ERROR_LENGTH_EXCEEDED;
+		}
+		catch (const std::bad_alloc&)
+		{
+			return SHARD_STATUS_ERROR_OUT_OF_MEMORY;
+		}
+		catch (const std::exception&)
+		{
+			return SHARD_STATUS_ERROR_EXECUTION_FAILED;
+		}
+		catch (...)
+		{
+			return SHARD_STATUS_ERROR_UNHANDLED_EXCEPTION;
+		}
 	}
 
 	SHARD_API shard_NamespaceSymbol_t shard_SemanticScope_get_namespace(shard_SemanticScope_t self)
@@ -52824,15 +52906,20 @@ extern "C"
 	}
 	}
 
-	SHARD_API size_t shard_FrameLayout_compute_locals_bytes(shard_FrameLayout_t self, const void* argumentShapes, const void* variableShapes)
+	SHARD_API size_t shard_FrameLayout_compute_locals_bytes(shard_FrameLayout_t self, const shard_TypeShape_t* argumentShapes, size_t argumentShapes_count, const shard_TypeShape_t* variableShapes, size_t variableShapes_count)
 	{
-	if (!self)
+	if (!self || (argumentShapes_count > 0 && !argumentShapes) || (variableShapes_count > 0 && !variableShapes))
 	{
 		return 0;
 	}
 	try
 	{
-		auto result = self->compute_locals_bytes(*static_cast<const std::span<const shard::TypeShape *>*>(argumentShapes), *static_cast<const std::span<const shard::TypeShape *>*>(variableShapes));
+		gmt::inline_vector<const shard::TypeShape*, 8> argsList, varsList;
+		argsList.get_vector().reserve(argumentShapes_count);
+		for (size_t i = 0; i < argumentShapes_count; ++i) argsList.push_back(argumentShapes[i]);
+		varsList.get_vector().reserve(variableShapes_count);
+		for (size_t i = 0; i < variableShapes_count; ++i) varsList.push_back(variableShapes[i]);
+		auto result = self->compute_locals_bytes(argsList.get_vector(), varsList.get_vector());
 		return static_cast<size_t>(result);
 	}
 	catch (...)
@@ -53090,21 +53177,47 @@ extern "C"
 	}
 	}
 
-	SHARD_API void* shard_FrameLayout_get_variable_slots(shard_FrameLayout_t self)
+	SHARD_API shard_status_t shard_FrameLayout_get_variable_slots(shard_FrameLayout_t self, shard_FrameSlotRecipe_t* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
-		return nullptr;
+		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
 	try
 	{
-		auto&& result = self->get_variable_slots();
-		return const_cast<void*>(static_cast<const void*>(std::addressof(result)));
+		const auto& result = self->get_variable_slots();
+		if (out_len) *out_len = result.size();
+		if (buffer && buffer_len > 0)
+		{
+			const size_t count = result.size() < buffer_len ? result.size() : buffer_len;
+			for (size_t i = 0; i < count; ++i) buffer[i] = const_cast<shard::FrameSlotRecipe*>(std::addressof(result[i]));
+		}
+		return SHARD_STATUS_OK;
 	}
-	catch (...)
-	{
-		return nullptr;
-	}
+		catch (const std::invalid_argument&)
+		{
+			return SHARD_STATUS_ERROR_INVALID_ARGUMENT;
+		}
+		catch (const std::out_of_range&)
+		{
+			return SHARD_STATUS_ERROR_INDEX_OUT_OF_BOUNDS;
+		}
+		catch (const std::length_error&)
+		{
+			return SHARD_STATUS_ERROR_LENGTH_EXCEEDED;
+		}
+		catch (const std::bad_alloc&)
+		{
+			return SHARD_STATUS_ERROR_OUT_OF_MEMORY;
+		}
+		catch (const std::exception&)
+		{
+			return SHARD_STATUS_ERROR_EXECUTION_FAILED;
+		}
+		catch (...)
+		{
+			return SHARD_STATUS_ERROR_UNHANDLED_EXCEPTION;
+		}
 	}
 
 	SHARD_API int shard_FrameLayout_has_return_shape(shard_FrameLayout_t self)
@@ -54283,38 +54396,84 @@ extern "C"
 	}
 	}
 
-	SHARD_API void* shard_PragmaticModel_get_lambda_captures(shard_PragmaticModel_t self, shard_MethodSymbol_t method)
+	SHARD_API shard_status_t shard_PragmaticModel_get_lambda_captures(shard_PragmaticModel_t self, shard_MethodSymbol_t method, shard_SyntaxSymbol_t* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
-		return nullptr;
+		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
 	try
 	{
-		auto result = self->get_lambda_captures(method);
-		return const_cast<void*>(static_cast<const void*>(result));
+		const auto* result = self->get_lambda_captures(method);
+		if (!result) { if (out_len) *out_len = 0; return SHARD_STATUS_OK; }
+		if (out_len) *out_len = result->size();
+		if (buffer && buffer_len > 0) { const size_t count = result->size() < buffer_len ? result->size() : buffer_len; for (size_t i = 0; i < count; ++i) buffer[i] = (*result)[i]; }
+		return SHARD_STATUS_OK;
 	}
-	catch (...)
-	{
-		return nullptr;
-	}
+		catch (const std::invalid_argument&)
+		{
+			return SHARD_STATUS_ERROR_INVALID_ARGUMENT;
+		}
+		catch (const std::out_of_range&)
+		{
+			return SHARD_STATUS_ERROR_INDEX_OUT_OF_BOUNDS;
+		}
+		catch (const std::length_error&)
+		{
+			return SHARD_STATUS_ERROR_LENGTH_EXCEEDED;
+		}
+		catch (const std::bad_alloc&)
+		{
+			return SHARD_STATUS_ERROR_OUT_OF_MEMORY;
+		}
+		catch (const std::exception&)
+		{
+			return SHARD_STATUS_ERROR_EXECUTION_FAILED;
+		}
+		catch (...)
+		{
+			return SHARD_STATUS_ERROR_UNHANDLED_EXCEPTION;
+		}
 	}
 
-	SHARD_API void* shard_PragmaticModel_get_local_order(shard_PragmaticModel_t self, shard_MethodSymbol_t method)
+	SHARD_API shard_status_t shard_PragmaticModel_get_local_order(shard_PragmaticModel_t self, shard_MethodSymbol_t method, shard_SyntaxSymbol_t* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
-		return nullptr;
+		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
 	try
 	{
-		auto result = self->get_local_order(method);
-		return const_cast<void*>(static_cast<const void*>(result));
+		const auto* result = self->get_local_order(method);
+		if (!result) { if (out_len) *out_len = 0; return SHARD_STATUS_OK; }
+		if (out_len) *out_len = result->size();
+		if (buffer && buffer_len > 0) { const size_t count = result->size() < buffer_len ? result->size() : buffer_len; for (size_t i = 0; i < count; ++i) buffer[i] = (*result)[i]; }
+		return SHARD_STATUS_OK;
 	}
-	catch (...)
-	{
-		return nullptr;
-	}
+		catch (const std::invalid_argument&)
+		{
+			return SHARD_STATUS_ERROR_INVALID_ARGUMENT;
+		}
+		catch (const std::out_of_range&)
+		{
+			return SHARD_STATUS_ERROR_INDEX_OUT_OF_BOUNDS;
+		}
+		catch (const std::length_error&)
+		{
+			return SHARD_STATUS_ERROR_LENGTH_EXCEEDED;
+		}
+		catch (const std::bad_alloc&)
+		{
+			return SHARD_STATUS_ERROR_OUT_OF_MEMORY;
+		}
+		catch (const std::exception&)
+		{
+			return SHARD_STATUS_ERROR_EXECUTION_FAILED;
+		}
+		catch (...)
+		{
+			return SHARD_STATUS_ERROR_UNHANDLED_EXCEPTION;
+		}
 	}
 
 	SHARD_API shard_status_t shard_PragmaticModel_get_local_slot(shard_PragmaticModel_t self, shard_MethodSymbol_t method, shard_SyntaxSymbol_t local, void** out_value)
@@ -54532,21 +54691,43 @@ extern "C"
 	}
 	}
 
-	SHARD_API void* shard_PragmaticModel_lambda_captures_for(shard_PragmaticModel_t self, shard_MethodSymbol_t method)
+	SHARD_API shard_status_t shard_PragmaticModel_lambda_captures_for(shard_PragmaticModel_t self, shard_MethodSymbol_t method, shard_SyntaxSymbol_t* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
-		return nullptr;
+		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
 	try
 	{
-		auto&& result = self->lambda_captures_for(method);
-		return const_cast<void*>(static_cast<const void*>(std::addressof(result)));
+		const auto& result = self->lambda_captures_for(method);
+		if (out_len) *out_len = result.size();
+		if (buffer && buffer_len > 0) { const size_t count = result.size() < buffer_len ? result.size() : buffer_len; for (size_t i = 0; i < count; ++i) buffer[i] = result[i]; }
+		return SHARD_STATUS_OK;
 	}
-	catch (...)
-	{
-		return nullptr;
-	}
+		catch (const std::invalid_argument&)
+		{
+			return SHARD_STATUS_ERROR_INVALID_ARGUMENT;
+		}
+		catch (const std::out_of_range&)
+		{
+			return SHARD_STATUS_ERROR_INDEX_OUT_OF_BOUNDS;
+		}
+		catch (const std::length_error&)
+		{
+			return SHARD_STATUS_ERROR_LENGTH_EXCEEDED;
+		}
+		catch (const std::bad_alloc&)
+		{
+			return SHARD_STATUS_ERROR_OUT_OF_MEMORY;
+		}
+		catch (const std::exception&)
+		{
+			return SHARD_STATUS_ERROR_EXECUTION_FAILED;
+		}
+		catch (...)
+		{
+			return SHARD_STATUS_ERROR_UNHANDLED_EXCEPTION;
+		}
 	}
 
 	SHARD_API shard_status_t shard_PragmaticModel_operator_assign(shard_PragmaticModel_t self, shard_PragmaticModel_t PragmaticModel)
@@ -55703,16 +55884,17 @@ extern "C"
 	}
 	}
 
-	SHARD_API shard_status_t shard_TypeShape_TypeShape_create(shard_StructSymbol_t baseType, const void* genericArguments, shard_TypeShape_t* out_handle)
+	SHARD_API shard_status_t shard_TypeShape_TypeShape_create(shard_StructSymbol_t baseType, const shard_StructSymbol_t* genericArguments, size_t genericArguments_count, shard_TypeShape_t* out_handle)
 	{
-	if (!out_handle)
+	if (!out_handle || (genericArguments_count > 0 && !genericArguments))
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
 	*out_handle = nullptr;
 	try
 	{
-		auto* value = shard_make_new<shard::TypeShape>(baseType, *static_cast<const std::span<shard::StructSymbol *const>*>(genericArguments));
+		std::span<shard::StructSymbol* const> argSpan = genericArguments_count > 0 ? std::span<shard::StructSymbol* const>(genericArguments, genericArguments_count) : std::span<shard::StructSymbol* const>();
+		auto* value = shard_make_new<shard::TypeShape>(baseType, argSpan);
 		if (!value)
 		{
 			return SHARD_STATUS_ERROR_UNSUPPORTED;
@@ -61944,38 +62126,48 @@ extern "C"
 	}
 	}
 
-	SHARD_API void* shard_VirtualProgramImage_get_data_section(shard_VirtualProgramImage_t self)
+	SHARD_API shard_status_t shard_VirtualProgramImage_get_data_section(shard_VirtualProgramImage_t self, unsigned char* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
-		return nullptr;
+		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
 	try
 	{
-		auto&& result = self->get_data_section();
-		return const_cast<void*>(static_cast<const void*>(std::addressof(result)));
+		const auto& result = self->get_data_section();
+		if (out_len) *out_len = result.size();
+		if (buffer && buffer_len > 0) { const size_t count = result.size() < buffer_len ? result.size() : buffer_len; std::memcpy(buffer, result.data(), count); }
+		return SHARD_STATUS_OK;
 	}
-	catch (...)
-	{
-		return nullptr;
-	}
+		catch (const std::invalid_argument&)
+		{
+			return SHARD_STATUS_ERROR_INVALID_ARGUMENT;
+		}
+		catch (const std::out_of_range&)
+		{
+			return SHARD_STATUS_ERROR_INDEX_OUT_OF_BOUNDS;
+		}
+		catch (const std::length_error&)
+		{
+			return SHARD_STATUS_ERROR_LENGTH_EXCEEDED;
+		}
+		catch (const std::bad_alloc&)
+		{
+			return SHARD_STATUS_ERROR_OUT_OF_MEMORY;
+		}
+		catch (const std::exception&)
+		{
+			return SHARD_STATUS_ERROR_EXECUTION_FAILED;
+		}
+		catch (...)
+		{
+			return SHARD_STATUS_ERROR_UNHANDLED_EXCEPTION;
+		}
 	}
 
-	SHARD_API void* shard_VirtualProgramImage_get_data_section_const(shard_VirtualProgramImage_t self)
+	SHARD_API shard_status_t shard_VirtualProgramImage_get_data_section_const(shard_VirtualProgramImage_t self, unsigned char* buffer, size_t buffer_len, size_t* out_len)
 	{
-	if (!self)
-	{
-		return nullptr;
-	}
-	try
-	{
-		auto&& result = self->get_data_section();
-		return const_cast<void*>(static_cast<const void*>(std::addressof(result)));
-	}
-	catch (...)
-	{
-		return nullptr;
-	}
+		return shard_VirtualProgramImage_get_data_section(self, buffer, buffer_len, out_len);
 	}
 
 	SHARD_API shard_MethodSymbol_t shard_VirtualProgramImage_get_entry_point(shard_VirtualProgramImage_t self)
@@ -62029,38 +62221,48 @@ extern "C"
 	}
 	}
 
-	SHARD_API void* shard_VirtualProgramImage_get_text_section(shard_VirtualProgramImage_t self)
+	SHARD_API shard_status_t shard_VirtualProgramImage_get_text_section(shard_VirtualProgramImage_t self, unsigned char* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
-		return nullptr;
+		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
 	try
 	{
-		auto&& result = self->get_text_section();
-		return const_cast<void*>(static_cast<const void*>(std::addressof(result)));
+		const auto& result = self->get_text_section();
+		if (out_len) *out_len = result.size();
+		if (buffer && buffer_len > 0) { const size_t count = result.size() < buffer_len ? result.size() : buffer_len; std::memcpy(buffer, result.data(), count); }
+		return SHARD_STATUS_OK;
 	}
-	catch (...)
-	{
-		return nullptr;
-	}
+		catch (const std::invalid_argument&)
+		{
+			return SHARD_STATUS_ERROR_INVALID_ARGUMENT;
+		}
+		catch (const std::out_of_range&)
+		{
+			return SHARD_STATUS_ERROR_INDEX_OUT_OF_BOUNDS;
+		}
+		catch (const std::length_error&)
+		{
+			return SHARD_STATUS_ERROR_LENGTH_EXCEEDED;
+		}
+		catch (const std::bad_alloc&)
+		{
+			return SHARD_STATUS_ERROR_OUT_OF_MEMORY;
+		}
+		catch (const std::exception&)
+		{
+			return SHARD_STATUS_ERROR_EXECUTION_FAILED;
+		}
+		catch (...)
+		{
+			return SHARD_STATUS_ERROR_UNHANDLED_EXCEPTION;
+		}
 	}
 
-	SHARD_API void* shard_VirtualProgramImage_get_text_section_const(shard_VirtualProgramImage_t self)
+	SHARD_API shard_status_t shard_VirtualProgramImage_get_text_section_const(shard_VirtualProgramImage_t self, unsigned char* buffer, size_t buffer_len, size_t* out_len)
 	{
-	if (!self)
-	{
-		return nullptr;
-	}
-	try
-	{
-		auto&& result = self->get_text_section();
-		return const_cast<void*>(static_cast<const void*>(std::addressof(result)));
-	}
-	catch (...)
-	{
-		return nullptr;
-	}
+		return shard_VirtualProgramImage_get_text_section(self, buffer, buffer_len, out_len);
 	}
 
 	SHARD_API shard_status_t shard_VirtualProgramImage_operator_assign(shard_VirtualProgramImage_t self, shard_VirtualProgramImage_t other)
@@ -62650,20 +62852,22 @@ extern "C"
 	}
 	}
 
-	SHARD_API shard_status_t shard_AsyncRuntime_launch(shard_AsyncRuntime_t self, shard_MethodSymbol_t method, const void* arguments, shard_ObjectInstance_t* out_value)
+	SHARD_API shard_status_t shard_AsyncRuntime_launch(shard_AsyncRuntime_t self, shard_MethodSymbol_t method, const shard_ObjectInstance_t* arguments, size_t arguments_count, shard_ObjectInstance_t* out_value)
 	{
-	if (!self)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	if (!out_value)
+	if (!self || !out_value || (arguments_count > 0 && !arguments))
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
 	*out_value = nullptr;
 	try
 	{
-		auto result = self->launch(method, *static_cast<const std::span<const shard::ObjectInstance>*>(arguments));
+		gmt::inline_vector<shard::ObjectInstance, 8> argList;
+		argList.get_vector().reserve(arguments_count);
+		for (size_t i = 0; i < arguments_count; ++i)
+		{
+			argList.push_back(arguments[i] ? *arguments[i] : shard::ObjectInstance::null());
+		}
+		auto result = self->launch(method, std::span<const shard::ObjectInstance>(argList.get_vector()));
 		auto* boxed = shard_box_value<shard::ObjectInstance>(std::move(result));
 		if (!boxed)
 		{
@@ -63110,21 +63314,43 @@ extern "C"
 		}
 	}
 
-	SHARD_API void* shard_CallStackFrame_get_defer_stack(shard_CallStackFrame_t self)
+	SHARD_API shard_status_t shard_CallStackFrame_get_defer_stack(shard_CallStackFrame_t self, size_t* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
-		return nullptr;
+		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
 	try
 	{
-		auto&& result = self->get_defer_stack();
-		return const_cast<void*>(static_cast<const void*>(std::addressof(result)));
+		const auto& result = self->get_defer_stack();
+		if (out_len) *out_len = result.size();
+		if (buffer && buffer_len > 0) { const size_t count = result.size() < buffer_len ? result.size() : buffer_len; for (size_t i = 0; i < count; ++i) buffer[i] = static_cast<size_t>(result[i]); }
+		return SHARD_STATUS_OK;
 	}
-	catch (...)
-	{
-		return nullptr;
-	}
+		catch (const std::invalid_argument&)
+		{
+			return SHARD_STATUS_ERROR_INVALID_ARGUMENT;
+		}
+		catch (const std::out_of_range&)
+		{
+			return SHARD_STATUS_ERROR_INDEX_OUT_OF_BOUNDS;
+		}
+		catch (const std::length_error&)
+		{
+			return SHARD_STATUS_ERROR_LENGTH_EXCEEDED;
+		}
+		catch (const std::bad_alloc&)
+		{
+			return SHARD_STATUS_ERROR_OUT_OF_MEMORY;
+		}
+		catch (const std::exception&)
+		{
+			return SHARD_STATUS_ERROR_EXECUTION_FAILED;
+		}
+		catch (...)
+		{
+			return SHARD_STATUS_ERROR_UNHANDLED_EXCEPTION;
+		}
 	}
 
 	SHARD_API size_t shard_CallStackFrame_get_eval_depth(shard_CallStackFrame_t self)
@@ -63144,21 +63370,43 @@ extern "C"
 	}
 	}
 
-	SHARD_API void* shard_CallStackFrame_get_exception_handlers(shard_CallStackFrame_t self)
+	SHARD_API shard_status_t shard_CallStackFrame_get_exception_handlers(shard_CallStackFrame_t self, shard_ExceptionHandlerRecord_t* buffer, size_t buffer_len, size_t* out_len)
 	{
 	if (!self)
 	{
-		return nullptr;
+		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
 	try
 	{
-		auto&& result = self->get_exception_handlers();
-		return const_cast<void*>(static_cast<const void*>(std::addressof(result)));
+		auto& result = self->get_exception_handlers();
+		if (out_len) *out_len = result.size();
+		if (buffer && buffer_len > 0) { const size_t count = result.size() < buffer_len ? result.size() : buffer_len; for (size_t i = 0; i < count; ++i) buffer[i] = std::addressof(result[i]); }
+		return SHARD_STATUS_OK;
 	}
-	catch (...)
-	{
-		return nullptr;
-	}
+		catch (const std::invalid_argument&)
+		{
+			return SHARD_STATUS_ERROR_INVALID_ARGUMENT;
+		}
+		catch (const std::out_of_range&)
+		{
+			return SHARD_STATUS_ERROR_INDEX_OUT_OF_BOUNDS;
+		}
+		catch (const std::length_error&)
+		{
+			return SHARD_STATUS_ERROR_LENGTH_EXCEEDED;
+		}
+		catch (const std::bad_alloc&)
+		{
+			return SHARD_STATUS_ERROR_OUT_OF_MEMORY;
+		}
+		catch (const std::exception&)
+		{
+			return SHARD_STATUS_ERROR_EXECUTION_FAILED;
+		}
+		catch (...)
+		{
+			return SHARD_STATUS_ERROR_UNHANDLED_EXCEPTION;
+		}
 	}
 
 	SHARD_API size_t shard_CallStackFrame_get_instruction_pointer(shard_CallStackFrame_t self)
@@ -69320,20 +69568,22 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_VirtualMachine_invoke(shard_VirtualMachine_t self, shard_MethodSymbol_t method, const void* arguments, unsigned char* destination, size_t destinationBytes, shard_FrameLayout_t layout, uint32_t interfaceSlot, shard_ObjectInstance_t* out_value)
+	SHARD_API shard_status_t shard_VirtualMachine_invoke(shard_VirtualMachine_t self, shard_MethodSymbol_t method, const shard_ObjectInstance_t* arguments, size_t arguments_count, unsigned char* destination, size_t destinationBytes, shard_FrameLayout_t layout, uint32_t interfaceSlot, shard_ObjectInstance_t* out_value)
 	{
-	if (!self)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	if (!out_value)
+	if (!self || !out_value || (arguments_count > 0 && !arguments))
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
 	*out_value = nullptr;
 	try
 	{
-		auto result = self->invoke(method, *static_cast<const std::span<const shard::ObjectInstance>*>(arguments), reinterpret_cast<std::byte*>(destination), static_cast<std::size_t>(destinationBytes), layout, static_cast<std::uint32_t>(interfaceSlot));
+		gmt::inline_vector<shard::ObjectInstance, 8> argList;
+		argList.get_vector().reserve(arguments_count);
+		for (size_t i = 0; i < arguments_count; ++i)
+		{
+			argList.push_back(arguments[i] ? *arguments[i] : shard::ObjectInstance::null());
+		}
+		auto result = self->invoke(method, std::span<const shard::ObjectInstance>(argList.get_vector()), reinterpret_cast<std::byte*>(destination), static_cast<std::size_t>(destinationBytes), layout, static_cast<std::uint32_t>(interfaceSlot));
 		auto* boxed = shard_box_value<shard::ObjectInstance>(std::move(result));
 		if (!boxed)
 		{
@@ -69368,20 +69618,22 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_VirtualMachine_invoke_native_handler(shard_VirtualMachine_t self, shard_func_handler_t handler, const void* arguments, shard_ObjectInstance_t* out_value)
+	SHARD_API shard_status_t shard_VirtualMachine_invoke_native_handler(shard_VirtualMachine_t self, shard_func_handler_t handler, const shard_ObjectInstance_t* arguments, size_t arguments_count, shard_ObjectInstance_t* out_value)
 	{
-	if (!self)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	if (!out_value)
+	if (!self || !out_value || (arguments_count > 0 && !arguments))
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
 	*out_value = nullptr;
 	try
 	{
-		auto result = self->invoke_native_handler(reinterpret_cast<void (*)(shard::FuncCallState &)>(handler), *static_cast<const std::span<const shard::ObjectInstance>*>(arguments));
+		gmt::inline_vector<shard::ObjectInstance, 8> argList;
+		argList.get_vector().reserve(arguments_count);
+		for (size_t i = 0; i < arguments_count; ++i)
+		{
+			argList.push_back(arguments[i] ? *arguments[i] : shard::ObjectInstance::null());
+		}
+		auto result = self->invoke_native_handler(reinterpret_cast<void (*)(shard::FuncCallState &)>(handler), std::span<const shard::ObjectInstance>(argList.get_vector()));
 		auto* boxed = shard_box_value<shard::ObjectInstance>(std::move(result));
 		if (!boxed)
 		{
@@ -69534,20 +69786,23 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_VirtualMachine_try_invoke(shard_VirtualMachine_t self, shard_MethodSymbol_t method, const void* arguments, shard_ObjectInstance_t outException, unsigned char* destination, size_t destinationBytes, shard_ObjectInstance_t* out_value)
+	SHARD_API shard_status_t shard_VirtualMachine_try_invoke(shard_VirtualMachine_t self, shard_MethodSymbol_t method, const shard_ObjectInstance_t* arguments, size_t arguments_count, shard_ObjectInstance_t outException, unsigned char* destination, size_t destinationBytes, shard_ObjectInstance_t* out_value)
 	{
-	if (!self)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	if (!out_value)
+	if (!self || !out_value || (arguments_count > 0 && !arguments))
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
+	if (!outException) return SHARD_STATUS_ERROR_NULL_POINTER;
 	*out_value = nullptr;
 	try
 	{
-		auto result = self->try_invoke(method, *static_cast<const std::span<const shard::ObjectInstance>*>(arguments), *outException, reinterpret_cast<std::byte*>(destination), static_cast<std::size_t>(destinationBytes));
+		gmt::inline_vector<shard::ObjectInstance, 8> argList;
+		argList.get_vector().reserve(arguments_count);
+		for (size_t i = 0; i < arguments_count; ++i)
+		{
+			argList.push_back(arguments[i] ? *arguments[i] : shard::ObjectInstance::null());
+		}
+		auto result = self->try_invoke(method, std::span<const shard::ObjectInstance>(argList.get_vector()), *outException, reinterpret_cast<std::byte*>(destination), static_cast<std::size_t>(destinationBytes));
 		auto* boxed = shard_box_value<shard::ObjectInstance>(std::move(result));
 		if (!boxed)
 		{
@@ -71158,20 +71413,22 @@ extern "C"
 	}
 	}
 
-	SHARD_API shard_status_t shard_DelegateRef_call_boolean(shard_DelegateRef_t self, const void* args, void** out_value)
+	SHARD_API shard_status_t shard_DelegateRef_call_boolean(shard_DelegateRef_t self, const shard_ObjectInstance_t* args, size_t args_count, void** out_value)
 	{
-	if (!self)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	if (!out_value)
+	if (!self || !out_value || (args_count > 0 && !args))
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
 	*out_value = nullptr;
 	try
 	{
-		auto result = self->call_boolean(*static_cast<const std::initializer_list<shard::ObjectInstance>*>(args));
+		gmt::inline_vector<shard::ObjectInstance, 8> argList;
+		argList.get_vector().reserve(args_count);
+		for (size_t i = 0; i < args_count; ++i)
+		{
+			argList.push_back(args[i] ? *args[i] : shard::ObjectInstance::null());
+		}
+		auto result = self->call_boolean(std::span<const shard::ObjectInstance>(argList.get_vector()));
 		auto* boxed = shard_box_value<std::optional<bool>>(std::move(result));
 		if (!boxed)
 		{
@@ -71206,20 +71463,22 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_DelegateRef_call_integer(shard_DelegateRef_t self, const void* args, void** out_value)
+	SHARD_API shard_status_t shard_DelegateRef_call_integer(shard_DelegateRef_t self, const shard_ObjectInstance_t* args, size_t args_count, void** out_value)
 	{
-	if (!self)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	if (!out_value)
+	if (!self || !out_value || (args_count > 0 && !args))
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
 	*out_value = nullptr;
 	try
 	{
-		auto result = self->call_integer(*static_cast<const std::initializer_list<shard::ObjectInstance>*>(args));
+		gmt::inline_vector<shard::ObjectInstance, 8> argList;
+		argList.get_vector().reserve(args_count);
+		for (size_t i = 0; i < args_count; ++i)
+		{
+			argList.push_back(args[i] ? *args[i] : shard::ObjectInstance::null());
+		}
+		auto result = self->call_integer(std::span<const shard::ObjectInstance>(argList.get_vector()));
 		auto* boxed = shard_box_value<std::optional<long long>>(std::move(result));
 		if (!boxed)
 		{
@@ -71343,20 +71602,22 @@ extern "C"
 	}
 	}
 
-	SHARD_API shard_status_t shard_DelegateRef_operator_call(shard_DelegateRef_t self, const void* args, shard_ObjectInstance_t* out_value)
+	SHARD_API shard_status_t shard_DelegateRef_operator_call(shard_DelegateRef_t self, const shard_ObjectInstance_t* args, size_t args_count, shard_ObjectInstance_t* out_value)
 	{
-	if (!self)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	if (!out_value)
+	if (!self || !out_value || (args_count > 0 && !args))
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
 	*out_value = nullptr;
 	try
 	{
-		auto result = self->operator()(*static_cast<const std::initializer_list<shard::ObjectInstance>*>(args));
+		gmt::inline_vector<shard::ObjectInstance, 8> argList;
+		argList.get_vector().reserve(args_count);
+		for (size_t i = 0; i < args_count; ++i)
+		{
+			argList.push_back(args[i] ? *args[i] : shard::ObjectInstance::null());
+		}
+		auto result = self->operator()(std::span<const shard::ObjectInstance>(argList.get_vector()));
 		auto* boxed = shard_box_value<shard::ObjectInstance>(std::move(result));
 		if (!boxed)
 		{
@@ -71391,20 +71652,22 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_DelegateRef_operator_call_by_overload_with_initializer_list_object_instance(shard_DelegateRef_t self, shard_ObjectInstance_t destination, const void* args, shard_ObjectInstance_t* out_value)
+	SHARD_API shard_status_t shard_DelegateRef_operator_call_into(shard_DelegateRef_t self, shard_ObjectInstance_t destination, const shard_ObjectInstance_t* args, size_t args_count, shard_ObjectInstance_t* out_value)
 	{
-	if (!self)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	if (!out_value)
+	if (!self || !out_value || (args_count > 0 && !args))
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
 	*out_value = nullptr;
 	try
 	{
-		auto result = self->operator()(*destination, *static_cast<const std::initializer_list<shard::ObjectInstance>*>(args));
+		gmt::inline_vector<shard::ObjectInstance, 8> argList;
+		argList.get_vector().reserve(args_count);
+		for (size_t i = 0; i < args_count; ++i)
+		{
+			argList.push_back(args[i] ? *args[i] : shard::ObjectInstance::null());
+		}
+		auto result = self->operator()(destination ? *destination : shard::ObjectInstance::null(), std::span<const shard::ObjectInstance>(argList.get_vector()));
 		auto* boxed = shard_box_value<shard::ObjectInstance>(std::move(result));
 		if (!boxed)
 		{
@@ -72607,68 +72870,22 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_FuncCallState_invoke_native_from_list(shard_FuncCallState_t self, shard_func_handler_t handler, const void* args, shard_ObjectInstance_t* out_value)
+	SHARD_API shard_status_t shard_FuncCallState_invoke_native(shard_FuncCallState_t self, shard_func_handler_t handler, const shard_ObjectInstance_t* args, size_t args_count, shard_ObjectInstance_t* out_value)
 	{
-	if (!self)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	if (!out_value)
+	if (!self || !out_value || (args_count > 0 && !args))
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
 	*out_value = nullptr;
 	try
 	{
-		auto result = self->invoke_native(reinterpret_cast<void (*)(shard::FuncCallState &)>(handler), *static_cast<const std::initializer_list<shard::ObjectInstance>*>(args));
-		auto* boxed = shard_box_value<shard::ObjectInstance>(std::move(result));
-		if (!boxed)
+		gmt::inline_vector<shard::ObjectInstance, 8> argList;
+		argList.get_vector().reserve(args_count);
+		for (size_t i = 0; i < args_count; ++i)
 		{
-			return SHARD_STATUS_ERROR_UNSUPPORTED;
+			argList.push_back(args[i] ? *args[i] : shard::ObjectInstance::null());
 		}
-		*out_value = boxed;
-		return SHARD_STATUS_OK;
-	}
-		catch (const std::invalid_argument&)
-		{
-			return SHARD_STATUS_ERROR_INVALID_ARGUMENT;
-		}
-		catch (const std::out_of_range&)
-		{
-			return SHARD_STATUS_ERROR_INDEX_OUT_OF_BOUNDS;
-		}
-		catch (const std::length_error&)
-		{
-			return SHARD_STATUS_ERROR_LENGTH_EXCEEDED;
-		}
-		catch (const std::bad_alloc&)
-		{
-			return SHARD_STATUS_ERROR_OUT_OF_MEMORY;
-		}
-		catch (const std::exception&)
-		{
-			return SHARD_STATUS_ERROR_EXECUTION_FAILED;
-		}
-		catch (...)
-		{
-			return SHARD_STATUS_ERROR_UNHANDLED_EXCEPTION;
-		}
-	}
-
-	SHARD_API shard_status_t shard_FuncCallState_invoke_native_from_span(shard_FuncCallState_t self, shard_func_handler_t handler, const void* args, shard_ObjectInstance_t* out_value)
-	{
-	if (!self)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	if (!out_value)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	*out_value = nullptr;
-	try
-	{
-		auto result = self->invoke_native(reinterpret_cast<void (*)(shard::FuncCallState &)>(handler), *static_cast<const std::span<const shard::ObjectInstance>*>(args));
+		auto result = self->invoke_native(reinterpret_cast<void (*)(shard::FuncCallState &)>(handler), std::span<const shard::ObjectInstance>(argList.get_vector()));
 		auto* boxed = shard_box_value<shard::ObjectInstance>(std::move(result));
 		if (!boxed)
 		{
@@ -72737,68 +72954,22 @@ extern "C"
 	}
 	}
 
-	SHARD_API shard_status_t shard_FuncCallState_launch_async_from_list(shard_FuncCallState_t self, shard_MethodSymbol_t method, const void* args, shard_ObjectInstance_t* out_value)
+	SHARD_API shard_status_t shard_FuncCallState_launch_async(shard_FuncCallState_t self, shard_MethodSymbol_t method, const shard_ObjectInstance_t* args, size_t args_count, shard_ObjectInstance_t* out_value)
 	{
-	if (!self)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	if (!out_value)
+	if (!self || !out_value || (args_count > 0 && !args))
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
 	*out_value = nullptr;
 	try
 	{
-		auto result = self->launch_async(method, *static_cast<const std::initializer_list<shard::ObjectInstance>*>(args));
-		auto* boxed = shard_box_value<shard::ObjectInstance>(std::move(result));
-		if (!boxed)
+		gmt::inline_vector<shard::ObjectInstance, 8> argList;
+		argList.get_vector().reserve(args_count);
+		for (size_t i = 0; i < args_count; ++i)
 		{
-			return SHARD_STATUS_ERROR_UNSUPPORTED;
+			argList.push_back(args[i] ? *args[i] : shard::ObjectInstance::null());
 		}
-		*out_value = boxed;
-		return SHARD_STATUS_OK;
-	}
-		catch (const std::invalid_argument&)
-		{
-			return SHARD_STATUS_ERROR_INVALID_ARGUMENT;
-		}
-		catch (const std::out_of_range&)
-		{
-			return SHARD_STATUS_ERROR_INDEX_OUT_OF_BOUNDS;
-		}
-		catch (const std::length_error&)
-		{
-			return SHARD_STATUS_ERROR_LENGTH_EXCEEDED;
-		}
-		catch (const std::bad_alloc&)
-		{
-			return SHARD_STATUS_ERROR_OUT_OF_MEMORY;
-		}
-		catch (const std::exception&)
-		{
-			return SHARD_STATUS_ERROR_EXECUTION_FAILED;
-		}
-		catch (...)
-		{
-			return SHARD_STATUS_ERROR_UNHANDLED_EXCEPTION;
-		}
-	}
-
-	SHARD_API shard_status_t shard_FuncCallState_launch_async_from_span(shard_FuncCallState_t self, shard_MethodSymbol_t method, const void* args, shard_ObjectInstance_t* out_value)
-	{
-	if (!self)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	if (!out_value)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	*out_value = nullptr;
-	try
-	{
-		auto result = self->launch_async(method, *static_cast<const std::span<const shard::ObjectInstance>*>(args));
+		auto result = self->launch_async(method, std::span<const shard::ObjectInstance>(argList.get_vector()));
 		auto* boxed = shard_box_value<shard::ObjectInstance>(std::move(result));
 		if (!boxed)
 		{
@@ -72881,68 +73052,22 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_FuncCallState_new_object_by_shard_struct_symbol_with_constructor_symbol_and_initializer_list_object_instance(shard_FuncCallState_t self, shard_StructSymbol_t type, shard_ConstructorSymbol_t ctor, const void* args, shard_InvokeResult_t* out_value)
+	SHARD_API shard_status_t shard_FuncCallState_new_object_by_constructor(shard_FuncCallState_t self, shard_StructSymbol_t type, shard_ConstructorSymbol_t ctor, const shard_ObjectInstance_t* args, size_t args_count, shard_InvokeResult_t* out_value)
 	{
-	if (!self)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	if (!out_value)
+	if (!self || !out_value || (args_count > 0 && !args))
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
 	*out_value = nullptr;
 	try
 	{
-		auto result = self->new_object(type, ctor, *static_cast<const std::initializer_list<shard::ObjectInstance>*>(args));
-		auto* boxed = shard_box_value<shard::InvokeResult>(std::move(result));
-		if (!boxed)
+		gmt::inline_vector<shard::ObjectInstance, 8> argList;
+		argList.get_vector().reserve(args_count);
+		for (size_t i = 0; i < args_count; ++i)
 		{
-			return SHARD_STATUS_ERROR_UNSUPPORTED;
+			argList.push_back(args[i] ? *args[i] : shard::ObjectInstance::null());
 		}
-		*out_value = boxed;
-		return SHARD_STATUS_OK;
-	}
-		catch (const std::invalid_argument&)
-		{
-			return SHARD_STATUS_ERROR_INVALID_ARGUMENT;
-		}
-		catch (const std::out_of_range&)
-		{
-			return SHARD_STATUS_ERROR_INDEX_OUT_OF_BOUNDS;
-		}
-		catch (const std::length_error&)
-		{
-			return SHARD_STATUS_ERROR_LENGTH_EXCEEDED;
-		}
-		catch (const std::bad_alloc&)
-		{
-			return SHARD_STATUS_ERROR_OUT_OF_MEMORY;
-		}
-		catch (const std::exception&)
-		{
-			return SHARD_STATUS_ERROR_EXECUTION_FAILED;
-		}
-		catch (...)
-		{
-			return SHARD_STATUS_ERROR_UNHANDLED_EXCEPTION;
-		}
-	}
-
-	SHARD_API shard_status_t shard_FuncCallState_new_object_by_shard_struct_symbol_with_constructor_symbol_and_span_const_object_instance(shard_FuncCallState_t self, shard_StructSymbol_t type, shard_ConstructorSymbol_t ctor, const void* args, shard_InvokeResult_t* out_value)
-	{
-	if (!self)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	if (!out_value)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	*out_value = nullptr;
-	try
-	{
-		auto result = self->new_object(type, ctor, *static_cast<const std::span<const shard::ObjectInstance>*>(args));
+		auto result = self->new_object(type, ctor, std::span<const shard::ObjectInstance>(argList.get_vector()));
 		auto* boxed = shard_box_value<shard::InvokeResult>(std::move(result));
 		if (!boxed)
 		{
@@ -73802,20 +73927,23 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_FuncCallState_try_invoke_boolean_from_list(shard_FuncCallState_t self, shard_MethodSymbol_t method, const void* args, shard_ObjectInstance_t outException, void** out_value)
+	SHARD_API shard_status_t shard_FuncCallState_try_invoke_boolean(shard_FuncCallState_t self, shard_MethodSymbol_t method, const shard_ObjectInstance_t* args, size_t args_count, shard_ObjectInstance_t outException, void** out_value)
 	{
-	if (!self)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	if (!out_value)
+	if (!self || !out_value || (args_count > 0 && !args))
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
+	if (!outException) return SHARD_STATUS_ERROR_NULL_POINTER;
 	*out_value = nullptr;
 	try
 	{
-		auto result = self->try_invoke_boolean(method, *static_cast<const std::initializer_list<shard::ObjectInstance>*>(args), *outException);
+		gmt::inline_vector<shard::ObjectInstance, 8> argList;
+		argList.get_vector().reserve(args_count);
+		for (size_t i = 0; i < args_count; ++i)
+		{
+			argList.push_back(args[i] ? *args[i] : shard::ObjectInstance::null());
+		}
+		auto result = self->try_invoke_boolean(method, std::span<const shard::ObjectInstance>(argList.get_vector()), *outException);
 		auto* boxed = shard_box_value<std::optional<bool>>(std::move(result));
 		if (!boxed)
 		{
@@ -73850,68 +73978,23 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_FuncCallState_try_invoke_boolean_from_span(shard_FuncCallState_t self, shard_MethodSymbol_t method, const void* args, shard_ObjectInstance_t outException, void** out_value)
+	SHARD_API shard_status_t shard_FuncCallState_try_invoke_integer(shard_FuncCallState_t self, shard_MethodSymbol_t method, const shard_ObjectInstance_t* args, size_t args_count, shard_ObjectInstance_t outException, void** out_value)
 	{
-	if (!self)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	if (!out_value)
+	if (!self || !out_value || (args_count > 0 && !args))
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
+	if (!outException) return SHARD_STATUS_ERROR_NULL_POINTER;
 	*out_value = nullptr;
 	try
 	{
-		auto result = self->try_invoke_boolean(method, *static_cast<const std::span<const shard::ObjectInstance>*>(args), *outException);
-		auto* boxed = shard_box_value<std::optional<bool>>(std::move(result));
-		if (!boxed)
+		gmt::inline_vector<shard::ObjectInstance, 8> argList;
+		argList.get_vector().reserve(args_count);
+		for (size_t i = 0; i < args_count; ++i)
 		{
-			return SHARD_STATUS_ERROR_UNSUPPORTED;
+			argList.push_back(args[i] ? *args[i] : shard::ObjectInstance::null());
 		}
-		*out_value = boxed;
-		return SHARD_STATUS_OK;
-	}
-		catch (const std::invalid_argument&)
-		{
-			return SHARD_STATUS_ERROR_INVALID_ARGUMENT;
-		}
-		catch (const std::out_of_range&)
-		{
-			return SHARD_STATUS_ERROR_INDEX_OUT_OF_BOUNDS;
-		}
-		catch (const std::length_error&)
-		{
-			return SHARD_STATUS_ERROR_LENGTH_EXCEEDED;
-		}
-		catch (const std::bad_alloc&)
-		{
-			return SHARD_STATUS_ERROR_OUT_OF_MEMORY;
-		}
-		catch (const std::exception&)
-		{
-			return SHARD_STATUS_ERROR_EXECUTION_FAILED;
-		}
-		catch (...)
-		{
-			return SHARD_STATUS_ERROR_UNHANDLED_EXCEPTION;
-		}
-	}
-
-	SHARD_API shard_status_t shard_FuncCallState_try_invoke_integer_from_list(shard_FuncCallState_t self, shard_MethodSymbol_t method, const void* args, shard_ObjectInstance_t outException, void** out_value)
-	{
-	if (!self)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	if (!out_value)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	*out_value = nullptr;
-	try
-	{
-		auto result = self->try_invoke_integer(method, *static_cast<const std::initializer_list<shard::ObjectInstance>*>(args), *outException);
+		auto result = self->try_invoke_integer(method, std::span<const shard::ObjectInstance>(argList.get_vector()), *outException);
 		auto* boxed = shard_box_value<std::optional<long long>>(std::move(result));
 		if (!boxed)
 		{
@@ -73946,68 +74029,22 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_FuncCallState_try_invoke_integer_from_span(shard_FuncCallState_t self, shard_MethodSymbol_t method, const void* args, shard_ObjectInstance_t outException, void** out_value)
+	SHARD_API shard_status_t shard_FuncCallState_try_invoke_into(shard_FuncCallState_t self, shard_MethodSymbol_t method, const shard_ObjectInstance_t* args, size_t args_count, shard_ObjectInstance_t destination, shard_InvokeResult_t* out_value)
 	{
-	if (!self)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	if (!out_value)
+	if (!self || !out_value || (args_count > 0 && !args))
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
 	*out_value = nullptr;
 	try
 	{
-		auto result = self->try_invoke_integer(method, *static_cast<const std::span<const shard::ObjectInstance>*>(args), *outException);
-		auto* boxed = shard_box_value<std::optional<long long>>(std::move(result));
-		if (!boxed)
+		gmt::inline_vector<shard::ObjectInstance, 8> argList;
+		argList.get_vector().reserve(args_count);
+		for (size_t i = 0; i < args_count; ++i)
 		{
-			return SHARD_STATUS_ERROR_UNSUPPORTED;
+			argList.push_back(args[i] ? *args[i] : shard::ObjectInstance::null());
 		}
-		*out_value = boxed;
-		return SHARD_STATUS_OK;
-	}
-		catch (const std::invalid_argument&)
-		{
-			return SHARD_STATUS_ERROR_INVALID_ARGUMENT;
-		}
-		catch (const std::out_of_range&)
-		{
-			return SHARD_STATUS_ERROR_INDEX_OUT_OF_BOUNDS;
-		}
-		catch (const std::length_error&)
-		{
-			return SHARD_STATUS_ERROR_LENGTH_EXCEEDED;
-		}
-		catch (const std::bad_alloc&)
-		{
-			return SHARD_STATUS_ERROR_OUT_OF_MEMORY;
-		}
-		catch (const std::exception&)
-		{
-			return SHARD_STATUS_ERROR_EXECUTION_FAILED;
-		}
-		catch (...)
-		{
-			return SHARD_STATUS_ERROR_UNHANDLED_EXCEPTION;
-		}
-	}
-
-	SHARD_API shard_status_t shard_FuncCallState_try_invoke_into(shard_FuncCallState_t self, shard_MethodSymbol_t method, const void* args, shard_ObjectInstance_t destination, shard_InvokeResult_t* out_value)
-	{
-	if (!self)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	if (!out_value)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	*out_value = nullptr;
-	try
-	{
-		auto result = self->try_invoke_into(method, *static_cast<const std::span<const shard::ObjectInstance>*>(args), *destination);
+		auto result = self->try_invoke_into(method, std::span<const shard::ObjectInstance>(argList.get_vector()), destination ? *destination : shard::ObjectInstance::null());
 		auto* boxed = shard_box_value<shard::InvokeResult>(std::move(result));
 		if (!boxed)
 		{
@@ -74042,68 +74079,22 @@ extern "C"
 		}
 	}
 
-	SHARD_API shard_status_t shard_FuncCallState_try_invoke_method_from_list(shard_FuncCallState_t self, shard_MethodSymbol_t method, const void* args, shard_InvokeResult_t* out_value)
+	SHARD_API shard_status_t shard_FuncCallState_try_invoke_method(shard_FuncCallState_t self, shard_MethodSymbol_t method, const shard_ObjectInstance_t* args, size_t args_count, shard_InvokeResult_t* out_value)
 	{
-	if (!self)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	if (!out_value)
+	if (!self || !out_value || (args_count > 0 && !args))
 	{
 		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
 	*out_value = nullptr;
 	try
 	{
-		auto result = self->try_invoke_method(method, *static_cast<const std::initializer_list<shard::ObjectInstance>*>(args));
-		auto* boxed = shard_box_value<shard::InvokeResult>(std::move(result));
-		if (!boxed)
+		gmt::inline_vector<shard::ObjectInstance, 8> argList;
+		argList.get_vector().reserve(args_count);
+		for (size_t i = 0; i < args_count; ++i)
 		{
-			return SHARD_STATUS_ERROR_UNSUPPORTED;
+			argList.push_back(args[i] ? *args[i] : shard::ObjectInstance::null());
 		}
-		*out_value = boxed;
-		return SHARD_STATUS_OK;
-	}
-		catch (const std::invalid_argument&)
-		{
-			return SHARD_STATUS_ERROR_INVALID_ARGUMENT;
-		}
-		catch (const std::out_of_range&)
-		{
-			return SHARD_STATUS_ERROR_INDEX_OUT_OF_BOUNDS;
-		}
-		catch (const std::length_error&)
-		{
-			return SHARD_STATUS_ERROR_LENGTH_EXCEEDED;
-		}
-		catch (const std::bad_alloc&)
-		{
-			return SHARD_STATUS_ERROR_OUT_OF_MEMORY;
-		}
-		catch (const std::exception&)
-		{
-			return SHARD_STATUS_ERROR_EXECUTION_FAILED;
-		}
-		catch (...)
-		{
-			return SHARD_STATUS_ERROR_UNHANDLED_EXCEPTION;
-		}
-	}
-
-	SHARD_API shard_status_t shard_FuncCallState_try_invoke_method_from_span(shard_FuncCallState_t self, shard_MethodSymbol_t method, const void* args, shard_InvokeResult_t* out_value)
-	{
-	if (!self)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	if (!out_value)
-	{
-		return SHARD_STATUS_ERROR_NULL_POINTER;
-	}
-	*out_value = nullptr;
-	try
-	{
-		auto result = self->try_invoke_method(method, *static_cast<const std::span<const shard::ObjectInstance>*>(args));
+		auto result = self->try_invoke_method(method, std::span<const shard::ObjectInstance>(argList.get_vector()));
 		auto* boxed = shard_box_value<shard::InvokeResult>(std::move(result));
 		if (!boxed)
 		{

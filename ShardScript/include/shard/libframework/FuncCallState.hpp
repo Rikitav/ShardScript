@@ -100,7 +100,7 @@ namespace shard
 		InvokeScratch m_scratch;
 
 		template<typename T>
-		std::optional<T> call_scalar(std::initializer_list<ObjectInstance> args, StructSymbol* expected) const;
+		std::optional<T> call_scalar(std::span<const ObjectInstance> args, StructSymbol* expected) const;
 
 	public:
 		// ---- ctors -------------------------------------------------------------
@@ -117,12 +117,14 @@ namespace shard
 
 		// ---- operators ---------------------------------------------------------
 
+		ObjectInstance operator()(std::span<const ObjectInstance> args) const;
 		ObjectInstance operator()(std::initializer_list<ObjectInstance> args = {}) const;
 
 		/// <summary>
 		/// Runs the delegate with its result written into caller storage instead of a fresh cell.
 		/// Only runtime-owned storage is accepted, and a reference result declines.
 		/// </summary>
+		ObjectInstance operator()(ObjectInstance destination, std::span<const ObjectInstance> args) const;
 		ObjectInstance operator()(ObjectInstance destination, std::initializer_list<ObjectInstance> args = {}) const;
 
 		// ---- methods -----------------------------------------------------------
@@ -135,7 +137,9 @@ namespace shard
 		/// of engine scratch, so nothing is allocated and nothing escapes. Nullopt means the body
 		/// raised, or the delegate returned another kind.
 		/// </summary>
+		std::optional<std::int64_t> call_integer(std::span<const ObjectInstance> args) const;
 		std::optional<std::int64_t> call_integer(std::initializer_list<ObjectInstance> args = {}) const;
+		std::optional<bool> call_boolean(std::span<const ObjectInstance> args) const;
 		std::optional<bool> call_boolean(std::initializer_list<ObjectInstance> args = {}) const;
 	};
 
