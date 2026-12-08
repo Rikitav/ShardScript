@@ -804,6 +804,7 @@ extern "C"
 	// ========================================================================
 	typedef void (*shard_func_handler_t)(shard_FuncCallState_t);
 	typedef void (*shard_async_func_handler_t)(shard_AsyncFuncCallState_t);
+	typedef shard_StructSymbol_t(*shard_TypeArgumentResolver_t)(shard_TypeParameterSymbol_t);
 
 	// ========================================================================
 	// general memory toolkit
@@ -2036,7 +2037,8 @@ extern "C"
 	SHARD_API shard_status_t shard_GenericTypeSymbol_GenericTypeSymbol_create(shard_StructSymbol_t underlaying_type, shard_SyntaxSymbol_t parent, shard_GenericTypeSymbol_t* out_handle);
 	SHARD_API void shard_GenericTypeSymbol_GenericTypeSymbol_destroy(shard_GenericTypeSymbol_t self);
 	SHARD_API int shard_GenericTypeSymbol_add_type_parameter(shard_GenericTypeSymbol_t self, shard_TypeParameterSymbol_t type_parameter, shard_StructSymbol_t argument_type);
-	SHARD_API void* shard_GenericTypeSymbol_get_type_arguments(shard_GenericTypeSymbol_t self);
+	SHARD_API shard_status_t shard_GenericTypeSymbol_get_type_arguments_size(shard_GenericTypeSymbol_t self, size_t* out_len);
+	SHARD_API shard_status_t shard_GenericTypeSymbol_get_type_arguments(shard_GenericTypeSymbol_t self, shard_StructSymbol_t* buffer, size_t buffer_len, size_t* out_len);
 	SHARD_API shard_StructSymbol_t shard_GenericTypeSymbol_get_underlaying_type(shard_GenericTypeSymbol_t self);
 	SHARD_API shard_status_t shard_GenericTypeSymbol_operator_assign_by_generic_type_symbol(shard_GenericTypeSymbol_t self, shard_GenericTypeSymbol_t other);
 	SHARD_API shard_status_t shard_GenericTypeSymbol_operator_assign_by_generic_type_symbol_move(shard_GenericTypeSymbol_t self, shard_GenericTypeSymbol_t other);
@@ -2123,7 +2125,8 @@ extern "C"
 	SHARD_API shard_status_t shard_NamespaceSymbol_NamespaceSymbol_create_by_name(const wchar_t* name, shard_NamespaceSymbol_t parent, shard_NamespaceSymbol_t* out_handle);
 	SHARD_API shard_status_t shard_NamespaceSymbol_NamespaceSymbol_create_by_reference(const void* name, shard_NamespaceSymbol_t parent, shard_NamespaceSymbol_t* out_handle);
 	SHARD_API void shard_NamespaceSymbol_NamespaceSymbol_destroy(shard_NamespaceSymbol_t self);
-	SHARD_API void* shard_NamespaceSymbol_get_children(shard_NamespaceSymbol_t self);
+	SHARD_API shard_status_t shard_NamespaceSymbol_get_children_size(shard_NamespaceSymbol_t self, size_t* out_len);
+	SHARD_API shard_status_t shard_NamespaceSymbol_get_children(shard_NamespaceSymbol_t self, shard_SyntaxSymbol_t* buffer, size_t buffer_len, size_t* out_len);
 	SHARD_API shard_NamespaceSymbol_t shard_NamespaceSymbol_lookup_by_name(shard_NamespaceSymbol_t self, const wchar_t* name);
 	SHARD_API shard_NamespaceSymbol_t shard_NamespaceSymbol_lookup_by_reference(shard_NamespaceSymbol_t self, const void* name);
 	SHARD_API shard_NamespaceSymbol_t shard_NamespaceSymbol_lookup_or_create_by_name(shard_NamespaceSymbol_t self, const wchar_t* name, shard_SymbolTable_t table);
@@ -2198,14 +2201,14 @@ extern "C"
 	SHARD_API shard_status_t shard_SemanticModel_operator_assign(shard_SemanticModel_t self, shard_SemanticModel_t SemanticModel);
 	SHARD_API shard_GenericTypeSymbol_t shard_SemanticModel_resolve_enumerable(shard_SemanticModel_t self, shard_StructSymbol_t type);
 	SHARD_API int shard_SemanticModel_resolve_indexable(shard_SemanticModel_t self, shard_StructSymbol_t type, void* outCount, void* outIndexator);
-	SHARD_API shard_StructSymbol_t shard_SemanticModel_resolve_runtime_type_argument(shard_SemanticModel_t self, shard_StructSymbol_t type, const void* resolveParameter);
+	SHARD_API shard_StructSymbol_t shard_SemanticModel_resolve_runtime_type_argument(shard_SemanticModel_t self, shard_StructSymbol_t type, const shard_TypeArgumentResolver_t resolveParameter);
 	SHARD_API shard_IndexatorSymbol_t shard_SemanticModel_resolve_virtual_indexator(shard_SemanticModel_t self, shard_StructSymbol_t type, shard_IndexatorSymbol_t interfaceMember, shard_GenericTypeSymbol_t within);
 	SHARD_API shard_PropertySymbol_t shard_SemanticModel_resolve_virtual_property(shard_SemanticModel_t self, shard_StructSymbol_t type, shard_PropertySymbol_t interfaceMember, shard_GenericTypeSymbol_t within);
 	SHARD_API shard_status_t shard_SemanticModel_set_expression_type(shard_SemanticModel_t self, shard_ExpressionSyntax_t expression, shard_StructSymbol_t type);
 	SHARD_API shard_status_t shard_SemanticModel_set_nullable_conversion(shard_SemanticModel_t self, shard_ExpressionSyntax_t expression, shard_NullableConversion_t conversion);
 	SHARD_API shard_StructSymbol_t shard_SemanticModel_substitute_type_by_generic_type_symbol(shard_SemanticModel_t self, shard_StructSymbol_t type, shard_GenericTypeSymbol_t within);
 	SHARD_API shard_StructSymbol_t shard_SemanticModel_substitute_type_by_span_struct_symbol_const(shard_SemanticModel_t self, shard_StructSymbol_t type, shard_StructSymbol_t* typeArguments, size_t typeArguments_count);
-	SHARD_API int shard_SemanticModel_try_resolve_generic_arguments(shard_SemanticModel_t self, shard_StructSymbol_t type, const void* resolveParameter, void* baseType, void* genericArgs);
+	SHARD_API int shard_SemanticModel_try_resolve_generic_arguments(shard_SemanticModel_t self, shard_StructSymbol_t type, const shard_TypeArgumentResolver_t resolveParameter, shard_StructSymbol_t* outBaseType, shard_StructSymbol_t* outGenericArgs, size_t bufferLen, size_t* outLen);
 	SHARD_API int shard_SemanticModel_type_implements_interface(shard_SemanticModel_t self, shard_StructSymbol_t type, shard_InterfaceSymbol_t interface);
 	SHARD_API int shard_SemanticModel_type_satisfies_constraint(shard_SemanticModel_t self, shard_StructSymbol_t typeArgument, shard_StructSymbol_t constraint);
 	SHARD_API shard_status_t shard_SemanticScope_SemanticScope_create(shard_SyntaxSymbol_t owner, shard_SemanticScope_t parent, shard_SemanticScope_t* out_handle);

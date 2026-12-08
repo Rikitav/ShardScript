@@ -63,6 +63,12 @@ namespace gmt
 	}
 
 	template<typename K, typename V>
+	const std::pair<K, V>& FlatMap<K, V>::at(std::size_t index) const
+	{
+		return m_entries.at(index);
+	}
+
+	template<typename K, typename V>
 	V* FlatMap<K, V>::find(const K& key)
 	{
 		iterator it = locate(key);

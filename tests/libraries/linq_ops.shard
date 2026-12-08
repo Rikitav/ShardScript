@@ -2,7 +2,7 @@ using stdio;
 using linq;
 
 // Exercises every lazy combinator and terminal reduction once, printing a fixed
-// sequence the runner compares. Collect() is used because for-in does not accept
+// sequence the runner compares. collect() is used because for-in does not accept
 // an IEnumerable yet.
 
 func show(label: string, values: int[]) -> void
@@ -23,68 +23,68 @@ func Main() -> void
     nums: int[] = [1, 2, 3, 4, 5, 6];
     other: int[] = [10, 20, 30];
 
-    show("map       ", nums.Map(|x| => x * x).Collect());
-    show("mapindexed", nums.MapIndexed(|x, i| => x * 10 + i).Collect());
-    show("filter    ", nums.Filter(|x| => x % 2 == 0).Collect());
-    show("filteridx ", nums.FilterIndexed(|x, i| => i % 2 == 0).Collect());
-    show("take      ", nums.Take(3).Collect());
-    show("takewhile ", nums.TakeWhile(|x| => x < 4).Collect());
-    show("skip      ", nums.Skip(4).Collect());
-    show("skipwhile ", nums.SkipWhile(|x| => x < 4).Collect());
-    show("stepby    ", nums.StepBy(2).Collect());
-    show("chunks    ", nums.Chunks(2).Map(|c| => c.Length).Collect());
-    show("windows   ", nums.Windows(3).Map(|c| => c.Length).Collect());
-    show("intersperse", nums.Take(2).Intersperse(0).Collect());
-    show("enumerate ", nums.Take(3).Enumerate().Map(|e| => e.Index * 10 + e.Value).Collect());
-    show("zip       ", nums.Take(3).Zip(other.AsEnumerable()).Map(|p| => p.First + p.Second).Collect());
-    show("zipwith   ", nums.Take(3).ZipWith(other.AsEnumerable(), |a, b| => a * b).Collect());
-    show("chain     ", nums.Take(2).Chain(nums.Skip(4)).Collect());
-    show("prepend   ", nums.Take(2).Prepend(99).Collect());
-    show("append    ", nums.Take(2).Append(99).Collect());
-    show("distinct  ", [2, 2, 3, 1, 3].Distinct().Collect());
-    show("distinctby", [1, 2, 3, 4, 5].DistinctBy(|x| => x % 2).Collect());
-    show("sort      ", [3, 1, 2, 6, 5].Sort().Collect());
-    show("sortby    ", [3, 1, 2].SortBy(|x| => x).Collect());
-    show("sortbydesc", [3, 1, 2].SortByDescending(|x| => x).Collect());
-    show("reverse   ", nums.Take(3).Reverse().Collect());
-    show("flatmap   ", nums.Take(3).FlatMap(|x| => [x, x * 10]).Collect());
-    show("flatten   ", nums.Take(4).Chunks(2).Flatten().Collect());
+    show("map       ", nums.map(|x| => x * x).collect());
+    show("mapindexed", nums.map_indexed(|x, i| => x * 10 + i).collect());
+    show("filter    ", nums.filter(|x| => x % 2 == 0).collect());
+    show("filteridx ", nums.filter_indexed(|x, i| => i % 2 == 0).collect());
+    show("take      ", nums.take(3).collect());
+    show("takewhile ", nums.take_while(|x| => x < 4).collect());
+    show("skip      ", nums.skip(4).collect());
+    show("skipwhile ", nums.skip_while(|x| => x < 4).collect());
+    show("stepby    ", nums.step_by(2).collect());
+    show("chunks    ", nums.chunks(2).map(|c| => c.Length).collect());
+    show("windows   ", nums.windows(3).map(|c| => c.Length).collect());
+    show("intersperse", nums.take(2).intersperse(0).collect());
+    show("enumerate ", nums.take(3).enumerate().map(|e| => e.index * 10 + e.value).collect());
+    show("zip       ", nums.take(3).zip(other.as_enumerable()).map(|p| => p.first + p.second).collect());
+    show("zipwith   ", nums.take(3).zip_with(other.as_enumerable(), |a, b| => a * b).collect());
+    show("chain     ", nums.take(2).chain(nums.skip(4)).collect());
+    show("prepend   ", nums.take(2).prepend(99).collect());
+    show("append    ", nums.take(2).append(99).collect());
+    show("distinct  ", [2, 2, 3, 1, 3].distinct().collect());
+    show("distinctby", [1, 2, 3, 4, 5].distinct_by(|x| => x % 2).collect());
+    show("sort      ", [3, 1, 2, 6, 5].sort().collect());
+    show("sortby    ", [3, 1, 2].sort_by(|x| => x).collect());
+    show("sortbydesc", [3, 1, 2].sort_by_descending(|x| => x).collect());
+    show("reverse   ", nums.take(3).reverse().collect());
+    show("flatmap   ", nums.take(3).flat_map(|x| => [x, x * 10]).collect());
+    show("flatten   ", nums.take(4).chunks(2).flatten().collect());
 
-    println(nums.Take(3).Sum());
-    println(nums.Average());
-    println(nums.Min());
-    println(nums.Max());
-    println(nums.Count(|x| => x > 3));
-    println(nums.Any(|x| => x == 4));
-    println(nums.All(|x| => x > 0));
-    println(nums.Contains(5));
-    println(nums.First());
-    println(nums.Last());
-    println(nums.ElementAt(2));
-    println(nums.Position(|x| => x == 3));
-    println(nums.Fold(0, |a, b| => a + b));
-    println(nums.Reduce(|a, b| => a + b));
-    println(nums.Take(3).SequenceEqual([1, 2, 3].AsEnumerable()));
+    println(linq::sum(nums.take(3)));
+    println(nums.average());
+    println(nums.min());
+    println(nums.max());
+    println(nums.count(|x| => x > 3));
+    println(nums.any(|x| => x == 4));
+    println(nums.all(|x| => x > 0));
+    println(nums.contains(5));
+    println(nums.first());
+    println(nums.last());
+    println(nums.element_at(2));
+    println(nums.position(|x| => x == 3));
+    println(nums.fold(0, |a, b| => a + b));
+    println(nums.reduce(|a, b| => a + b));
+    println(nums.take(3).sequence_equal([1, 2, 3].as_enumerable()));
 
     // The concrete enumerable a combinator returns converts back to IEnumerable<T>
     // wherever a downstream op asks for the interface, including the element types
     // that are themselves constructed (T[], Indexed<T>, Pair<T, U>).
-    seq: IEnumerable<int> = nums.AsEnumerable();
+    seq: IEnumerable<int> = nums.as_enumerable();
 
-    show("seq.map   ", seq.Map(|x| => x * 2).Collect());
-    show("seq.filter", seq.Filter(|x| => x > 2).Collect());
-    show("seq.take  ", seq.Take(2).Collect());
-    show("seq.chain ", seq.Take(2).Chain(seq.Skip(4)).Collect());
-    show("seq.sort  ", seq.SortByDescending(|x| => x).Collect());
-    show("seq.flat  ", seq.Take(2).FlatMap(|x| => [x, x * 10]).Collect());
+    show("seq.map   ", seq.map(|x| => x * 2).collect());
+    show("seq.filter", seq.filter(|x| => x > 2).collect());
+    show("seq.take  ", seq.take(2).collect());
+    show("seq.chain ", seq.take(2).chain(seq.skip(4)).collect());
+    show("seq.sort  ", seq.sort_by_descending(|x| => x).collect());
+    show("seq.flat  ", seq.take(2).flat_map(|x| => [x, x * 10]).collect());
 
-    show("chunks->filter ", nums.Chunks(2).Filter(|c| => c.Length == 2).Map(|c| => c.Length).Collect());
-    show("enum->filter   ", nums.Take(4).Enumerate().Filter(|e| => e.Index % 2 == 0).Map(|e| => e.Value).Collect());
-    show("zip->filter    ", nums.Take(3).Zip(other.AsEnumerable()).Filter(|p| => p.First > 1).Map(|p| => p.Second).Collect());
-    show("chunks->flatten", nums.Chunks(2).Flatten().Collect());
-    show("zip arrays     ", nums.Zip(other).Map(|p| => p.First + p.Second).Collect());
-    show("zipwith arrays ", nums.ZipWith(other, |a, b| => a - b).Collect());
-    show("zip mixed      ", nums.Take(2).Zip(other.AsEnumerable()).Map(|p| => p.Second).Collect());
+    show("chunks->filter ", nums.chunks(2).filter(|c| => c.Length == 2).map(|c| => c.Length).collect());
+    show("enum->filter   ", nums.take(4).enumerate().filter(|e| => e.index % 2 == 0).map(|e| => e.value).collect());
+    show("zip->filter    ", nums.take(3).zip(other.as_enumerable()).filter(|p| => p.first > 1).map(|p| => p.second).collect());
+    show("chunks->flatten", nums.chunks(2).flatten().collect());
+    show("zip arrays     ", nums.zip(other).map(|p| => p.first + p.second).collect());
+    show("zipwith arrays ", nums.zip_with(other, |a, b| => a - b).collect());
+    show("zip mixed      ", nums.take(2).zip(other.as_enumerable()).map(|p| => p.second).collect());
 
     println("linq ops done");
 }

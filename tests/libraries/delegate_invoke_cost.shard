@@ -3,7 +3,7 @@ using collections;
 using linq;
 
 // Every comparison and predicate below is a script lambda, so this measures the cost of
-// a managed call made from native code: linq's SortBy and List.FindAll drive a
+// a managed call made from native code: linq's sort_by and List.FindAll drive a
 // DelegateRef.
 
 func Main() -> void
@@ -17,7 +17,7 @@ func Main() -> void
 	}
 
 	values: int[] = list.ToArray();
-	sorted: int[] = values.SortBy(|value: int| => value).Collect();
+	sorted: int[] = values.sort_by(|value: int| => value).collect();
 	println(sorted[0]);
 	println(sorted[399]);
 

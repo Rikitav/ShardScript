@@ -76,27 +76,27 @@ func Main() -> void
 		i = i + 1;
 	}
 
-	sorted: int[] = values.Sort().Collect();
+	sorted: int[] = values.sort().collect();
 	println(sorted.Length);
 	println(sorted[0]);
 	println(sorted[119]);
 
-	chunks: int[][] = values.Chunks(7).Collect();
-	println(chunks.Length);
+	chunked: int[][] = values.chunks(7).collect();
+	println(chunked.Length);
 
-	windows: int[][] = values.Windows(9).Collect();
-	println(windows.Length);
-	println(windows[111].Length);
+	windowed: int[][] = values.windows(9).collect();
+	println(windowed.Length);
+	println(windowed[111].Length);
 
-	distinct: int[] = values.Distinct().Collect();
-	println(distinct.Length);
+	unique: int[] = values.distinct().collect();
+	println(unique.Length);
 
-	byParity: int[] = values.DistinctBy(|x| => x % 2).Collect();
+	byParity: int[] = values.distinct_by(|x| => x % 2).collect();
 	println(byParity.Length);
 
-	pair: Pair<int[], int[]> = values.Partition(|x| => x % 3 == 0);
-	println(pair.First.Length);
-	println(pair.Second.Length);
+	pair: Pair<int[], int[]> = values.partition(|x| => x % 3 == 0);
+	println(pair.first.Length);
+	println(pair.second.Length);
 
 	println("gc stress done");
 }

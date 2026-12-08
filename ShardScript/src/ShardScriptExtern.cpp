@@ -39958,20 +39958,47 @@ extern "C"
 	}
 	}
 
-	SHARD_API void* shard_GenericTypeSymbol_get_type_arguments(shard_GenericTypeSymbol_t self)
+	SHARD_API shard_status_t shard_GenericTypeSymbol_get_type_arguments_size(shard_GenericTypeSymbol_t self, size_t* out_len)
 	{
-	if (!self)
+	if (!self || !out_len)
 	{
-		return nullptr;
+		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
 	try
 	{
 		auto&& result = self->get_type_arguments();
-		return const_cast<void*>(static_cast<const void*>(std::addressof(result)));
+		*out_len = result.length();
+		return SHARD_STATUS_OK;
 	}
 	catch (...)
 	{
-		return nullptr;
+		return SHARD_STATUS_ERROR_UNHANDLED_EXCEPTION;
+	}
+	}
+
+	SHARD_API shard_status_t shard_GenericTypeSymbol_get_type_arguments(shard_GenericTypeSymbol_t self, shard_StructSymbol_t* buffer, size_t buffer_len, size_t* out_len)
+	{
+	if (!self || !buffer || !out_len)
+	{
+		return SHARD_STATUS_ERROR_NULL_POINTER;
+	}
+	try
+	{
+		auto&& result = self->get_type_arguments();
+		if (result.length() > buffer_len)
+		{
+			return SHARD_STATUS_ERROR_LENGTH_EXCEEDED;
+		}
+		for (size_t i = 0; i < result.length(); ++i)
+		{
+			buffer[i] = static_cast<shard_StructSymbol_t>(result.at(i).second);
+		}
+		*out_len = result.length();
+		return SHARD_STATUS_OK;
+	}
+	catch (...)
+	{
+		return SHARD_STATUS_ERROR_UNHANDLED_EXCEPTION;
 	}
 	}
 
@@ -42121,20 +42148,54 @@ extern "C"
 	}
 	}
 
-	SHARD_API void* shard_NamespaceSymbol_get_children(shard_NamespaceSymbol_t self)
+	SHARD_API shard_status_t shard_NamespaceSymbol_get_children_size(shard_NamespaceSymbol_t self, size_t* out_len)
 	{
 	if (!self)
 	{
-		return nullptr;
+		return SHARD_STATUS_ERROR_NULL_POINTER;
+	}
+	if (!out_len)
+	{
+		return SHARD_STATUS_ERROR_NULL_POINTER;
+	}
+	try
+	{
+		*out_len = self->get_children().length();
+		return SHARD_STATUS_OK;
+	}
+	catch (...)
+	{
+		return SHARD_STATUS_ERROR_UNHANDLED_EXCEPTION;
+	}
+	}
+
+	SHARD_API shard_status_t shard_NamespaceSymbol_get_children(shard_NamespaceSymbol_t self, shard_SyntaxSymbol_t* buffer, size_t buffer_len, size_t* out_len)
+	{
+	if (!self || !buffer || !out_len)
+	{
+		return SHARD_STATUS_ERROR_NULL_POINTER;
 	}
 	try
 	{
 		auto&& result = self->get_children();
-		return const_cast<void*>(static_cast<const void*>(std::addressof(result)));
+		size_t i = 0;
+		for (const auto& child : result)
+		{
+			if (i >= buffer_len)
+			{
+				return SHARD_STATUS_ERROR_LENGTH_EXCEEDED;
+			}
+
+			buffer[i] = child.second;
+			i++;
+		}
+
+		*out_len = i;
+		return SHARD_STATUS_OK;
 	}
 	catch (...)
 	{
-		return nullptr;
+		return SHARD_STATUS_ERROR_UNHANDLED_EXCEPTION;
 	}
 	}
 
@@ -43784,7 +43845,7 @@ extern "C"
 	}
 	}
 
-	SHARD_API shard_StructSymbol_t shard_SemanticModel_resolve_runtime_type_argument(shard_SemanticModel_t self, shard_StructSymbol_t type, const void* resolveParameter)
+	SHARD_API shard_StructSymbol_t shard_SemanticModel_resolve_runtime_type_argument(shard_SemanticModel_t self, shard_StructSymbol_t type, const shard_TypeArgumentResolver_t resolveParameter)
 	{
 	if (!self)
 	{
@@ -43792,7 +43853,13 @@ extern "C"
 	}
 	try
 	{
-		auto result = self->resolve_runtime_type_argument(type, *static_cast<const std::function<shard::StructSymbol *(shard::TypeParameterSymbol *)>*>(resolveParameter));
+		using Signature = shard::StructSymbol* (shard::TypeParameterSymbol*);
+		using HandlerPtr = Signature*;
+
+		auto funcPtr = reinterpret_cast<Signature*>(resolveParameter);
+		std::function<Signature> resolver(resolveParameter);
+
+		auto result = self->resolve_runtime_type_argument(type, resolver);
 		return result;
 	}
 	catch (...)
@@ -43943,7 +44010,7 @@ extern "C"
 	}
 	}
 
-	SHARD_API int shard_SemanticModel_try_resolve_generic_arguments(shard_SemanticModel_t self, shard_StructSymbol_t type, const void* resolveParameter, void* baseType, void* genericArgs)
+	SHARD_API int shard_SemanticModel_try_resolve_generic_arguments(shard_SemanticModel_t self, shard_StructSymbol_t type, const shard_TypeArgumentResolver_t resolveParameter, shard_StructSymbol_t* outBaseType, shard_StructSymbol_t* outGenericArgs, size_t bufferLen, size_t* outLen)
 	{
 	if (!self)
 	{
@@ -43951,8 +44018,33 @@ extern "C"
 	}
 	try
 	{
-		auto result = self->try_resolve_generic_arguments(type, *static_cast<const std::function<shard::StructSymbol *(shard::TypeParameterSymbol *)>*>(resolveParameter), *static_cast<shard::StructSymbol **>(baseType), *static_cast<std::vector<shard::StructSymbol *, gmt::allocator<shard::StructSymbol *>>*>(genericArgs));
-		return (result ? 1 : 0);
+		using Signature = shard::StructSymbol* (shard::TypeParameterSymbol*);
+		std::function<Signature> resolver(resolveParameter);
+
+		shard::StructSymbol* base = nullptr;
+		gmt::vector<shard::StructSymbol*> args;
+		if (!self->try_resolve_generic_arguments(type, resolver, base, args))
+		{
+			return 0;
+		}
+
+		if (outBaseType)
+		{
+			*outBaseType = base;
+		}
+		if (outLen)
+		{
+			*outLen = args.size();
+		}
+		if (outGenericArgs)
+		{
+			const size_t count = args.size() < bufferLen ? args.size() : bufferLen;
+			for (size_t i = 0; i < count; ++i)
+			{
+				outGenericArgs[i] = args[i];
+			}
+		}
+		return 1;
 	}
 	catch (...)
 	{

@@ -1,0 +1,355 @@
+using stdio;
+using streams;
+using filesystem;
+
+func assert_true(cond: bool, label: string) -> void
+{
+	if (!cond)
+	{
+		println("FAIL: " + label);
+	}
+}
+
+func test_path() -> void
+{
+	parts: string[] = [ "alpha", "beta", "gamma.txt" ];
+	joined: string = Path.join(parts);
+	assert_true(Path.get_file_name(joined) == "gamma.txt", "path.get_file_name");
+	assert_true(Path.get_file_name_without_extension(joined) == "gamma", "path.get_file_name_without_extension");
+	assert_true(Path.get_extension(joined) == ".txt", "path.get_extension");
+	assert_true(Path.has_extension(joined), "path.has_extension");
+	assert_true(!Path.has_extension("plain"), "path.has_extension false");
+
+	changed: string = Path.change_extension(joined, "md");
+	assert_true(Path.get_extension(changed) == ".md", "path.change_extension");
+	assert_true(Path.get_file_name(Path.get_directory_name(joined)) == "beta", "path.get_directory_name");
+
+	joined2: string = Path.join("left", "right.bin");
+	assert_true(Path.get_file_name(joined2) == "right.bin", "path.join two");
+
+	fullPath: string = Path.get_full_path("relative.txt");
+	assert_true(fullPath != "", "path.get_full_path");
+	assert_true(Path.directorySeparatorChar != "", "path.directorySeparatorChar");
+	assert_true(Path.altDirectorySeparatorChar == "/", "path.altDirectorySeparatorChar");
+	assert_true(Path.pathSeparator != "", "path.pathSeparator");
+
+	tempFile: string = Path.create_temp_file();
+	assert_true(File.exists(tempFile), "path.create_temp_file exists");
+	File.delete(tempFile);
+	assert_true(!File.exists(tempFile), "path.create_temp_file deleted");
+
+	println("path ok");
+}
+
+func test_special_directories() -> void
+{
+	assert_true(SpecialDirectories.home != "", "special.home");
+	assert_true(SpecialDirectories.currentDirectory != "", "special.currentDirectory");
+	assert_true(SpecialDirectories.applicationData != "", "special.applicationData");
+	assert_true(SpecialDirectories.localApplicationData != "", "special.localApplicationData");
+	assert_true(SpecialDirectories.commonApplicationData != "", "special.commonApplicationData");
+	assert_true(SpecialDirectories.myDocuments != "", "special.myDocuments");
+	assert_true(SpecialDirectories.desktop != "", "special.desktop");
+	println("special directories ok");
+}
+
+func test_directory_and_file_info(rootPath: string) -> void
+{
+	rootDir: DirectoryInfo = Directory.create(rootPath);
+	assert_true(rootDir.exists, "rootDir.exists");
+	assert_true(Directory.exists(rootPath), "Directory.exists");
+	assert_true(rootDir.name == Path.get_file_name(rootPath), "rootDir.name");
+	assert_true(rootDir.ToString() == rootDir.fullName, "rootDir.ToString");
+
+	subDir: DirectoryInfo = rootDir / "nested";
+	assert_true(!subDir.exists, "subDir not exists yet");
+	subDir.create();
+	assert_true(subDir.exists, "subDir created");
+
+	sample: FileInfo = new FileInfo(subDir, "hello.txt");
+	assert_true(sample.name == "hello.txt", "fileInfo.name");
+	assert_true(sample.ToString() == sample.fullName, "fileInfo.ToString");
+	assert_true(!sample.exists, "fileInfo not exists yet");
+
+	File.write_all_text(sample.fullName, "hello ");
+	File.append_all_text(sample.fullName, "shard");
+	assert_true(sample.exists, "fileInfo exists after write");
+	assert_true(File.read_all_text(sample.fullName) == "hello shard", "File.read_all_text");
+
+	rebased: FileInfo = rootDir / sample;
+	assert_true(rebased.name == "hello.txt", "dir / fileInfo name");
+	assert_true(Path.get_directory_name(rebased.fullName) == rootDir.fullName, "dir / fileInfo parent");
+
+	File.copy(sample.fullName, rebased.fullName);
+	assert_true(rebased.exists, "File.copy exists");
+	assert_true(File.read_all_text(rebased.fullName) == "hello shard", "File.copy content");
+
+	movedPath: string = Path.join(rootDir.fullName, "moved.txt");
+	File.move(rebased.fullName, movedPath);
+	assert_true(!rebased.exists, "File.move source gone");
+	assert_true(File.exists(movedPath), "File.move dest exists");
+
+	rawBytes: byte[] = [ 10 as byte, 20 as byte, 30 as byte, 40 as byte ];
+	binPath: string = Path.join(rootDir.fullName, "raw.bin");
+	File.write_all_bytes(binPath, rawBytes);
+	readBytes: byte[] = File.read_all_bytes(binPath);
+	assert_true(readBytes.Length == 4, "File.read_all_bytes length");
+	assert_true((readBytes[0] as int) == 10 and (readBytes[3] as int) == 40, "File.read_all_bytes values");
+
+	sample.delete();
+	assert_true(!sample.exists, "fileInfo.delete");
+
+	subDir.delete();
+	assert_true(!subDir.exists, "dirInfo.delete");
+
+	File.delete(movedPath);
+	File.delete(binPath);
+	println("directory and file info ok");
+}
+
+func test_file_async(rootPath: string) -> void
+{
+	asyncPath: string = Path.join(rootPath, "async_text.txt");
+	await File.write_all_text_async(asyncPath, "async hello world");
+	content: string = await File.read_all_text_async(asyncPath);
+	assert_true(content == "async hello world", "File async text roundtrip");
+
+	missingCaught: bool = false;
+	try
+	{
+		missingText: string = await File.read_all_text_async(Path.join(rootPath, "does_not_exist_12345.txt"));
+		assert_true(missingText == "", "unreachable");
+	}
+	catch missingErr: RuntimeException
+	{
+		missingCaught = true;
+	}
+	assert_true(missingCaught, "File.read_all_text_async missing throws");
+
+	File.delete(asyncPath);
+	println("file async ok");
+}
+
+func test_stream_create_rw_seek(streamPath: string) -> void
+{
+	defer fs: FileStream = new FileStream(streamPath, FileMode.Create, FileAccess.ReadWrite);
+	assert_true(fs.CanRead, "fs.CanRead");
+	assert_true(fs.CanWrite, "fs.CanWrite");
+	assert_true(fs.CanSeek, "fs.CanSeek");
+	assert_true(!fs.IsClosed, "fs.IsClosed false");
+	assert_true(fs.path == streamPath, "fs.path");
+
+	payload: byte[] = [ 65 as byte, 66 as byte, 67 as byte, 68 as byte ];
+	fs.Write(payload, 0, 4);
+	fs.WriteByte(69 as byte);
+	fs.Flush();
+
+	assert_true(fs.Length == 5, "fs.Length == 5");
+	assert_true(fs.Position == 5, "fs.Position == 5");
+
+	pos: int = fs.Seek(0, SeekOrigin.Begin);
+	assert_true(pos == 0, "fs.Seek Begin");
+
+	buf: byte[] = [ 0 as byte, 0 as byte, 0 as byte ];
+	n: int = fs.Read(buf, 0, 3);
+	assert_true(n == 3, "fs.Read count");
+	assert_true((buf[0] as int) == 65 and (buf[2] as int) == 67, "fs.Read values");
+
+	assert_true(fs.Seek(-1, SeekOrigin.Current) == 2, "fs.Seek Current");
+	assert_true(fs.ReadByte() == 67, "fs.ReadByte after Seek Current");
+	assert_true(fs.Seek(-1, SeekOrigin.End) == 4, "fs.Seek End");
+	assert_true(fs.ReadByte() == 69, "fs.ReadByte after Seek End");
+
+	fs.Position = 0;
+	all: byte[] = fs.ReadAllBytes();
+	assert_true(all.Length == 5 and (all[4] as int) == 69, "fs.ReadAllBytes");
+
+	assert_true(fs.ReadByte() == -1, "fs.ReadByte EOF");
+
+	// CopyTo MemoryStream via IWritableStream
+	fs.Seek(1, SeekOrigin.Begin);
+	mem: MemoryStream = new MemoryStream();
+	copied: int = fs.CopyTo(mem, 2);
+	assert_true(copied == 4, "fs.CopyTo count");
+	memBytes: byte[] = mem.ToArray();
+	assert_true(memBytes.Length == 4 and (memBytes[0] as int) == 66 and (memBytes[3] as int) == 69, "fs.CopyTo bytes");
+
+	// set_length
+	fs.set_length(3);
+	assert_true(fs.Length == 3, "fs.set_length");
+	assert_true(fs.Position == 3, "fs.set_length clamps position");
+}
+
+func test_stream_open_or_create(streamPath: string) -> void
+{
+	defer fs2: FileStream = new FileStream(streamPath, FileMode.OpenOrCreate, FileAccess.Read);
+	assert_true(fs2.CanRead and !fs2.CanWrite, "OpenOrCreate Read flags");
+	assert_true(fs2.Length == 3, "OpenOrCreate preserves length");
+}
+
+func test_stream_append(streamPath: string) -> void
+{
+	defer appendFs: FileStream = new FileStream(streamPath, FileMode.Append);
+	assert_true(!appendFs.CanRead and appendFs.CanWrite, "Append flags");
+	appendFs.WriteByte(90 as byte);
+}
+
+func test_stream_verify_append(streamPath: string) -> void
+{
+	defer verifyFs: FileStream = new FileStream(streamPath, FileMode.Open, FileAccess.Read);
+	bytes: byte[] = verifyFs.ReadAllBytes();
+	assert_true(bytes.Length == 4 and (bytes[3] as int) == 90, "Append wrote at end");
+}
+
+func test_stream_truncate(streamPath: string) -> void
+{
+	defer truncFs: FileStream = new FileStream(streamPath, FileMode.Truncate, FileAccess.ReadWrite);
+	assert_true(truncFs.Length == 0, "FileMode.Truncate empties file");
+	truncFs.WriteByte(77 as byte);
+}
+
+func test_stream_auto_drop(dropPath: string) -> void
+{
+	// No explicit Close() or defer: stack-placed FileStream runs drop() on scope exit
+	fs: FileStream = new FileStream(dropPath, FileMode.Create, FileAccess.ReadWrite);
+	fs.WriteByte(42 as byte);
+}
+
+func test_stream_text_write(textPath: string) -> void
+{
+	defer outStream: FileStream = new FileStream(textPath, FileMode.Create);
+	writer: TextWriter = new TextWriter(outStream);
+	writer.WriteLine("line one");
+	writer.WriteLine("line two");
+	writer.Flush();
+}
+
+func test_stream_text_read(textPath: string) -> void
+{
+	defer inStream: FileStream = new FileStream(textPath, FileMode.Open, FileAccess.Read);
+	reader: TextReader = new TextReader(inStream);
+	assert_true(reader.ReadLine() == "line one", "TextReader line 1");
+	assert_true(reader.ReadLine() == "line two", "TextReader line 2");
+}
+
+func test_file_stream_sync(rootPath: string) -> void
+{
+	streamPath: string = Path.join(rootPath, "sync_stream.bin");
+	test_stream_create_rw_seek(streamPath);
+	test_stream_open_or_create(streamPath);
+
+	// CreateNew fails if file already exists
+	createNewFailed: bool = false;
+	try
+	{
+		badFs: FileStream = new FileStream(streamPath, FileMode.CreateNew);
+		badFs.Close();
+	}
+	catch createErr: RuntimeException
+	{
+		createNewFailed = true;
+	}
+	assert_true(createNewFailed, "FileMode.CreateNew fails on existing file");
+
+	test_stream_append(streamPath);
+	test_stream_verify_append(streamPath);
+	test_stream_truncate(streamPath);
+
+	// drop finalizer releases OS file handle on scope exit so delete succeeds immediately
+	dropPath: string = Path.join(rootPath, "drop_stream.bin");
+	test_stream_auto_drop(dropPath);
+	assert_true(File.exists(dropPath), "drop_stream exists");
+	File.delete(dropPath);
+	assert_true(!File.exists(dropPath), "drop_stream deleted after drop()");
+
+	// Streams TextWriter / TextReader interop via IStream interfaces
+	textPath: string = Path.join(rootPath, "text_interop.txt");
+	test_stream_text_write(textPath);
+	test_stream_text_read(textPath);
+
+	// Closed stream throws on access & Dispose/Close are idempotent
+	closedStream: FileStream = new FileStream(streamPath, FileMode.Open, FileAccess.Read);
+	closedStream.Close();
+	closedStream.Dispose();
+	assert_true(closedStream.IsClosed, "closedStream.IsClosed");
+	closedThrew: bool = false;
+	try
+	{
+		_b: int = closedStream.ReadByte();
+	}
+	catch closedErr: RuntimeException
+	{
+		closedThrew = true;
+	}
+	assert_true(closedThrew, "closed stream throws on ReadByte");
+
+	File.delete(streamPath);
+	File.delete(textPath);
+	println("file stream sync ok");
+}
+
+func test_stream_async_ops(asyncStreamPath: string) -> void
+{
+	defer fs: FileStream = new FileStream(asyncStreamPath, FileMode.Create, FileAccess.ReadWrite);
+	outBuf: byte[] = [ 11 as byte, 22 as byte, 33 as byte, 44 as byte ];
+	await fs.WriteAsync(outBuf, 0, 4);
+	await fs.WriteByteAsync(55 as byte);
+	await fs.FlushAsync();
+
+	fs.Seek(0, SeekOrigin.Begin);
+	inBuf: byte[] = [ 0 as byte, 0 as byte, 0 as byte ];
+	readCount: int = await fs.ReadAsync(inBuf, 0, 3);
+	assert_true(readCount == 3, "fs.ReadAsync count");
+	assert_true((inBuf[0] as int) == 11 and (inBuf[2] as int) == 33, "fs.ReadAsync values");
+
+	nextByte: int = await fs.ReadByteAsync();
+	assert_true(nextByte == 44, "fs.ReadByteAsync == 44");
+
+	fs.Seek(0, SeekOrigin.Begin);
+	allBytes: byte[] = await fs.ReadAllBytesAsync();
+	assert_true(allBytes.Length == 5 and (allBytes[4] as int) == 55, "fs.ReadAllBytesAsync");
+
+	fs.Seek(0, SeekOrigin.Begin);
+	mem: MemoryStream = new MemoryStream();
+	copied: int = await fs.CopyToAsync(mem);
+	assert_true(copied == 5, "fs.CopyToAsync count");
+	memBytes: byte[] = mem.ToArray();
+	assert_true(memBytes.Length == 5 and (memBytes[0] as int) == 11 and (memBytes[4] as int) == 55, "fs.CopyToAsync bytes");
+
+	fs.Seek(1, SeekOrigin.Begin);
+	mem2: MemoryStream = new MemoryStream();
+	copied2: int = await fs.CopyToAsync(mem2, 2);
+	assert_true(copied2 == 4, "fs.CopyToAsync chunked count");
+	memBytes2: byte[] = mem2.ToArray();
+	assert_true(memBytes2.Length == 4 and (memBytes2[0] as int) == 22 and (memBytes2[3] as int) == 55, "fs.CopyToAsync chunked bytes");
+}
+
+func test_file_stream_async(rootPath: string) -> void
+{
+	asyncStreamPath: string = Path.join(rootPath, "async_stream.bin");
+	test_stream_async_ops(asyncStreamPath);
+	File.delete(asyncStreamPath);
+	println("file stream async ok");
+}
+
+func Main() -> void
+{
+	test_path();
+	test_special_directories();
+
+	rootPath: string = Path.join(Path.get_temp_path(), "shard_fs_test_dir");
+	if (Directory.exists(rootPath))
+	{
+		Directory.delete(rootPath, true);
+	}
+
+	test_directory_and_file_info(rootPath);
+	test_file_async(rootPath);
+	test_file_stream_sync(rootPath);
+	test_file_stream_async(rootPath);
+
+	Directory.delete(rootPath, true);
+	assert_true(!Directory.exists(rootPath), "cleanup rootPath");
+
+	println("filesystem tests done");
+}

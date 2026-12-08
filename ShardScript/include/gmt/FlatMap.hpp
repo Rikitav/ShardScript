@@ -22,6 +22,7 @@ namespace gmt
 		bool is_empty() const;
 		std::size_t length() const;
 
+		const std::pair<K, V>& at(std::size_t index) const;
 		V* find(const K& key);
 		const V* find(const K& key) const;
 
