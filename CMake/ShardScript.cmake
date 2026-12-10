@@ -30,6 +30,28 @@ set(CMAKE_SHARED_MODULE_PREFIX "lib")
 set(CMAKE_IMPORT_LIBRARY_PREFIX "lib")
 set(CMAKE_STATIC_LIBRARY_PREFIX "lib")
 
+# Extracts debug symbols from a built ELF target into <target>.debug and attaches .gnu_debuglink.
+function(shard_export_debug_symbols TARGET_NAME)
+    if(NOT SHARD_EXPORT_DEBUG_SYMBOLS OR WIN32 OR APPLE)
+        return()
+    endif()
+    if(NOT CMAKE_OBJCOPY)
+        find_program(CMAKE_OBJCOPY objcopy)
+    endif()
+    if(NOT CMAKE_OBJCOPY)
+        message(WARNING "SHARD_EXPORT_DEBUG_SYMBOLS is ON, but objcopy was not found; skipping for ${TARGET_NAME}")
+        return()
+    endif()
+    add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
+        COMMAND "${CMAKE_OBJCOPY}" --only-keep-debug "$<TARGET_FILE_NAME:${TARGET_NAME}>" "$<TARGET_FILE_NAME:${TARGET_NAME}>.debug"
+        COMMAND "${CMAKE_OBJCOPY}" --strip-debug "$<TARGET_FILE_NAME:${TARGET_NAME}>"
+        COMMAND "${CMAKE_OBJCOPY}" "--add-gnu-debuglink=$<TARGET_FILE_NAME:${TARGET_NAME}>.debug" "$<TARGET_FILE_NAME:${TARGET_NAME}>"
+        WORKING_DIRECTORY "$<TARGET_FILE_DIR:${TARGET_NAME}>"
+        COMMENT "Exporting debug symbols for $<TARGET_FILE_NAME:${TARGET_NAME}>"
+        VERBATIM
+    )
+endfunction()
+
 # Applies standardized output directory and 'lib*' prefix properties to a shared library target.
 function(shard_configure_shared_library TARGET_NAME)
     set_target_properties(${TARGET_NAME} PROPERTIES
@@ -39,6 +61,7 @@ function(shard_configure_shared_library TARGET_NAME)
         LIBRARY_OUTPUT_DIRECTORY "${SHARD_OUTPUT_DIR}"
         ARCHIVE_OUTPUT_DIRECTORY "${SHARD_OUTPUT_DIR}"
     )
+    shard_export_debug_symbols(${TARGET_NAME})
 endfunction()
 
 # Applies standardized output directory properties to an executable target.
@@ -46,6 +69,7 @@ function(shard_configure_executable TARGET_NAME)
     set_target_properties(${TARGET_NAME} PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${SHARD_OUTPUT_DIR}"
     )
+    shard_export_debug_symbols(${TARGET_NAME})
 endfunction()
 
 # Suppresses compiler warnings on vendored third-party C/C++ source files.

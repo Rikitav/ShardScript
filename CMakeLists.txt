@@ -14,7 +14,10 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/CMake/ShardScript.cmake")
 option(ENABLE_ASAN "Enable AddressSanitizer" OFF)
 option(SHARD_ENABLE_AVX2 "Compile x86-64 Release builds for AVX2" ON)
 option(SHARD_ENABLE_LTO "Use link-time optimization in Release builds" ON)
-set(SHARD_PGO_PROFILE "" CACHE FILEPATH "LLVM profile (.profdata) used to optimize Release builds")
+option(SHARD_EXPORT_DEBUG_SYMBOLS "Extract debug symbols into separate .debug files on ELF platforms" OFF)
+option(SHARD_PGO_GENERATE "Instrument GCC Release builds to generate PGO profile data" OFF)
+set(SHARD_PGO_DIR "${CMAKE_SOURCE_DIR}/out/perf/gcc-pgo" CACHE PATH "Directory for GCC PGO profile data (.gcda)")
+set(SHARD_PGO_PROFILE "" CACHE PATH "Profile data (.profdata for Clang, .gcda directory for GCC) used to optimize Release builds")
 
 # --- Sanitizers -------------------------------------------------------------
 # Applied globally so every module is instrumented: the collector lives in the core
@@ -51,6 +54,10 @@ else()
 endif()
 
 # --- Release tuning (AVX2, LTO, PGO) ----------------------------------------
+if(SHARD_PGO_GENERATE AND SHARD_PGO_PROFILE)
+    message(FATAL_ERROR "SHARD_PGO_GENERATE and SHARD_PGO_PROFILE cannot both be set")
+endif()
+
 if(SHARD_PGO_PROFILE)
     if(NOT IS_ABSOLUTE "${SHARD_PGO_PROFILE}")
         set(SHARD_PGO_PROFILE "${CMAKE_SOURCE_DIR}/${SHARD_PGO_PROFILE}")
@@ -107,17 +114,44 @@ if(SHARD_ENABLE_LTO)
     endif()
 endif()
 
-if(SHARD_PGO_PROFILE AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+if(SHARD_PGO_GENERATE AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    if(NOT IS_ABSOLUTE "${SHARD_PGO_DIR}")
+        set(SHARD_PGO_DIR "${CMAKE_SOURCE_DIR}/${SHARD_PGO_DIR}")
+    endif()
+    file(MAKE_DIRECTORY "${SHARD_PGO_DIR}")
+    add_compile_options(
+        "$<$<CONFIG:Release>:-fprofile-generate=${SHARD_PGO_DIR}>"
+        "$<$<CONFIG:Release>:-fprofile-prefix-path=${CMAKE_BINARY_DIR}>"
+        "$<$<CONFIG:Release>:-fprofile-update=atomic>"
+        "$<$<CONFIG:RelWithDebInfo>:-fprofile-generate=${SHARD_PGO_DIR}>"
+        "$<$<CONFIG:RelWithDebInfo>:-fprofile-prefix-path=${CMAKE_BINARY_DIR}>"
+        "$<$<CONFIG:RelWithDebInfo>:-fprofile-update=atomic>")
+    add_link_options(
+        "$<$<CONFIG:Release>:-fprofile-generate=${SHARD_PGO_DIR}>"
+        "$<$<CONFIG:Release>:-fprofile-prefix-path=${CMAKE_BINARY_DIR}>"
+        "$<$<CONFIG:RelWithDebInfo>:-fprofile-generate=${SHARD_PGO_DIR}>"
+        "$<$<CONFIG:RelWithDebInfo>:-fprofile-prefix-path=${CMAKE_BINARY_DIR}>")
+endif()
+
+if(SHARD_PGO_PROFILE AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     add_compile_options(
         "$<$<CONFIG:Release>:-fprofile-use=${SHARD_PGO_PROFILE}>"
-        "$<$<CONFIG:Release>:-Wno-profile-instr-unprofiled>"
-        "$<$<CONFIG:Release>:-Wno-profile-instr-out-of-date>"
-        # ThinLTO reports stale profile hashes through the backend
-        # diagnostic group, both while compiling and at link time.
-        "$<$<CONFIG:Release>:-Wno-backend-plugin>")
+        "$<$<CONFIG:Release>:-fprofile-prefix-path=${CMAKE_BINARY_DIR}>"
+        "$<$<CONFIG:Release>:-fprofile-correction>"
+        "$<$<CONFIG:Release>:-Wno-missing-profile>"
+        "$<$<CONFIG:RelWithDebInfo>:-fprofile-use=${SHARD_PGO_PROFILE}>"
+        "$<$<CONFIG:RelWithDebInfo>:-fprofile-prefix-path=${CMAKE_BINARY_DIR}>"
+        "$<$<CONFIG:RelWithDebInfo>:-fprofile-correction>"
+        "$<$<CONFIG:RelWithDebInfo>:-Wno-missing-profile>")
     add_link_options(
-        "$<$<CONFIG:Release>:-Wno-backend-plugin>"
-        "$<$<CONFIG:RelWithDebInfo>:-Wno-backend-plugin>")
+        "$<$<CONFIG:Release>:-fprofile-use=${SHARD_PGO_PROFILE}>"
+        "$<$<CONFIG:Release>:-fprofile-prefix-path=${CMAKE_BINARY_DIR}>"
+        "$<$<CONFIG:Release>:-fprofile-correction>"
+        "$<$<CONFIG:Release>:-Wno-missing-profile>"
+        "$<$<CONFIG:RelWithDebInfo>:-fprofile-use=${SHARD_PGO_PROFILE}>"
+        "$<$<CONFIG:RelWithDebInfo>:-fprofile-prefix-path=${CMAKE_BINARY_DIR}>"
+        "$<$<CONFIG:RelWithDebInfo>:-fprofile-correction>"
+        "$<$<CONFIG:RelWithDebInfo>:-Wno-missing-profile>")
 endif()
 
 # --- Targets ----------------------------------------------------------------

@@ -39,7 +39,7 @@ namespace shard
 		Diagnostic(TextLocation location, const SyntaxToken& token, DiagnosticSeverity severity, const gmt::wstring& description);
 
 		inline DiagnosticSeverity get_severity() const	{ return m_severity; }
-		inline string_t get_description() const			{ return m_description.c_str(); }
+		inline const wchar_t* get_description() const			{ return m_description.c_str(); }
 		inline SyntaxToken get_blame_token() const		{ return m_blameToken; }
 		inline TextLocation get_location() const		{ return m_location; }
 	};
@@ -56,19 +56,19 @@ namespace shard
 		DiagnosticsContext() = default;
 
 		void report_error(const SyntaxToken& token, const gmt::wstring& description);
-		void report_error(const SyntaxToken& token, string_t description);
+		void report_error(const SyntaxToken& token, const wchar_t* description);
 		void report_error(const TextLocation& location, const gmt::wstring& description);
-		void report_error(const TextLocation& location, string_t description);
+		void report_error(const TextLocation& location, const wchar_t* description);
 
 		void report_warning(const SyntaxToken& token, const gmt::wstring& description);
-		void report_warning(const SyntaxToken& token, string_t description);
+		void report_warning(const SyntaxToken& token, const wchar_t* description);
 		void report_warning(const TextLocation& location, const gmt::wstring& description);
-		void report_warning(const TextLocation& location, string_t description);
+		void report_warning(const TextLocation& location, const wchar_t* description);
 		
 		void report_info(const SyntaxToken& token, const gmt::wstring& description);
-		void report_info(const SyntaxToken& token, string_t description);
+		void report_info(const SyntaxToken& token, const wchar_t* description);
 		void report_info(const TextLocation& location, const gmt::wstring& description);
-		void report_info(const TextLocation& location, string_t description);
+		void report_info(const TextLocation& location, const wchar_t* description);
 		
 		std::span<const Diagnostic> get_diagnostics() const;
 
@@ -81,5 +81,5 @@ namespace shard
 		void reset();
 	};
 
-	SHARD_API string_t severity_to_wstring(const DiagnosticSeverity severity);
+	SHARD_API const wchar_t* severity_to_wstring(const DiagnosticSeverity severity);
 }

@@ -59870,7 +59870,7 @@ extern "C"
 	}
 	try
 	{
-		self->emit_jump_table(*static_cast<const std::vector<unsigned long long, gmt::allocator<unsigned long long>>*>(targets));
+		self->emit_jump_table(*static_cast<const gmt::vector<std::size_t>*>(targets));
 		return SHARD_STATUS_OK;
 	}
 		catch (const std::invalid_argument&)

@@ -18,6 +18,8 @@
 
 namespace shard
 {
+	class VirtualMachine;
+
 	/// <summary>
 	/// Opaque handle a library keeps for as long as a native async resource must live. The runtime
 	/// owns the object and destroys it with the VM.

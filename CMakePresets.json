@@ -133,6 +133,58 @@
       }
     },
     {
+      "name": "linux-x64-gcc-debug",
+      "displayName": "Linux x64 GCC Debug (Exported Debug Symbols)",
+      "description": "Native x86-64 Linux Debug build using GCC with separate .debug symbol files.",
+      "inherits": "linux-base",
+      "binaryDir": "${sourceDir}/out/build/linux/x64-gcc-debug",
+      "installDir": "${sourceDir}/out/install/linux/x64-gcc-debug",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_C_COMPILER": "gcc",
+        "CMAKE_CXX_COMPILER": "g++",
+        "SHARD_EXPORT_DEBUG_SYMBOLS": "ON"
+      }
+    },
+    {
+      "name": "linux-x64-gcc-release",
+      "displayName": "Linux x64 GCC Release (AVX2, LTO)",
+      "description": "Native x86-64 Linux Release build using GCC with AVX2 and LTO.",
+      "inherits": "linux-base",
+      "binaryDir": "${sourceDir}/out/build/linux/x64-gcc-release",
+      "installDir": "${sourceDir}/out/install/linux/x64-gcc-release",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_C_COMPILER": "gcc",
+        "CMAKE_CXX_COMPILER": "g++",
+        "SHARD_ENABLE_AVX2": "ON",
+        "SHARD_ENABLE_LTO": "ON"
+      }
+    },
+    {
+      "name": "linux-x64-gcc-pgo-instr",
+      "displayName": "Linux x64 GCC Release (PGO Instrumentation)",
+      "description": "Instrumented GCC Release build generating profile data in out/perf/gcc-pgo.",
+      "inherits": "linux-x64-gcc-release",
+      "binaryDir": "${sourceDir}/out/build/linux/x64-gcc-pgo-instr",
+      "installDir": "${sourceDir}/out/install/linux/x64-gcc-pgo-instr",
+      "cacheVariables": {
+        "SHARD_PGO_GENERATE": "ON",
+        "SHARD_PGO_DIR": "${sourceDir}/out/perf/gcc-pgo"
+      }
+    },
+    {
+      "name": "linux-x64-gcc-pgo",
+      "displayName": "Linux x64 GCC Release (PGO, AVX2, LTO)",
+      "description": "GCC Release build optimized using profile data in out/perf/gcc-pgo.",
+      "inherits": "linux-x64-gcc-release",
+      "binaryDir": "${sourceDir}/out/build/linux/x64-gcc-pgo",
+      "installDir": "${sourceDir}/out/install/linux/x64-gcc-pgo",
+      "cacheVariables": {
+        "SHARD_PGO_PROFILE": "${sourceDir}/out/perf/gcc-pgo"
+      }
+    },
+    {
       "name": "linux-x64-clang-debug",
       "displayName": "Linux x64 Clang Debug",
       "description": "Native x86-64 Linux Debug build using Clang.",
@@ -230,6 +282,26 @@
       "name": "linux-x64-release",
       "inherits": "linux-build-base",
       "configurePreset": "linux-x64-release"
+    },
+    {
+      "name": "linux-x64-gcc-debug",
+      "inherits": "linux-build-base",
+      "configurePreset": "linux-x64-gcc-debug"
+    },
+    {
+      "name": "linux-x64-gcc-release",
+      "inherits": "linux-build-base",
+      "configurePreset": "linux-x64-gcc-release"
+    },
+    {
+      "name": "linux-x64-gcc-pgo-instr",
+      "inherits": "linux-build-base",
+      "configurePreset": "linux-x64-gcc-pgo-instr"
+    },
+    {
+      "name": "linux-x64-gcc-pgo",
+      "inherits": "linux-build-base",
+      "configurePreset": "linux-x64-gcc-pgo"
     },
     {
       "name": "linux-x64-clang-debug",
