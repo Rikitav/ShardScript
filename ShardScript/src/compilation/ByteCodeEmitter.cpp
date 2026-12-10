@@ -836,23 +836,42 @@ void ByteCodeEmitter::emit_accessor_body(AccessorSymbol* symbol)
 
 	if (backing != nullptr)
 	{
-		std::uint32_t fieldSlot = field_slot_index(backing);
-		if (property->get_getter() == symbol)
+		if (backing->get_linking() == LINK_STATIC)
 		{
-			m_encoder.emit_load_arg(0);
-			eval_push(sizeof(void*));
-			m_encoder.emit_load_field(fieldSlot);
-			eval_push_type(backing->get_return_type());
-			eval_pop(2);
+			if (property->get_getter() == symbol)
+			{
+				m_encoder.emit_load_static_field(backing);
+				eval_push_type(backing->get_return_type());
+				eval_pop();
+			}
+			else
+			{
+				m_encoder.emit_load_arg(0);
+				eval_push_type(backing->get_return_type());
+				m_encoder.emit_store_static_field(backing);
+				eval_pop();
+			}
 		}
 		else
 		{
-			m_encoder.emit_load_arg(0);
-			eval_push(sizeof(void*));
-			m_encoder.emit_load_arg(1);
-			eval_push_type(backing->get_return_type());
-			m_encoder.emit_store_field(fieldSlot);
-			eval_pop(2);
+			std::uint32_t fieldSlot = field_slot_index(backing);
+			if (property->get_getter() == symbol)
+			{
+				m_encoder.emit_load_arg(0);
+				eval_push(sizeof(void*));
+				m_encoder.emit_load_field(fieldSlot);
+				eval_push_type(backing->get_return_type());
+				eval_pop(2);
+			}
+			else
+			{
+				m_encoder.emit_load_arg(0);
+				eval_push(sizeof(void*));
+				m_encoder.emit_load_arg(1);
+				eval_push_type(backing->get_return_type());
+				m_encoder.emit_store_field(fieldSlot);
+				eval_pop(2);
+			}
 		}
 	}
 }

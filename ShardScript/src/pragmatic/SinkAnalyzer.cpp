@@ -275,7 +275,7 @@ bool SinkAnalyzer::is_reference_shaped(const ExpressionSyntax* expression)
 
 	SemanticModel& model = get_model();
 	const StructSymbol* type = model.get_expression_type(expression);
-	return type != nullptr && model.is_reference_shaped(type);
+	return type != nullptr && (model.is_reference_shaped(type) || type->get_kind() == SyntaxKind::TypeParameter);
 }
 
 std::optional<std::int32_t> SinkAnalyzer::root_node(const ExpressionSyntax* expression)
@@ -286,7 +286,20 @@ std::optional<std::int32_t> SinkAnalyzer::root_node(const ExpressionSyntax* expr
 	switch (expression->get_kind())
 	{
 		case SyntaxKind::IdentifierNameType:
-			return node_for_symbol(symbol_of(expression));
+		{
+			SyntaxSymbol* symbol = symbol_of(expression);
+			if (const auto* member = gmt::as<MemberSymbol>(symbol); member != nullptr)
+			{
+				Graph* graph = current_graph();
+				const bool instanceMember = member->get_linking() != LINK_STATIC;
+				if (!instanceMember || graph == nullptr || !graph->instance)
+					return std::nullopt;
+
+				return graph->receiver;
+			}
+
+			return node_for_symbol(symbol);
+		}
 
 		case SyntaxKind::MemberAccessExpression:
 		{
@@ -348,7 +361,13 @@ std::int32_t SinkAnalyzer::node_for_expression(const ExpressionSyntax* expressio
 	switch (expression->get_kind())
 	{
 		case SyntaxKind::IdentifierNameType:
-			return node_for_symbol(symbol_of(expression));
+		{
+			SyntaxSymbol* symbol = symbol_of(expression);
+			if (symbol != nullptr && symbol->is_member())
+				return node_for_container(*graph, expression);
+
+			return node_for_symbol(symbol);
+		}
 
 		case SyntaxKind::MemberAccessExpression:
 		{
@@ -544,7 +563,7 @@ void SinkAnalyzer::record_store(const ExpressionSyntax* target, const Expression
 		return;
 	}
 
-	if (kind == SyntaxKind::MemberAccessExpression && gmt::as<PropertySymbol>(symbol_of(target)) != nullptr)
+	if ((kind == SyntaxKind::MemberAccessExpression || kind == SyntaxKind::IdentifierNameType) && gmt::as<PropertySymbol>(symbol_of(target)) != nullptr)
 	{
 		mark_top(*graph, source);
 		return;
@@ -1177,7 +1196,12 @@ void SinkAnalyzer::visit_binary_expression(const BinaryExpressionSyntax* node)
 		{
 			SyntaxSymbol* symbol = symbol_of(target);
 			if (symbol != nullptr)
-				record_binding(symbol, value);
+			{
+				if (symbol->is_member())
+					record_store(target, value);
+				else
+					record_binding(symbol, value);
+			}
 		}
 		else if (kind == SyntaxKind::MemberAccessExpression || kind == SyntaxKind::IndexatorExpression)
 		{

@@ -84,7 +84,7 @@ namespace shard
 		/// The shape a static field's storage holds, resolved through the instantiation the frame
 		/// runs in, so a static typed by a parameter works without the emitter naming it.
 		/// </summary>
-		const TypeShape* resolve_static_shape(CallStackFrame* frame, FieldSymbol* field);
+		const TypeShape* resolve_static_shape(CallStackFrame* frame, FieldSymbol* field, bool& outIsNullable);
 
 		MethodSymbol* resolve_interface_target(std::span<const ObjectInstance> arguments, MethodSymbol* interfaceMethod, std::uint32_t interfaceSlot, ObjectInstance& outReceiver);
 		ObjectInstance invoke_virtual(MethodSymbol* interfaceMethod, std::span<const ObjectInstance> arguments, std::uint32_t interfaceSlot, std::byte* destination, std::size_t destinationBytes);

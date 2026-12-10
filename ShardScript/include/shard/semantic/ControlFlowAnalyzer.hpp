@@ -104,7 +104,7 @@ namespace shard
 		static bool is_increment_decrement_operator(TokenType type);
 		bool is_this_expression(const ExpressionSyntax* expression);
 
-		void record_field_or_property_write(const MemberAccessExpressionSyntax* node);
+		void record_field_or_property_write(const ExpressionSyntax* node);
 		void record_indexator_write(const IndexatorExpressionSyntax* node);
 		void record_callee_effects(MethodSymbol* callee, const SyntaxToken& callSite, bool isAwaited = false, bool isTryWrapped = false);
 

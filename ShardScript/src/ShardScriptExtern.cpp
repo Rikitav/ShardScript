@@ -11,6 +11,10 @@
 #include <type_traits>
 #include <utility>
 
+#ifdef __clang__
+#pragma clang diagnostic ignored "-Wcast-function-type-mismatch"
+#endif
+
 using namespace shard;
 using namespace gmt;
 
@@ -43910,11 +43914,8 @@ extern "C"
 	try
 	{
 		using Signature = shard::StructSymbol* (shard::TypeParameterSymbol*);
-		using HandlerPtr = Signature*;
 
-		auto funcPtr = reinterpret_cast<Signature*>(resolveParameter);
 		std::function<Signature> resolver(resolveParameter);
-
 		auto result = self->resolve_runtime_type_argument(type, resolver);
 		return result;
 	}

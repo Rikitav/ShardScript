@@ -52,6 +52,7 @@ namespace detail
 		{
 			case TokenType::Delimeter:			// member access
 			case TokenType::OpenCurl:			// invocation
+			case TokenType::NamespaceQualifier:	// error recovery for 'Foo<T>::member'
 			case TokenType::CloseCurl:
 			case TokenType::CloseSquare:
 			case TokenType::CloseBrace:
@@ -3009,14 +3010,19 @@ ExpressionSyntax* SourceParser::read_linked_expression(SourceProvider& reader, S
 
 		switch (reader.current().get_type())
 		{
+			case TokenType::NamespaceQualifier: // '::' used where '.' member access is expected
 			case TokenType::Delimeter: // member access '.'
 			{
 				SyntaxToken delimeter = reader.current();
+				const bool isNamespaceQualifier = delimeter.get_type() == TokenType::NamespaceQualifier;
+				if (isNamespaceQualifier)
+					m_diagnostics.report_error(delimeter, L"Cannot use '::' for member access; use '.' instead ('::' is only for namespace qualification)");
+
 				reader.consume();
 
 				if (!reader.can_consume())
 				{
-					m_diagnostics.report_error(delimeter, L"Expected member name after '.'");
+					m_diagnostics.report_error(delimeter, isNamespaceQualifier ? L"Expected member name after '::'" : L"Expected member name after '.'");
 					return expression;
 				}
 
@@ -3024,7 +3030,7 @@ ExpressionSyntax* SourceParser::read_linked_expression(SourceProvider& reader, S
 				TokenType memberNameType = memberName.get_type();
 				if (!is_identifier_like(memberNameType))
 				{
-					m_diagnostics.report_error(memberName, L"Expected member name after '.'");
+					m_diagnostics.report_error(memberName, isNamespaceQualifier ? L"Expected member name after '::'" : L"Expected member name after '.'");
 					return expression;
 				}
 

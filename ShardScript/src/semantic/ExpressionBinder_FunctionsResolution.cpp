@@ -860,7 +860,8 @@ MethodSymbol* ExpressionBinder::resolve_method(const InvokationExpressionSyntax*
 	gmt::inline_vector<StructSymbol*, 4> explicitTypeArgs;
 	bool hasExplicitTypeArgs = collect_explicit_type_arguments(node, explicitTypeArgs.get_vector());
 
-	bool staticContext = get_is_static_context(node->get_previous());
+	const ExpressionSyntax* previous = node->get_previous();
+	bool staticContext = (previous != nullptr) && get_is_static_context(previous);
 	if ((currentType == nullptr) && is_ambiguous_name(methodName))
 	{
 		get_diagnostics().report_error(node->get_identifier(), gmt::wconcat(L"Ambiguous reference: '", methodName, L"' is defined in multiple imported namespaces"));
@@ -930,7 +931,7 @@ MethodSymbol* ExpressionBinder::resolve_method(const InvokationExpressionSyntax*
 
 	// functions declared in the current scope: locals, top-level functions
 	// and members of imported namespaces
-	bool asExtension = !staticContext && currentType != nullptr;
+	bool asExtension = (previous != nullptr) && !staticContext && currentType != nullptr;
 	SyntaxSymbol* scopeLookup = get_current_scope()->lookup(methodName);
 	if (scopeLookup != nullptr && scopeLookup->get_kind() == SyntaxKind::FunctionDeclaration)
 		addCandidate(static_cast<MethodSymbol*>(scopeLookup), asExtension);
@@ -1028,7 +1029,7 @@ MethodSymbol* ExpressionBinder::resolve_method(const InvokationExpressionSyntax*
 
 	// extension shape carries the receiver type as the first argument
 	gmt::inline_vector<StructSymbol*, 8> extensionArgs;
-	if (currentType != nullptr && !staticContext)
+	if (previous != nullptr && currentType != nullptr && !staticContext)
 	{
 		extensionArgs.get_vector().reserve(argTypes.get_vector().size() + 1);
 		extensionArgs.push_back(currentType);
@@ -1125,16 +1126,27 @@ MethodSymbol* ExpressionBinder::resolve_method(const InvokationExpressionSyntax*
 		return nullptr;
 	}
 
-	if (staticContext && best->get_linking() == LINK_INSTANCE)
+	if (previous == nullptr)
 	{
-		get_diagnostics().report_error(node->get_identifier(), gmt::wconcat(L"Cannot call instance method '", methodName, L"' from type context"));
-		return nullptr;
+		if (best->get_linking() == LINK_INSTANCE && !has_implicit_this())
+		{
+			get_diagnostics().report_error(node->get_identifier(), gmt::wconcat(L"Cannot call instance method '", methodName, L"' from a static context"));
+			return nullptr;
+		}
 	}
-
-	if (!staticContext && best->get_linking() == LINK_STATIC && !bestExtension)
+	else
 	{
-		get_diagnostics().report_error(node->get_identifier(), gmt::wconcat(L"Cannot call static method '", methodName, L"' on instance reference"));
-		return nullptr;
+		if (staticContext && best->get_linking() == LINK_INSTANCE)
+		{
+			get_diagnostics().report_error(node->get_identifier(), gmt::wconcat(L"Cannot call instance method '", methodName, L"' from type context"));
+			return nullptr;
+		}
+
+		if (!staticContext && best->get_linking() == LINK_STATIC && !bestExtension)
+		{
+			get_diagnostics().report_error(node->get_identifier(), gmt::wconcat(L"Cannot call static method '", methodName, L"' on instance reference"));
+			return nullptr;
+		}
 	}
 
 	if (!bestTypeArgs.empty() && !check_method_type_constraints(best, bestTypeArgs, node->get_identifier()))
@@ -1558,6 +1570,7 @@ StructSymbol* ExpressionBinder::analyze_qualified_invokation_expression(const In
 	rebind_collection_arguments(node->get_arguments(), best->get_parameters(), nullptr, best, bestTypeArgs, 0);
 	record_argument_conversions(best, nullptr, bestTypeArgs, node->get_arguments());
 
+	ensure_method_return_type(best);
 	if ((best->get_return_type() == nullptr))
 	{
 		get_diagnostics().report_error(node->get_identifier(), gmt::wconcat(L"Method '", methodName, L"' return type not resolved"));
@@ -1623,6 +1636,7 @@ StructSymbol* ExpressionBinder::analyze_invokation_expression(const InvokationEx
 	get_symbol_table().bind_symbol<MethodSymbol>(node, method);
 	bind_invocation_type_arguments(node, method, genericType, methodTypeArgs.get_vector());
 
+	ensure_method_return_type(method);
 	if ((method->get_return_type() == nullptr))
 	{
 		get_diagnostics().report_error(node->get_identifier(), gmt::wconcat(L"Method '", methodName, L"' return type not resolved"));

@@ -82,16 +82,27 @@ StructSymbol* ExpressionBinder::get_expression_type(const ExpressionSyntax* expr
 	return get_model().get_expression_type(expression);
 }
 
-void ExpressionBinder::visit_translation_unit(const TranslationUnitSyntax* node)
+void ExpressionBinder::enter_translation_unit_scope(const TranslationUnitSyntax* unit, bool reportErrors)
 {
 	push_scope(nullptr);
 
-	for (UsingDirectiveSyntax* const& directive : node->get_usings())
-		visit_using_directive(directive);
-
-	if (node->has_namespace())
+	for (UsingDirectiveSyntax* const& directive : unit->get_usings())
 	{
-		NamespaceSymbol* symbol = find_namespace_by_name(node->get_namespace()->get_qualifier());
+		if (reportErrors)
+		{
+			visit_using_directive(directive);
+		}
+		else if (directive != nullptr)
+		{
+			NamespaceSymbol* symbol = find_namespace_by_name(directive->get_qualifier());
+			if (symbol != nullptr)
+				import_namespace(directive, symbol, false);
+		}
+	}
+
+	if (unit->has_namespace())
+	{
+		NamespaceSymbol* symbol = find_namespace_by_name(unit->get_namespace()->get_qualifier());
 		if (symbol != nullptr)
 		{
 			push_scope(symbol);
@@ -99,12 +110,29 @@ void ExpressionBinder::visit_translation_unit(const TranslationUnitSyntax* node)
 		}
 	}
 
-	for (MemberDeclarationSyntax* const& member : node->get_members())
+	for (MemberDeclarationSyntax* const& member : unit->get_members())
 	{
 		SyntaxSymbol* symbol = get_symbol_table().lookup_symbol(member);
 		if (symbol != nullptr)
 			declare(symbol);
 	}
+}
+
+void ExpressionBinder::leave_translation_unit_scope(const TranslationUnitSyntax* unit)
+{
+	if (unit->has_namespace())
+	{
+		NamespaceSymbol* symbol = find_namespace_by_name(unit->get_namespace()->get_qualifier());
+		if (symbol != nullptr)
+			pop_scope();
+	}
+
+	pop_scope();
+}
+
+void ExpressionBinder::visit_translation_unit(const TranslationUnitSyntax* node)
+{
+	enter_translation_unit_scope(node, true);
 
 	for (MemberDeclarationSyntax* const& member : node->get_members())
 		member->accept(*this);
@@ -114,10 +142,7 @@ void ExpressionBinder::visit_translation_unit(const TranslationUnitSyntax* node)
 	for (const LambdaExpressionSyntax* pending : m_pendingLambdas)
 		get_diagnostics().report_error(pending->get_location(), L"Cannot infer lambda parameter types: specify parameter types explicitly or provide a target delegate type");
 
-	if (node->has_namespace())
-		pop_scope();
-
-	pop_scope();
+	leave_translation_unit_scope(node);
 }
 
 void ExpressionBinder::visit_using_directive(const UsingDirectiveSyntax* node)
@@ -130,15 +155,17 @@ void ExpressionBinder::visit_using_directive(const UsingDirectiveSyntax* node)
 	}
 
 	if (node != nullptr)
-		import_namespace(node, symbol);
+		import_namespace(node, symbol, true);
 }
 
-void ExpressionBinder::import_namespace(const UsingDirectiveSyntax* node, NamespaceSymbol* namespaceSymbol)
+void ExpressionBinder::import_namespace(const UsingDirectiveSyntax* node, NamespaceSymbol* namespaceSymbol, bool reportErrors)
 {
 	SemanticScope* scope = get_current_scope();
 	if (scope->get_imported_namespaces().count(namespaceSymbol) != 0)
 	{
-		get_diagnostics().report_error(node->get_location(), L"Namespace is already imported");
+		if (reportErrors)
+			get_diagnostics().report_error(node->get_location(), L"Namespace is already imported");
+
 		return;
 	}
 
@@ -290,9 +317,14 @@ void ExpressionBinder::visit_function_declaration(const FunctionDeclarationSynta
 	if (node == nullptr)
 		return;
 
+	if (m_boundFunctions.count(node) != 0 || m_bindingFunctions.count(node) != 0)
+		return;
+
 	MethodSymbol* symbol = lookup_symbol<MethodSymbol>(node);
 	if (symbol == nullptr)
 		return;
+
+	m_bindingFunctions.insert(node);
 
 	const SyntaxSymbol* parent = symbol->get_parent();
 	bool instanceInType = parent != nullptr && parent->is_type() && symbol->get_linking() == LINK_INSTANCE;
@@ -318,11 +350,20 @@ void ExpressionBinder::visit_function_declaration(const FunctionDeclarationSynta
 	{
 		node->get_body()->accept(*this);
 
-		if ((symbol->get_return_type() == nullptr) && node->get_body()->get_kind() == SyntaxKind::StatementsBlock)
-			symbol->set_return_type(infer_return_type_from_body(node->get_body()));
+		if ((symbol->get_return_type() == nullptr) && (node->get_return_type() == nullptr) && node->get_body()->get_kind() == SyntaxKind::StatementsBlock)
+		{
+			StructSymbol* inferred = infer_return_type_from_body(node->get_body());
+			if (inferred == nullptr)
+				inferred = get_symbol_table().get_void_primitive();
+
+			symbol->set_return_type(inferred);
+		}
 	}
 
 	pop_scope();
+
+	m_bindingFunctions.erase(node);
+	m_boundFunctions.insert(node);
 }
 
 void ExpressionBinder::visit_operator_declaration(const OperatorDeclarationSyntax* node)
@@ -630,6 +671,90 @@ SyntaxSymbol* ExpressionBinder::find_target_return_owner()
 	return nullptr;
 }
 
+bool ExpressionBinder::is_pending_return_inference(SyntaxSymbol* owner)
+{
+	if (owner == nullptr || owner->get_kind() != SyntaxKind::FunctionDeclaration)
+		return false;
+
+	const SyntaxNode* decl = get_symbol_table().lookup_node(owner);
+	if (decl == nullptr)
+		return true; // anonymous lambda method
+
+	if (decl->get_kind() != SyntaxKind::FunctionDeclaration)
+		return false;
+
+	return static_cast<const FunctionDeclarationSyntax*>(decl)->get_return_type() == nullptr;
+}
+
+void ExpressionBinder::ensure_method_return_type(MethodSymbol* method)
+{
+	if (method == nullptr || method->get_return_type() != nullptr)
+		return;
+
+	const SyntaxNode* decl = get_symbol_table().lookup_node(method);
+	if (decl == nullptr || decl->get_kind() != SyntaxKind::FunctionDeclaration)
+		return;
+
+	const FunctionDeclarationSyntax* fnNode = static_cast<const FunctionDeclarationSyntax*>(decl);
+	if (fnNode->get_return_type() != nullptr || fnNode->get_body() == nullptr)
+		return;
+
+	if (m_boundFunctions.count(fnNode) != 0 || m_bindingFunctions.count(fnNode) != 0)
+		return;
+
+	// collect enclosing type declaration (if any) and translation unit so the
+	// forward-called function binds in its exact lexical scope
+	const TypeDeclarationSyntax* ownerTypeNode = nullptr;
+	const TranslationUnitSyntax* unitNode = nullptr;
+	for (const SyntaxNode* ancestor = fnNode->get_parent(); ancestor != nullptr; ancestor = ancestor->get_parent())
+	{
+		SyntaxKind kind = ancestor->get_kind();
+		if (ownerTypeNode == nullptr && (kind == SyntaxKind::StructDeclaration || kind == SyntaxKind::InterfaceDeclaration))
+			ownerTypeNode = static_cast<const TypeDeclarationSyntax*>(ancestor);
+
+		if (kind == SyntaxKind::CompilationUnit)
+		{
+			unitNode = static_cast<const TranslationUnitSyntax*>(ancestor);
+			break;
+		}
+	}
+
+	if (unitNode == nullptr)
+		return;
+
+	std::stack<SemanticScope> savedScopes = std::move(get_scope_stack());
+	gmt::unordered_set<std::wstring_view> savedAmbiguous = std::move(m_ambiguousNames);
+
+	enter_translation_unit_scope(unitNode, false);
+
+	bool pushedType = false;
+	if (ownerTypeNode != nullptr)
+	{
+		StructSymbol* ownerType = lookup_symbol<StructSymbol>(ownerTypeNode);
+		if (ownerType != nullptr)
+		{
+			push_scope(ownerType);
+			pushedType = true;
+			for (MemberDeclarationSyntax* const& member : ownerTypeNode->get_members())
+			{
+				SyntaxSymbol* memberSymbol = get_symbol_table().lookup_symbol(member);
+				if (memberSymbol != nullptr)
+					get_current_scope()->declare_symbol(memberSymbol);
+			}
+		}
+	}
+
+	visit_function_declaration(fnNode);
+
+	if (pushedType)
+		pop_scope();
+
+	leave_translation_unit_scope(unitNode);
+
+	m_ambiguousNames = std::move(savedAmbiguous);
+	get_scope_stack() = std::move(savedScopes);
+}
+
 void ExpressionBinder::apply_inferred_return_type(SyntaxSymbol* owner, StructSymbol* type)
 {
 	switch (owner->get_kind())
@@ -706,20 +831,44 @@ void ExpressionBinder::visit_return_statement(const ReturnStatementSyntax* node)
 	StructSymbol* returnType = find_target_return_type();
 	if (returnType == nullptr)
 	{
-		// a function or lambda without a declared return type infers it from
-		// its returns after the body is bound: bind the expression so the
-		// inference can see its type, and check nothing yet
-		bool pendingInference = returnOwner != nullptr;
-		pendingInference = pendingInference && returnOwner->get_kind() == SyntaxKind::FunctionDeclaration;
-		if (!pendingInference)
+		if (is_pending_return_inference(returnOwner))
 		{
-			get_diagnostics().report_error(location, L"Couldn't find scope to return within");
+			// infer the return type from the first return statement encountered,
+			// so every subsequent return statement is checked against it
+			if (expression == nullptr)
+			{
+				apply_inferred_return_type(returnOwner, get_symbol_table().get_void_primitive());
+				return;
+			}
+
+			visit_expression(expression);
+			StructSymbol* expressionType = get_expression_type(expression);
+			if (expressionType == nullptr)
+			{
+				get_diagnostics().report_error(location, L"Return expression type could not be determined");
+				return;
+			}
+
+			if (model.is_null_type(expressionType))
+			{
+				get_diagnostics().report_error(location, L"Cannot infer return type from 'null'; declare an explicit return type");
+				return;
+			}
+
+			apply_inferred_return_type(returnOwner, expressionType);
 			return;
 		}
 
-		if (expression != nullptr)
-			visit_expression(expression);
+		if (returnOwner != nullptr && returnOwner->get_kind() == SyntaxKind::FunctionDeclaration)
+		{
+			// the method declared an explicit return type that failed to resolve earlier
+			if (expression != nullptr)
+				visit_expression(expression);
 
+			return;
+		}
+
+		get_diagnostics().report_error(location, L"Couldn't find scope to return within");
 		return;
 	}
 

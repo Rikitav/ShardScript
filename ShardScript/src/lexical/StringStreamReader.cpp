@@ -31,7 +31,7 @@ StringStreamReader::StringStreamReader(
 
 StringStreamReader::StringStreamReader(
 	const gmt::wstring& name,
-	string_t source,
+	const wchar_t* source,
 	std::size_t count
 ) :
 	SourceTextProvider(),

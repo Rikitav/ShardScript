@@ -192,6 +192,12 @@ void TypeBinder::bind_expression(const ExpressionSyntax* expression)
 			break;
 		}
 
+		case SyntaxKind::GenericType:
+		{
+			visit_generic_type(static_cast<const GenericTypeSyntax*>(expression));
+			break;
+		}
+
 		case SyntaxKind::LambdaExpression:
 		{
 			visit_lambda_expression(static_cast<const LambdaExpressionSyntax*>(expression));

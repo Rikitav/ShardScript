@@ -10,16 +10,16 @@ namespace shard
 	struct SHARD_API ShardLibDependencyInfo
 	{
 	public:
-		string_t Name = nullptr;
-		string_t VersionExpression = nullptr;
+		shard_string_t Name = nullptr;
+		shard_string_t VersionExpression = nullptr;
 	};
 
 	struct SHARD_API ShardLibMetadata
 	{
 	public:
-		string_t Name = nullptr;
-		string_t Description = nullptr;
-		string_t Version = nullptr;
+		shard_string_t Name = nullptr;
+		shard_string_t Description = nullptr;
+		shard_string_t Version = nullptr;
 		const ShardLibDependencyInfo* Dependencies = nullptr;
 		std::size_t DependenciesLength = 0;
 	};

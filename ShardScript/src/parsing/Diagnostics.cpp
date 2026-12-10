@@ -135,7 +135,7 @@ void DiagnosticsContext::report_error(const SyntaxToken& token, const gmt::wstri
 	m_diagnostics.push_back(Diagnostic(token, DiagnosticSeverity::Error, description));
 }
 
-void DiagnosticsContext::report_error(const SyntaxToken& token, string_t description)
+void DiagnosticsContext::report_error(const SyntaxToken& token, const wchar_t* description)
 {
 	m_anyError = true;
 	m_diagnostics.push_back(Diagnostic(token, DiagnosticSeverity::Error, description));
@@ -147,7 +147,7 @@ void DiagnosticsContext::report_error(const TextLocation& location, const gmt::w
 	m_diagnostics.push_back(Diagnostic(location, DiagnosticSeverity::Error, description));
 }
 
-void DiagnosticsContext::report_error(const TextLocation& location, string_t description)
+void DiagnosticsContext::report_error(const TextLocation& location, const wchar_t* description)
 {
 	m_anyError = true;
 	m_diagnostics.push_back(Diagnostic(location, DiagnosticSeverity::Error, description));
@@ -159,7 +159,7 @@ void DiagnosticsContext::report_warning(const SyntaxToken& token, const gmt::wst
 	m_diagnostics.push_back(Diagnostic(token, DiagnosticSeverity::Warning, description));
 }
 
-void DiagnosticsContext::report_warning(const SyntaxToken& token, string_t description)
+void DiagnosticsContext::report_warning(const SyntaxToken& token, const wchar_t* description)
 {
 	m_anyWarns = true;
 	m_diagnostics.push_back(Diagnostic(token, DiagnosticSeverity::Warning, description));
@@ -171,7 +171,7 @@ void DiagnosticsContext::report_warning(const TextLocation& location, const gmt:
 	m_diagnostics.push_back(Diagnostic(location, DiagnosticSeverity::Warning, description));
 }
 
-void DiagnosticsContext::report_warning(const TextLocation& location, string_t description)
+void DiagnosticsContext::report_warning(const TextLocation& location, const wchar_t* description)
 {
 	m_anyWarns = true;
 	m_diagnostics.push_back(Diagnostic(location, DiagnosticSeverity::Warning, description));
@@ -183,7 +183,7 @@ void DiagnosticsContext::report_info(const SyntaxToken& token, const gmt::wstrin
 	m_diagnostics.push_back(dgnstc);
 }
 
-void DiagnosticsContext::report_info(const SyntaxToken& token, string_t description)
+void DiagnosticsContext::report_info(const SyntaxToken& token, const wchar_t* description)
 {
 	Diagnostic dgnstc = Diagnostic(token, DiagnosticSeverity::Info, description);
 	m_diagnostics.push_back(dgnstc);
@@ -194,7 +194,7 @@ void DiagnosticsContext::report_info(const TextLocation& location, const gmt::ws
 	m_diagnostics.push_back(Diagnostic(location, DiagnosticSeverity::Info, description));
 }
 
-void DiagnosticsContext::report_info(const TextLocation& location, string_t description)
+void DiagnosticsContext::report_info(const TextLocation& location, const wchar_t* description)
 {
 	m_diagnostics.push_back(Diagnostic(location, DiagnosticSeverity::Info, description));
 }
@@ -330,7 +330,7 @@ void DiagnosticsContext::write_diagnostic_pretty(std::wostream& out, const Diagn
 		<< color << gmt::wstring(length, L'^') << ST_RESET << std::endl;
 }
 
-string_t shard::severity_to_wstring(const DiagnosticSeverity severity)
+const wchar_t* shard::severity_to_wstring(const DiagnosticSeverity severity)
 {
 	switch (severity)
 	{

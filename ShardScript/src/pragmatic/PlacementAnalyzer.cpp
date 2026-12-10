@@ -67,7 +67,7 @@ namespace
 	// move; only references can be retained by someone else
 	bool is_tracked_type(const SemanticModel& model, const StructSymbol* type)
 	{
-		return type != nullptr && model.is_reference_shaped(type);
+		return type != nullptr && (model.is_reference_shaped(type) || type->get_kind() == SyntaxKind::TypeParameter);
 	}
 
 	// storage typed as an interface (or a delegate) holds any of its implementations

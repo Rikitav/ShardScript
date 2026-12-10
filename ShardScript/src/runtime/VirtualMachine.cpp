@@ -161,14 +161,18 @@ const TypeShape* VirtualMachine::resolve_shape(StructSymbol* type)
 	return m_pragmatic.find_or_create_type_shape(m_model, type);
 }
 
-const TypeShape* VirtualMachine::resolve_static_shape(CallStackFrame* frame, FieldSymbol* field)
+const TypeShape* VirtualMachine::resolve_static_shape(CallStackFrame* frame, FieldSymbol* field, bool& outIsNullable)
 {
+	outIsNullable = false;
 	if ((field == nullptr) || (field->get_return_type() == nullptr))
 		return nullptr;
 
 	StructSymbol* declared = field->get_return_type();
 	if (!m_model.contains_type_parameter(declared))
+	{
+		outIsNullable = declared->get_kind() == SyntaxKind::NullableType;
 		return resolve_shape(declared);
+	}
 
 	// the field names a parameter of the type that declares it. The instantiation this
 	// frame belongs to carries that type's arguments in declaration order, so the shape
@@ -185,6 +189,7 @@ const TypeShape* VirtualMachine::resolve_static_shape(CallStackFrame* frame, Fie
 	if (m_model.contains_type_parameter(declared))
 		return nullptr;
 
+	outIsNullable = declared->get_kind() == SyntaxKind::NullableType;
 	return resolve_shape(declared);
 }
 
@@ -1751,11 +1756,12 @@ void VirtualMachine::process_code(CallStackFrame* frame, ByteCodeDecoder& decode
 		case OpCode::LOADSTATICFIELD:
 		{
 			FieldSymbol* field = decoder.absorb_field_symbol();
-			const TypeShape* shape = resolve_static_shape(frame, field);
+			bool isNullable = false;
+			const TypeShape* shape = resolve_static_shape(frame, field, isNullable);
 
 			// a field whose type never shaped has no storage to read: the body ran against an
 			// open type, which only an uninstantiated generic definition does
-			ObjectInstance storage = m_collector.get_static_storage(field, shape);
+			ObjectInstance storage = m_collector.get_static_storage(field, shape, isNullable);
 
 			if (storage.get_memory() == nullptr)
 			{
@@ -1763,7 +1769,12 @@ void VirtualMachine::process_code(CallStackFrame* frame, ByteCodeDecoder& decode
 				break;
 			}
 
-			push_instance(frame, read_pointer_slot(m_collector, storage.get_shape(), storage.get_memory()));
+			const bool isPointer = shape->is_reference() || isNullable;
+			if (isPointer)
+				push_instance(frame, read_pointer_slot(m_collector, storage.get_shape(), storage.get_memory()));
+			else
+				push_instance(frame, storage);
+
 			break;
 		}
 
@@ -1771,7 +1782,10 @@ void VirtualMachine::process_code(CallStackFrame* frame, ByteCodeDecoder& decode
 		{
 			FieldSymbol* field = decoder.absorb_field_symbol();
 			ObjectInstance value = frame->pop_entry();
-			ObjectInstance storage = m_collector.get_static_storage(field, resolve_static_shape(frame, field));
+
+			bool isNullable = false;
+			const TypeShape* shape = resolve_static_shape(frame, field, isNullable);
+			ObjectInstance storage = m_collector.get_static_storage(field, shape, isNullable);
 
 			if (storage.get_memory() == nullptr)
 			{
@@ -1779,7 +1793,20 @@ void VirtualMachine::process_code(CallStackFrame* frame, ByteCodeDecoder& decode
 				break;
 			}
 
-			write_pointer_slot(m_collector, storage.get_shape(), storage.get_memory(), value, false);
+			const bool isPointer = shape->is_reference() || isNullable;
+			if (isPointer)
+			{
+				write_pointer_slot(m_collector, storage.get_shape(), storage.get_memory(), value, false);
+			}
+			else if (value != nullptr)
+			{
+				std::memcpy(storage.get_memory(), value.get_memory(), shape->get_size());
+			}
+			else
+			{
+				std::memset(storage.get_memory(), 0, shape->get_size());
+			}
+
 			break;
 		}
 

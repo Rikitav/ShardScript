@@ -90,6 +90,8 @@ namespace shard
 		// once an expected delegate type appears (overload resolution picks a
 		// method, or a denotation channel supplies a target type)
 		gmt::unordered_set<const LambdaExpressionSyntax*> m_pendingLambdas;
+		gmt::unordered_set<const FunctionDeclarationSyntax*> m_boundFunctions;
+		gmt::unordered_set<const FunctionDeclarationSyntax*> m_bindingFunctions;
 
 		// collects value-returning expressions of a bound body so a return
 		// type can be inferred for declarations that omit one
@@ -104,8 +106,13 @@ namespace shard
 		StructSymbol* find_target_return_type();
 		SyntaxSymbol* find_target_return_owner();
 		void apply_inferred_return_type(SyntaxSymbol* owner, StructSymbol* type);
+		bool is_pending_return_inference(SyntaxSymbol* owner);
+		void ensure_method_return_type(MethodSymbol* method);
+		void enter_translation_unit_scope(const TranslationUnitSyntax* unit, bool reportErrors);
+		void leave_translation_unit_scope(const TranslationUnitSyntax* unit);
 		StructSymbol* resolve_left_denotation();
 		bool get_is_static_context(const ExpressionSyntax* expression) const;
+		bool has_implicit_this();
 
 		StructSymbol* analyze_literal_expression(const LiteralExpressionSyntax* node);
 		StructSymbol* analyze_default_expression(const DefaultExpressionSyntax* node);
@@ -164,7 +171,7 @@ namespace shard
 		void bind_pending_lambda_arguments(const InvokationExpressionSyntax* node, MethodSymbol* method, bool asExtension, GenericTypeSymbol* genericType, std::span<StructSymbol* const> argTypes, std::span<StructSymbol* const> explicitTypeArgs);
 		void bind_lambda_body(const LambdaExpressionSyntax* node, const LambdaExpressionSyntax* nodeRef, DelegateTypeSymbol* delegateType, MethodSymbol* anonymousMethod);
 
-		void import_namespace(const UsingDirectiveSyntax* node, NamespaceSymbol* namespaceSymbol);
+		void import_namespace(const UsingDirectiveSyntax* node, NamespaceSymbol* namespaceSymbol, bool reportErrors = true);
 		void visit_type_declaration(const TypeDeclarationSyntax* node);
 		bool is_ambiguous_name(std::wstring_view name) const;
 		NamespaceSymbol* find_namespace_by_name(std::span<const SyntaxToken> name);

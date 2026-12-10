@@ -45,6 +45,7 @@ namespace shard
 		void pop_scope();
 
 	protected:
+		std::stack<SemanticScope>& get_scope_stack() { return m_scopeStack; }
 		SymbolTable& get_symbol_table();
 		DiagnosticsContext& get_diagnostics();
 		SemanticModel& get_model();

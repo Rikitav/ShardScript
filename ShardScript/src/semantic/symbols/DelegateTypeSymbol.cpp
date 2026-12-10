@@ -72,6 +72,9 @@ void DelegateTypeSymbol::on_symbol_declared(SyntaxSymbol* symbol)
 			type_parameters.push_back(static_cast<TypeParameterSymbol*>(symbol));
 			break;
 		}
+
+		default:
+			break;
 	}
 
 	// Do not call the base class implementation to avoid adding the unnedded symbols to the members of the delegate type.

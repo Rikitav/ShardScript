@@ -11,6 +11,8 @@
 #include <shard/semantic/symbols/GenericTypeSymbol.hpp>
 #include <shard/semantic/symbols/IndexatorSymbol.hpp>
 #include <shard/semantic/symbols/MethodSymbol.hpp>
+#include <shard/semantic/symbols/NamespaceSymbol.hpp>
+#include <shard/parsing/nodes/types/QualifiedNameTypeSyntax.hpp>
 #include <shard/semantic/symbols/NullableTypeSymbol.hpp>
 #include <shard/semantic/symbols/ParameterSymbol.hpp>
 #include <shard/semantic/symbols/PropertySymbol.hpp>
@@ -36,6 +38,12 @@ bool ExpressionBinder::get_is_static_context(const ExpressionSyntax* expression)
 		return false;
 
 	return m_staticContextExpressions.count(expression) != 0;
+}
+
+bool ExpressionBinder::has_implicit_this()
+{
+	SyntaxSymbol* receiver = get_current_scope()->lookup(L"this");
+	return receiver != nullptr && receiver->get_kind() == SyntaxKind::Parameter;
 }
 
 static StructSymbol* unwrap_nullable(StructSymbol* type)
@@ -238,12 +246,23 @@ StructSymbol* ExpressionBinder::resolve_symbol_type(SyntaxSymbol* symbol, Syntax
 			if (node != nullptr)
 				table.bind_symbol<FieldSymbol>(node, field);
 
-			bool staticContext = get_is_static_context(previous);
-			if (staticContext && field->get_linking() == LINK_INSTANCE)
-				diagnostics.report_error(location, gmt::wconcat(L"Cannot access instance field '", field->get_full_name(), L"' from type context"));
+			if (previous == nullptr)
+			{
+				if (field->get_linking() == LINK_INSTANCE && !has_implicit_this())
+				{
+					diagnostics.report_error(location, gmt::wconcat(L"Cannot access instance field '", field->get_full_name(), L"' from a static context"));
+					return nullptr;
+				}
+			}
+			else
+			{
+				bool staticContext = get_is_static_context(previous);
+				if (staticContext && field->get_linking() == LINK_INSTANCE)
+					diagnostics.report_error(location, gmt::wconcat(L"Cannot access instance field '", field->get_full_name(), L"' from type context"));
 
-			if (!staticContext && field->get_linking() == LINK_STATIC && !field->get_is_enum_value())
-				diagnostics.report_error(location, gmt::wconcat(L"Cannot access static field '", field->get_full_name(), L"' from instance reference"));
+				if (!staticContext && field->get_linking() == LINK_STATIC && !field->get_is_enum_value())
+					diagnostics.report_error(location, gmt::wconcat(L"Cannot access static field '", field->get_full_name(), L"' from instance reference"));
+			}
 
 			return fieldType;
 		}
@@ -251,6 +270,7 @@ StructSymbol* ExpressionBinder::resolve_symbol_type(SyntaxSymbol* symbol, Syntax
 		case SyntaxKind::FunctionDeclaration:
 		{
 			MethodSymbol* method = static_cast<MethodSymbol*>(symbol);
+			ensure_method_return_type(method);
 			DelegateTypeSymbol* delegateType = m_factory.create_delegate(method, method);
 
 			if (node != nullptr)
@@ -385,20 +405,10 @@ StructSymbol* ExpressionBinder::analyze_identifier_expression(SyntaxToken identi
 		return static_cast<StructSymbol*>(symbol);
 	}
 
-	if (symbol->get_kind() == SyntaxKind::FieldDeclaration)
-	{
-		FieldSymbol* implicitField = static_cast<FieldSymbol*>(symbol);
-		MethodSymbol* hostMethod = find_host_method_symbol();
-		bool staticBody = hostMethod != nullptr && hostMethod->get_linking() == LINK_STATIC;
+	if (currentType == nullptr && symbol->is_member())
+		currentType = get_owner_type();
 
-		if (staticBody && implicitField->get_linking() == LINK_INSTANCE)
-		{
-			diagnostics.report_error(location, gmt::wconcat(L"Cannot access instance field '", implicitField->get_full_name(), L"' from a static context"));
-			return nullptr;
-		}
-	}
-
-	return resolve_symbol_type(symbol, identifier, gmt::as<const ExpressionSyntax>(node), currentType, node, location);
+	return resolve_symbol_type(symbol, identifier, nullptr, currentType, node, location);
 }
 
 void ExpressionBinder::visit_identifier_name_type(const IdentifierNameTypeSyntax* node)
@@ -423,7 +433,11 @@ void ExpressionBinder::visit_identifier_name_type(const IdentifierNameTypeSyntax
 
 void ExpressionBinder::visit_qualified_name_type(const QualifiedNameTypeSyntax* node)
 {
-	SyntaxSymbol* bound = get_symbol_table().lookup_symbol(node);
+	if (node == nullptr)
+		return;
+
+	SymbolTable& table = get_symbol_table();
+	SyntaxSymbol* bound = table.lookup_symbol(node);
 	if (bound != nullptr && bound->get_kind() == SyntaxKind::OperatorDeclaration)
 	{
 		OperatorSymbol* accessOperator = static_cast<OperatorSymbol*>(bound);
@@ -432,11 +446,127 @@ void ExpressionBinder::visit_qualified_name_type(const QualifiedNameTypeSyntax* 
 		return;
 	}
 
-	if ((bound == nullptr) || !bound->is_type())
+	if (bound != nullptr && bound->is_type())
+	{
+		m_staticContextExpressions.insert(node);
+		set_expression_type(node, static_cast<StructSymbol*>(bound));
 		return;
+	}
 
-	m_staticContextExpressions.insert(node);
-	set_expression_type(node, static_cast<StructSymbol*>(bound));
+	std::wstring_view memberName = node->get_identifier().get_lexeme();
+	NamespaceSymbol* namespaceSymbol = resolve_namespace_name(node->get_left());
+	if (namespaceSymbol != nullptr)
+	{
+		for (SyntaxSymbol* const& member : namespaceSymbol->members)
+		{
+			if (member == nullptr || member->get_name() != memberName)
+				continue;
+
+			if (member->is_type())
+			{
+				StructSymbol* typeSymbol = static_cast<StructSymbol*>(member);
+				table.bind_symbol<StructSymbol>(node, typeSymbol);
+				m_staticContextExpressions.insert(node);
+				set_expression_type(node, typeSymbol);
+				return;
+			}
+
+			if (member->is_method())
+			{
+				MethodSymbol* method = static_cast<MethodSymbol*>(member);
+				ensure_method_return_type(method);
+				DelegateTypeSymbol* delegateType = m_factory.create_delegate(method, method);
+				table.bind_symbol<DelegateTypeSymbol>(node, delegateType);
+				set_expression_type(node, delegateType);
+				return;
+			}
+		}
+
+		get_diagnostics().report_error(node->get_location(), gmt::wconcat(L"Symbol '", memberName, L"' not found in namespace '", namespaceSymbol->get_full_name(), L"'"));
+		return;
+	}
+
+	std::vector<const QualifiedNameTypeSyntax*> chain;
+	const TypeSyntax* current = node->get_left();
+	while (current != nullptr && current->get_kind() == SyntaxKind::QualifiedNameType)
+	{
+		const QualifiedNameTypeSyntax* qualified = static_cast<const QualifiedNameTypeSyntax*>(current);
+		chain.push_back(qualified);
+		current = qualified->get_left();
+	}
+
+	NamespaceSymbol* currentNamespace = resolve_namespace_name(current);
+	if (currentNamespace == nullptr)
+	{
+		if (current != nullptr && current->get_kind() == SyntaxKind::IdentifierNameType)
+		{
+			std::wstring_view leftName = static_cast<const IdentifierNameTypeSyntax*>(current)->get_identifier().get_lexeme();
+			SyntaxSymbol* leftSymbol = get_current_scope()->lookup(leftName);
+			if (leftSymbol == nullptr)
+			{
+				for (SyntaxSymbol* member : table.get_root_namespace()->members)
+				{
+					if (member != nullptr && member->is_type() && member->get_name() == leftName)
+					{
+						leftSymbol = member;
+						break;
+					}
+				}
+			}
+
+			const QualifiedNameTypeSyntax* nextQual = (chain.size() == 0) ? node : chain[chain.size() - 1];
+			if (leftSymbol != nullptr && leftSymbol->is_type())
+			{
+				get_diagnostics().report_error(nextQual->get_qualifier_token(), gmt::wconcat(L"Cannot use '::' to access member '", nextQual->get_identifier().get_lexeme(), L"' on type '", leftName, L"'; use '.' instead"));
+				return;
+			}
+
+			if (leftSymbol != nullptr)
+			{
+				get_diagnostics().report_error(nextQual->get_qualifier_token(), gmt::wconcat(L"Cannot use '::' on '", leftName, L"'; '::' is only for namespace qualification, use '.' for member access"));
+				return;
+			}
+
+			get_diagnostics().report_error(current->get_location(), gmt::wconcat(L"Namespace '", leftName, L"' not found"));
+			return;
+		}
+
+		get_diagnostics().report_error(node->get_qualifier_token(), L"Left side of '::' must be a namespace; use '.' for member access");
+		return;
+	}
+
+	for (size_t i = chain.size(); i > 0; --i)
+	{
+		const QualifiedNameTypeSyntax* segment = chain[i - 1];
+		std::wstring_view segmentName = segment->get_identifier().get_lexeme();
+		NamespaceSymbol* childNamespace = currentNamespace->lookup(segmentName);
+		if (childNamespace != nullptr)
+		{
+			currentNamespace = childNamespace;
+			continue;
+		}
+
+		const QualifiedNameTypeSyntax* nextQual = (i >= 2) ? chain[i - 2] : node;
+		for (SyntaxSymbol* const& member : currentNamespace->members)
+		{
+			if (member == nullptr || member->get_name() != segmentName)
+				continue;
+
+			if (member->is_type())
+			{
+				get_diagnostics().report_error(nextQual->get_qualifier_token(), gmt::wconcat(L"Cannot use '::' to access member '", nextQual->get_identifier().get_lexeme(), L"' on type '", segmentName, L"'; use '.' instead"));
+				return;
+			}
+
+			get_diagnostics().report_error(nextQual->get_qualifier_token(), gmt::wconcat(L"Cannot use '::' on '", segmentName, L"'; '::' is only for namespace qualification, use '.' for member access"));
+			return;
+		}
+
+		get_diagnostics().report_error(segment->get_identifier().get_location(), gmt::wconcat(L"Namespace '", segmentName, L"' not found in '", currentNamespace->get_full_name(), L"'"));
+		return;
+	}
+
+	get_diagnostics().report_error(node->get_qualifier_token(), L"Left side of '::' must be a namespace; use '.' for member access");
 }
 
 void ExpressionBinder::visit_generic_type(const GenericTypeSyntax* node)
@@ -455,7 +585,7 @@ StructSymbol* ExpressionBinder::analyze_property_access_expression(SyntaxToken i
 	std::wstring_view memberName = identifier.get_lexeme();
 	TextLocation location = identifier.get_location();
 
-	if ((property == nullptr) || (currentType == nullptr))
+	if (property == nullptr)
 		return nullptr;
 
 	if ((property->get_return_type() == nullptr))
@@ -476,22 +606,33 @@ StructSymbol* ExpressionBinder::analyze_property_access_expression(SyntaxToken i
 	if (!is_symbol_accessible(accessor, get_symbol_table().lookup_node(accessor), callSite))
 		return nullptr;
 
-	bool staticContext = get_is_static_context(previous);
-	if (staticContext && accessor->get_linking() == LINK_INSTANCE)
+	if (previous == nullptr)
 	{
-		diagnostics.report_error(location, gmt::wconcat(L"Cannot access instance property '", memberName, L"' from type context"));
-		return nullptr;
+		if (accessor->get_linking() == LINK_INSTANCE && !has_implicit_this())
+		{
+			diagnostics.report_error(location, gmt::wconcat(L"Cannot access instance property '", memberName, L"' from a static context"));
+			return nullptr;
+		}
 	}
-
-	if (!staticContext && accessor->get_linking() == LINK_STATIC)
+	else
 	{
-		diagnostics.report_error(location, gmt::wconcat(L"Cannot access static property '", memberName, L"' from instance reference"));
-		return nullptr;
+		bool staticContext = get_is_static_context(previous);
+		if (staticContext && accessor->get_linking() == LINK_INSTANCE)
+		{
+			diagnostics.report_error(location, gmt::wconcat(L"Cannot access instance property '", memberName, L"' from type context"));
+			return nullptr;
+		}
+
+		if (!staticContext && accessor->get_linking() == LINK_STATIC)
+		{
+			diagnostics.report_error(location, gmt::wconcat(L"Cannot access static property '", memberName, L"' from instance reference"));
+			return nullptr;
+		}
 	}
 
 	StructSymbol* propertyType = property->get_return_type();
 
-	if (currentType->get_kind() == SyntaxKind::GenericType && propertyType != nullptr)
+	if (currentType != nullptr && currentType->get_kind() == SyntaxKind::GenericType && propertyType != nullptr)
 		propertyType = substitute_type_parameters(propertyType, static_cast<GenericTypeSymbol*>(currentType));
 
 	return propertyType;
@@ -682,17 +823,29 @@ IndexatorSymbol* ExpressionBinder::resolve_indexator(const IndexatorExpressionSy
 		return nullptr;
 	}
 
-	bool staticContext = get_is_static_context(node->get_previous());
-	if (staticContext && selected->get_linking() == LINK_INSTANCE)
+	const ExpressionSyntax* previous = node->get_previous();
+	if (previous == nullptr)
 	{
-		diagnostics.report_error(location, L"Cannot call instance indexator from type context");
-		return nullptr;
+		if (selected->get_linking() == LINK_INSTANCE && !has_implicit_this())
+		{
+			diagnostics.report_error(location, L"Cannot call instance indexator from a static context");
+			return nullptr;
+		}
 	}
-
-	if (!staticContext && selected->get_linking() == LINK_STATIC)
+	else
 	{
-		diagnostics.report_error(location, L"Cannot call static indexator on instance reference");
-		return nullptr;
+		bool staticContext = get_is_static_context(previous);
+		if (staticContext && selected->get_linking() == LINK_INSTANCE)
+		{
+			diagnostics.report_error(location, L"Cannot call instance indexator from type context");
+			return nullptr;
+		}
+
+		if (!staticContext && selected->get_linking() == LINK_STATIC)
+		{
+			diagnostics.report_error(location, L"Cannot call static indexator on instance reference");
+			return nullptr;
+		}
 	}
 
 	return selected;

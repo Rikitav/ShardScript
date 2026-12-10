@@ -926,7 +926,7 @@ bool ControlFlowAnalyzer::is_this_expression(const ExpressionSyntax* expression)
 	return parameter != nullptr && parameter->get_name() == L"this";
 }
 
-void ControlFlowAnalyzer::record_field_or_property_write(const MemberAccessExpressionSyntax* node)
+void ControlFlowAnalyzer::record_field_or_property_write(const ExpressionSyntax* node)
 {
 	if ((node == nullptr) || (m_currentMethod == nullptr))
 		return;
@@ -935,8 +935,28 @@ void ControlFlowAnalyzer::record_field_or_property_write(const MemberAccessExpre
 	if (bound == nullptr)
 		return;
 
-	FieldSymbol* field = static_cast<FieldSymbol*>(bound);
-	PropertySymbol* property = static_cast<PropertySymbol*>(bound);
+	FieldSymbol* field = (bound->get_kind() == SyntaxKind::FieldDeclaration)
+		? static_cast<FieldSymbol*>(bound)
+		: nullptr;
+	PropertySymbol* property = (bound->get_kind() == SyntaxKind::PropertyDeclaration)
+		? static_cast<PropertySymbol*>(bound)
+		: nullptr;
+
+	if (field == nullptr && property == nullptr)
+		return;
+
+	const ExpressionSyntax* previous = nullptr;
+	SyntaxToken identifier;
+	if (node->get_kind() == SyntaxKind::MemberAccessExpression)
+	{
+		const MemberAccessExpressionSyntax* access = static_cast<const MemberAccessExpressionSyntax*>(node);
+		previous = access->get_previous();
+		identifier = access->get_identifier();
+	}
+	else if (node->get_kind() == SyntaxKind::IdentifierNameType)
+	{
+		identifier = static_cast<const IdentifierNameTypeSyntax*>(node)->get_identifier();
+	}
 
 	bool isStatic = false;
 	if (field != nullptr)
@@ -945,7 +965,7 @@ void ControlFlowAnalyzer::record_field_or_property_write(const MemberAccessExpre
 		isStatic = property->get_linking() == LINK_STATIC;
 
 	bool isThisReceiver = !isStatic;
-	isThisReceiver = isThisReceiver && ((node->get_previous() == nullptr) || is_this_expression(node->get_previous()));
+	isThisReceiver = isThisReceiver && ((previous == nullptr) || is_this_expression(previous));
 
 	MethodEffectSummary& effects = m_currentMethod->get_effect_summary();
 
@@ -972,7 +992,7 @@ void ControlFlowAnalyzer::record_field_or_property_write(const MemberAccessExpre
 
 		AccessorSymbol* setter = property->get_setter();
 		if (setter != nullptr)
-			record_callee_effects(setter, node->get_identifier());
+			record_callee_effects(setter, identifier);
 	}
 }
 
@@ -982,7 +1002,9 @@ void ControlFlowAnalyzer::record_indexator_write(const IndexatorExpressionSyntax
 		return;
 
 	SyntaxSymbol* bound = get_symbol_table().lookup_symbol(node);
-	PropertySymbol* property = static_cast<PropertySymbol*>(bound);
+	PropertySymbol* property = (bound != nullptr && (bound->get_kind() == SyntaxKind::PropertyDeclaration || bound->get_kind() == SyntaxKind::IndexatorDeclaration))
+		? static_cast<PropertySymbol*>(bound)
+		: nullptr;
 
 	bool isStatic = property != nullptr;
 	isStatic = isStatic && property->get_linking() == LINK_STATIC;
@@ -1150,11 +1172,11 @@ void ControlFlowAnalyzer::report_effect_diagnostics()
 	{
 		for (const CallEdge& edge : pair.second)
 		{
-			// the callee is unknown (delegate or unresolved call); such a call
-			// may throw as well, so it requires an explicit 'try' as well
+			// indirect delegate call whose concrete target is unknown at compile
+			// time; it may throw unless wrapped in 'try' or caught by a catch-all
 			if (edge.callee == nullptr)
 			{
-				if (!edge.isTryWrapped)
+				if (!edge.isTryWrapped && !edge.catchesAll)
 					get_diagnostics().report_error(edge.callSite, L"Call may throw an exception");
 
 				continue;
@@ -1234,8 +1256,8 @@ void ControlFlowAnalyzer::visit_binary_expression(const BinaryExpressionSyntax* 
 	if (m_currentMethod != nullptr && isAssignment && !(node->get_left() == nullptr))
 	{
 		const ExpressionSyntax* left = node->get_left();
-		if (left->get_kind() == SyntaxKind::MemberAccessExpression)
-			record_field_or_property_write(static_cast<const MemberAccessExpressionSyntax*>(left));
+		if (left->get_kind() == SyntaxKind::MemberAccessExpression || left->get_kind() == SyntaxKind::IdentifierNameType)
+			record_field_or_property_write(left);
 		else if (left->get_kind() == SyntaxKind::IndexatorExpression)
 			record_indexator_write(static_cast<const IndexatorExpressionSyntax*>(left));
 	}
@@ -1257,8 +1279,8 @@ void ControlFlowAnalyzer::visit_unary_expression(const UnaryExpressionSyntax* no
 	if (m_currentMethod != nullptr && isIncrement && !(node->get_operand() == nullptr))
 	{
 		const ExpressionSyntax* operand = node->get_operand();
-		if (operand->get_kind() == SyntaxKind::MemberAccessExpression)
-			record_field_or_property_write(static_cast<const MemberAccessExpressionSyntax*>(operand));
+		if (operand->get_kind() == SyntaxKind::MemberAccessExpression || operand->get_kind() == SyntaxKind::IdentifierNameType)
+			record_field_or_property_write(operand);
 		else if (operand->get_kind() == SyntaxKind::IndexatorExpression)
 			record_indexator_write(static_cast<const IndexatorExpressionSyntax*>(operand));
 	}
@@ -1276,34 +1298,39 @@ void ControlFlowAnalyzer::visit_invokation_expression(const InvokationExpression
 		MethodSymbol* callee = nullptr;
 		bool isTryWrapped = false;
 
-		// delegate invokations bind the callee variable or field rather
-		// than a method; those flow through the unknown-callee path below
+		// failed or inaccessible calls leave no bound symbol (ExpressionBinder
+		// already reported the error); only genuinely bound non-method targets
+		// (variables, parameters, fields or DelegateTypeSymbol) are indirect
+		// delegate calls whose thrown effects are unknown
 		SyntaxSymbol* bound = get_symbol_table().lookup_symbol(node);
-		if (bound != nullptr && bound->is_method())
-			callee = static_cast<MethodSymbol*>(bound);
-
-		isTryWrapped = is_try_wrapped(node);
-
-		if (callee != nullptr)
+		if (bound != nullptr)
 		{
-			// async callees defer exceptions into the returned task; those are
-			// surfaced only when the call is awaited (handled in visit_await_expression)
-			if (!callee->get_is_async())
-				record_callee_effects(callee, node->get_identifier(), false, isTryWrapped);
-		}
-		else
-		{
-			m_currentMethod->get_effect_summary().hasUnknownSideEffects = true;
+			if (bound->is_method())
+				callee = static_cast<MethodSymbol*>(bound);
 
-			// 'try' on an unknown callee (delegate or unresolved call) explicitly
-			// allows the unknown exception to unwind further
-			if (isTryWrapped)
+			isTryWrapped = is_try_wrapped(node);
+
+			if (callee != nullptr)
 			{
-				m_currentMethod->get_effect_summary().mayThrow = true;
+				// async callees defer exceptions into the returned task; those are
+				// surfaced only when the call is awaited (handled in visit_await_expression)
+				if (!callee->get_is_async())
+					record_callee_effects(callee, node->get_identifier(), false, isTryWrapped);
 			}
 			else
 			{
-				record_callee_effects(nullptr, node->get_identifier());
+				m_currentMethod->get_effect_summary().hasUnknownSideEffects = true;
+
+				// 'try' on an indirect delegate callee explicitly allows its
+				// unknown exception to unwind further
+				if (isTryWrapped)
+				{
+					m_currentMethod->get_effect_summary().mayThrow = true;
+				}
+				else
+				{
+					record_callee_effects(nullptr, node->get_identifier());
+				}
 			}
 		}
 	}

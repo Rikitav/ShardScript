@@ -97,6 +97,7 @@ namespace shard
 		{
 			const FieldSymbol* field = nullptr;
 			const TypeShape* shape = nullptr;
+			bool isPointer = true;
 
 			bool operator==(const StaticKey& other) const = default;
 		};
@@ -111,17 +112,20 @@ namespace shard
 			{
 				const std::size_t field = std::hash<const void*>{}(key.field);
 				const std::size_t shape = std::hash<const void*>{}(key.shape);
-				return field ^ (shape + 0x9E3779B97F4A7C15ull + (field << 6) + (field >> 2));
+				const std::size_t mixed = field ^ (shape + 0x9E3779B97F4A7C15ull + (field << 6) + (field >> 2));
+				return mixed ^ (key.isPointer ? 1ull : 0ull);
 			}
 		};
 
 		/// <summary>
-		/// The 8-byte slot one static field owns, and the shape it holds its value as.
+		/// The slot one static field owns: inline value bytes for non-nullable primitives,
+		/// or an 8-byte GC-traced pointer slot for references and nullable scalars.
 		/// </summary>
 		struct StaticStorage
 		{
 			const TypeShape* shape;
 			std::byte* storage;
+			bool isPointer = true;
 		};
 
 		/// <summary>
@@ -278,7 +282,7 @@ namespace shard
 		/// Returns the slot the field reads and writes through, creating it on first use. The
 		/// shape comes from the access site already substituted, so it is part of the key.
 		/// </summary>
-		ObjectInstance get_static_storage(FieldSymbol* field, const TypeShape* shape);
+		ObjectInstance get_static_storage(FieldSymbol* field, const TypeShape* shape, bool isNullable = false);
 
 		// ---- frames ------------------------------------------------------------
 

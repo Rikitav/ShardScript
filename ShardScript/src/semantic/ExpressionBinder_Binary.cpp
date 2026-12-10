@@ -287,6 +287,9 @@ StructSymbol* ExpressionBinder::analyze_binary_expression(const BinaryExpression
 		pop_scope();
 
 		StructSymbol* rightType = get_expression_type(node->get_right());
+		if (leftType == nullptr)
+			return nullptr;
+
 		if (rightType == nullptr)
 		{
 			get_diagnostics().report_error(node->get_location(), L"Right operand type could not be determined");

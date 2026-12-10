@@ -405,31 +405,30 @@ ObjectInstance GarbageCollector::intern_string(std::wstring_view value)
 	return instance;
 }
 
-ObjectInstance GarbageCollector::get_static_storage(FieldSymbol* field, const TypeShape* shape)
+ObjectInstance GarbageCollector::get_static_storage(FieldSymbol* field, const TypeShape* shape, bool isNullable)
 {
 	if ((field == nullptr) || (shape == nullptr))
 		return ObjectInstance::null();
 
+	const bool nullable = isNullable || (field->get_return_type() != nullptr && field->get_return_type()->get_kind() == SyntaxKind::NullableType);
+	const bool isPointer = shape->is_reference() || nullable;
+
 	// one field read through two shapes keeps two slots, which is what a static of a
 	// generic type needs: the VM resolves the shape through the executing instantiation
-	const StaticKey key{ field, shape };
+	const StaticKey key{ field, shape, isPointer };
 
 	auto existing = m_statics.find(key);
 	if (existing != m_statics.end())
 		return ObjectInstance(existing->second.shape, existing->second.storage, this);
 
+	const std::size_t storageBytes = isPointer ? sizeof(void*) : std::max<std::size_t>(shape->get_size(), sizeof(void*));
+
 	StaticStorage storage{};
 	storage.shape = shape;
-	storage.storage = static_cast<std::byte*>(gmt::mem_alloc(sizeof(void*)));
-	std::memset(storage.storage, 0, sizeof(void*));
+	storage.storage = static_cast<std::byte*>(gmt::mem_alloc(storageBytes));
+	storage.isPointer = isPointer;
+	std::memset(storage.storage, 0, storageBytes);
 	m_statics.emplace(key, storage);
-
-	if (!shape->is_reference() && field->get_return_type()->get_kind() != SyntaxKind::NullableType)
-	{
-		ObjectInstance cell = allocate_instance(shape);
-		std::byte* pointer = cell.get_memory();
-		std::memcpy(storage.storage, &pointer, sizeof(std::byte*));
-	}
 
 	return ObjectInstance(shape, storage.storage, this);
 }
@@ -593,7 +592,7 @@ void GarbageCollector::collect_root_payloads(RootBuffer& roots) const
 
 	for (const auto& [key, storage] : m_statics)
 	{
-		if (storage.shape == nullptr)
+		if (storage.shape == nullptr || !storage.isPointer)
 			continue;
 
 		std::byte* pointer = nullptr;
